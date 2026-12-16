@@ -4,7 +4,7 @@ extends RefCounted
 ## Saved as JSON with a .glassbench extension. Units are inches, Y up, origin at the
 ## panel's bottom-left corner.
 
-const FORMAT := 3
+const FORMAT := 4  ## 4 adds the optional photo underlay; 1-3 still load
 const LINETYPES := ["solid", "dashed", "dotted", "center"]
 const WEIGHTS := [0.0, 0.125, 0.1875, 0.21875, 0.25, 0.375]  ## inches; 0 = hairline
 const EXTENSION := "glassbench"
@@ -21,6 +21,10 @@ var current_layer := 0
 var log_entries: Array[Dictionary] = []
 ## Glass per piece: {point: Vector2 (interior point), glass_id: String, grain_deg: float}. See GlassAssign.
 var glass_assignments: Array = []
+## Photo underlay (PhotoTrace.to_dict()); empty = none. Kept in step by DesignCanvas.
+var photo: Dictionary = {}
+## Folder the project was loaded from (not saved); used to find a moved photo.
+var source_path := ""
 
 
 static func make_layer(lname: String, color: Variant = null, weight := 0.0, linetype := "solid", cuts := true) -> Dictionary:
@@ -88,6 +92,7 @@ func to_dict() -> Dictionary:
 		"shapes": out_shapes,
 		"log": log_entries,
 		"glass": _glass_to_json(),
+		"photo": photo,
 	}
 
 
@@ -120,6 +125,8 @@ static func from_dict(d: Dictionary) -> ProjectData:
 		if g is Dictionary and g.get("point") is Array and g.point.size() == 2:
 			p.glass_assignments.append({"point": Vector2(float(g.point[0]), float(g.point[1])),
 				"glass_id": str(g.get("glass_id", "")), "grain_deg": float(g.get("grain_deg", 0.0))})
+	if d.get("photo") is Dictionary:
+		p.photo = d["photo"]
 	for e in d.get("log", []):
 		if e is Dictionary:
 			p.log_entries.append(e)
@@ -164,7 +171,9 @@ static func load_from(path: String) -> ProjectData:
 	var parsed: Variant = JSON.parse_string(f.get_as_text())
 	if not parsed is Dictionary:
 		return null
-	return from_dict(parsed)
+	var p := from_dict(parsed)
+	p.source_path = path
+	return p
 
 
 func duplicate_shapes() -> Array[Dictionary]:

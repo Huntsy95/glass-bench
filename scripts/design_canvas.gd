@@ -15,6 +15,7 @@ signal layers_changed  ## any layer property changed (redraw, rebuild pieces)
 signal current_glass_changed(id: String)
 signal glass_changed  ## a glass was assigned / cleared / undone
 signal project_resized  ## panel width/height changed (rescale, undo/redo of it): re-sync size fields
+signal photo_changed  ## photo underlay attached, removed, or any of its settings changed
 signal measured(text: String)  ## a measure tool produced a result (for the command line history)
 
 const Trim := preload("res://scripts/modify/trim.gd")
@@ -67,6 +68,11 @@ var piece_alpha := 0.25
 var line_width := 1.0  ## theme scale for shape line widths
 
 var project := ProjectData.new()
+var photo: PhotoTrace  ## photo underlay (null = none); mirrored into project.photo by photo_sync()
+var _photo_cal: Array[Vector2] = []  ## calibrate tool: the two picked photo points (inches)
+var _photo_drag := {}  ## active photo move / scale / rotate drag
+const PHOTO_HANDLE_PX := 7.0
+const PHOTO_ROT_OFFSET_PX := 28.0
 var tool := "select"
 var extend_mode := false  ## trim tool: plain clicks extend instead of cut (EXTEND command)
 var grid_mode := "square"
@@ -509,6 +515,8 @@ func set_tool(t: String) -> void:
 	_press = {}
 	_mod_shape = -1
 	_ttr.clear()
+	_photo_cal.clear()
+	_photo_drag = {}
 	var msg := ""
 	selecting_objects = false
 	if t in SELECTION_TOOLS and selection.is_empty():
@@ -655,9 +663,15 @@ func load_project(p: ProjectData) -> void:
 	_clicks.clear()
 	_mod_shape = -1
 	_ttr.clear()
+	_photo_cal.clear()
+	_photo_drag = {}
+	photo = PhotoTrace.from_dict(p.photo, p.source_path.get_base_dir() if p.source_path != "" else "")
 	reset_view()
 	layer_list_changed.emit()
 	shapes_changed.emit()
+	photo_changed.emit()
+	if photo != null and photo.missing:
+		status_changed.emit("Photo file not found: %s. The trace position is kept; use Insert photo to relink." % photo.path)
 
 
 func _push_undo() -> void:
@@ -901,6 +915,15 @@ func _tool_hint() -> String:
 	if selecting_objects:
 		return "%s: select objects (click or drag a box), then press Enter or Space." % tool.capitalize().replace("_", " ")
 	match tool:
+		"photo_move":
+			if photo == null:
+				return "Move photo: insert a photo first."
+			return "Move photo: photo is locked, unlock it in the Photo trace card." if photo.locked else "Move photo: drag to move, a corner to scale, the round handle to rotate. Esc to finish."
+		"photo_cal":
+			if photo == null:
+				return "Calibrate: insert a photo first."
+			return ["Calibrate photo: click the first point on the photo.", "Calibrate photo: click the second point.",
+				"Calibrate photo: type the real distance between the points (math ok, e.g. 3 1/2) and press Enter."][_photo_cal.size()]
 		"select":
 			return "Glass cutter: click to select, Shift or Ctrl adds. Drag right to window select, left to crossing select."
 		"line":
@@ -992,6 +1015,11 @@ func click_at(p_in: Vector2, shift := false, exact := false) -> void:
 		return
 	if tool == "glass":
 		_glass_click(p_in, shift)
+		return
+	if tool == "photo_cal":
+		_photo_cal_click(p_in)
+		return
+	if tool == "photo_move":
 		return
 	if selecting_objects:
 		var hit := pick(p_in)
@@ -1366,10 +1394,14 @@ func _gui_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				if mb.pressed:
 					grab_focus()
-					if tool == "select" or selecting_objects:
+					if tool == "photo_move":
+						_photo_press(mb.position)
+					elif tool == "select" or selecting_objects:
 						_select_press(mb.position, mb.shift_pressed or mb.ctrl_pressed)
 					else:
 						click_at(to_inches(mb.position), mb.shift_pressed)
+				elif tool == "photo_move":
+					_photo_release()
 				elif tool == "select" or selecting_objects:
 					_select_release()
 		accept_event()
@@ -1379,6 +1411,8 @@ func _gui_input(event: InputEvent) -> void:
 		if _panning:
 			_fitted = false
 			pan += mm.relative
+		if not _photo_drag.is_empty():
+			_photo_motion(mm.position)
 		hover_at(to_inches(mm.position))
 		_mouse_px = mm.position
 
@@ -1451,6 +1485,7 @@ func _draw() -> void:
 	var p0 := to_screen(Vector2(0, project.height_in))
 	draw_rect(Rect2(p0, Vector2(project.width_in, project.height_in) * s), C_PAPER_INNER, false, 1.0)
 
+	_draw_photo()
 	_draw_grid()
 	if show_pieces:
 		for i in pieces.size():
@@ -1490,6 +1525,7 @@ func _draw() -> void:
 				draw_rect(Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), C_INK, false, 2.0)
 
 	_draw_preview()
+	_draw_photo_tools()
 	if not _measure.is_empty() and tool not in MEASURE_TOOLS:
 		_draw_measure()
 	if _press.get("mode", "") == "box" and _press.moved:
@@ -1847,6 +1883,8 @@ func commit_input() -> bool:
 	var plain: Variant = null
 	if text.find(",") < 0 and text.find("<") < 0 and not text.begins_with("@"):
 		plain = Coord.eval_number(text)
+	if plain != null and tool == "photo_cal":
+		return photo_calibrate_typed(float(plain))
 	if plain != null and tool == "offset":
 		offset_dist = maxf(float(plain), 0.001)
 		option_changed.emit("offset_dist", offset_dist)
@@ -2219,3 +2257,227 @@ func _draw_hud() -> void:
 	var off := Measure.HUD_OFFSET + (Vector2(8, 8) if _snap_kind not in ["", "grid"] else Vector2.ZERO)
 	var box := Measure.hud_place(cur, bsize, size, off)
 	_label_box(box.position, rows)
+
+
+# ---------- photo trace ----------
+
+## Copies the photo's state into the project (saved with it) and redraws.
+func photo_sync() -> void:
+	project.photo = photo.to_dict() if photo != null else {}
+	photo_changed.emit()
+	queue_redraw()
+
+
+## Attaches an image file as the underlay, fitted to the panel. If the current photo is missing
+## (relinking), its transform is kept instead. Returns false when the file cannot be read.
+func attach_photo(file: String) -> bool:
+	if photo != null and photo.missing:
+		if not photo.reload(file):
+			status_changed.emit("Could not read the image %s." % file)
+			return false
+		photo_sync()
+		status_changed.emit("Photo relinked: %s" % file.get_file())
+		return true
+	var p := PhotoTrace.from_file(file, project.width_in, project.height_in)
+	if p == null:
+		status_changed.emit("Could not read the image %s. Use PNG, JPG or WEBP." % file)
+		return false
+	photo = p
+	photo_sync()
+	status_changed.emit("Photo inserted at 45%% opacity. Use Move photo or Calibrate in the Photo trace card.")
+	return true
+
+
+func remove_photo() -> void:
+	photo = null
+	_photo_cal.clear()
+	_photo_drag = {}
+	if tool in ["photo_move", "photo_cal"]:
+		set_tool("select")
+	photo_sync()
+
+
+func set_photo_opacity(v: float) -> void:
+	if photo != null:
+		photo.opacity = clampf(v, 0.0, 1.0)
+		photo_sync()
+
+
+func set_photo_gray(on: bool) -> void:
+	if photo != null:
+		photo.grayscale = on
+		photo_sync()
+
+
+func set_photo_locked(on: bool) -> void:
+	if photo != null:
+		photo.locked = on
+		if on and tool == "photo_move":
+			set_tool("select")
+		photo_sync()
+
+
+func set_photo_visible(on: bool) -> void:
+	if photo != null:
+		photo.visible = on
+		photo_sync()
+
+
+func set_photo_rotation(deg: float) -> bool:
+	if photo == null or not photo.set_rotation(deg):
+		return false
+	photo_sync()
+	return true
+
+
+func photo_move_by(d: Vector2) -> bool:
+	if photo == null or not photo.move_by(d):
+		return false
+	photo_sync()
+	return true
+
+
+func photo_scale(factor: float) -> bool:
+	if photo == null or not photo.scale_about(photo.center, factor):
+		return false
+	photo_sync()
+	return true
+
+
+func _photo_cal_click(p: Vector2) -> void:
+	if photo == null or photo.missing or not photo.contains(p) and _photo_cal.is_empty():
+		status_changed.emit("Calibrate: click a point on the photo." if photo != null else "Insert a photo first.")
+		return
+	if photo.locked:
+		status_changed.emit("The photo is locked. Unlock it to calibrate.")
+		return
+	if _photo_cal.size() >= 2:
+		_photo_cal.clear()
+	_photo_cal.append(p)
+	if _photo_cal.size() == 2 and _photo_cal[0].distance_to(_photo_cal[1]) < 0.001:
+		_photo_cal.pop_back()
+		status_changed.emit("Pick a second point further from the first.")
+	else:
+		status_changed.emit(_tool_hint())
+	queue_redraw()
+
+
+## Typed real distance for the two calibration points. Scales the photo about the first point.
+func photo_calibrate_typed(real_in: float) -> bool:
+	_buf = ""
+	if photo == null or _photo_cal.size() < 2 or real_in <= 0.0:
+		status_changed.emit("Pick two points on the photo first, then type their real distance.")
+		queue_redraw()
+		return false
+	var before := photo.width_in
+	var ok := photo.calibrate(_photo_cal[0], _photo_cal[1], real_in)
+	_photo_cal.clear()
+	if ok:
+		photo_sync()
+		status_changed.emit("Photo calibrated: scaled x%s (%s in wide)." % [String.num(photo.width_in / before, 4), String.num(photo.width_in, 3)])
+	else:
+		status_changed.emit("The photo is locked. Unlock it to calibrate.")
+	queue_redraw()
+	return ok
+
+
+func _photo_handles_px() -> Dictionary:
+	var out := {}
+	if photo == null:
+		return out
+	var cs := photo.corners()
+	for i in 4:
+		out["c%d" % i] = to_screen(cs[i])
+	var top := (to_screen(cs[0]) + to_screen(cs[1])) * 0.5
+	var up := (top - to_screen(photo.center)).normalized()
+	out["rot"] = top + up * PHOTO_ROT_OFFSET_PX
+	return out
+
+
+func _photo_press(sp: Vector2) -> void:
+	if photo == null or photo.missing or photo.locked:
+		status_changed.emit(_tool_hint())
+		return
+	var hs := _photo_handles_px()
+	for k in hs:
+		if sp.distance_to(hs[k]) <= PHOTO_HANDLE_PX + 5.0:
+			_photo_drag = {"mode": k, "w0": photo.width_in, "c0": photo.center}
+			if k.begins_with("c"):
+				var opp: Vector2 = photo.corners()[(int(k.substr(1)) + 2) % 4]
+				_photo_drag["anchor"] = opp
+				_photo_drag["d0"] = maxf(0.001, to_inches(hs[k]).distance_to(opp))
+			return
+	var p := to_inches(sp)
+	if photo.contains(p):
+		_photo_drag = {"mode": "move", "grab": p - photo.center}
+
+
+func _photo_motion(sp: Vector2) -> void:
+	if photo == null or photo.locked:
+		return
+	var p := to_inches(sp)
+	var mode: String = _photo_drag.mode
+	if mode == "move":
+		photo.center = p - _photo_drag.grab
+	elif mode == "rot":
+		var v := p - photo.center
+		if v.length() > 0.001:
+			photo.set_rotation(rad_to_deg(v.angle()) - 90.0)
+	else:
+		var anchor: Vector2 = _photo_drag.anchor
+		var f := maxf(0.02, p.distance_to(anchor) / _photo_drag.d0)
+		photo.width_in = _photo_drag.w0 * f
+		photo.center = anchor + (_photo_drag.c0 - anchor) * f
+	queue_redraw()
+
+
+func _photo_release() -> void:
+	if not _photo_drag.is_empty():
+		_photo_drag = {}
+		photo_sync()
+
+
+func _draw_photo() -> void:
+	if photo == null or not photo.visible or photo.missing:
+		return
+	var tex: Texture2D = photo.gray_texture if photo.grayscale else photo.texture
+	if tex == null:
+		return
+	var pts := PackedVector2Array()
+	for c in photo.corners():
+		pts.append(to_screen(c))
+	draw_colored_polygon(pts, Color(1, 1, 1, photo.opacity), PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]), tex)
+	if tool == "photo_move" or tool == "photo_cal":
+		var edge := Color(C_PREVIEW, 0.8)
+		for i in 4:
+			draw_line(pts[i], pts[(i + 1) % 4], edge, 1.5)
+
+
+func _draw_photo_tools() -> void:
+	if photo == null or photo.missing or not photo.visible:
+		return
+	if tool == "photo_move" and not photo.locked:
+		var hs := _photo_handles_px()
+		var top: Vector2 = (hs["c0"] + hs["c1"]) * 0.5
+		draw_line(top, hs["rot"], C_INK, 1.5)
+		for k in hs:
+			var c: Vector2 = hs[k]
+			if k == "rot":
+				draw_circle(c, PHOTO_HANDLE_PX, C_HANDLE)
+				draw_arc(c, PHOTO_HANDLE_PX, 0.0, TAU, 20, C_INK, 2.0)
+			else:
+				var r := Vector2(PHOTO_HANDLE_PX, PHOTO_HANDLE_PX)
+				draw_rect(Rect2(c - r, r * 2.0), C_HANDLE)
+				draw_rect(Rect2(c - r, r * 2.0), C_INK, false, 2.0)
+	if tool == "photo_cal":
+		for q in _photo_cal:
+			var c := to_screen(q)
+			draw_circle(c, 5.0, C_PREVIEW)
+			draw_arc(c, 5.0, 0.0, TAU, 16, C_INK, 2.0)
+		if _photo_cal.size() == 1:
+			draw_line(to_screen(_photo_cal[0]), to_screen(_hover_raw), C_PREVIEW, 1.5)
+		elif _photo_cal.size() == 2:
+			draw_line(to_screen(_photo_cal[0]), to_screen(_photo_cal[1]), C_PREVIEW, 2.0)
+			if _font:
+				var mid := (to_screen(_photo_cal[0]) + to_screen(_photo_cal[1])) * 0.5
+				draw_string(_font, mid + Vector2(10, -10), "type the real distance: %s" % _buf, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, C_PREVIEW)

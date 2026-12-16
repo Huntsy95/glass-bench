@@ -86,7 +86,7 @@ Ctrl+0 or the arrow at the right end minimizes the ribbon and brings it back.
 Bottom right: cursor X Y (plus L and angle while drawing), the toggles below, the current layer and the clock.
 F7 or G grid (G cycles square, hex, polar; Shift+G off) · F9 grid snap
 F8 ortho (lock to horizontal or vertical) · F3 object snaps (pick kinds with the arrow)
-X origin and axes · F6 piece fill · F12 cursor readout (HUD) · F10 cycle theme
+X origin and axes · H show or hide the traced photo · F6 piece fill · F12 cursor readout (HUD) · F10 cycle theme
 F1 keyboard overlay (the app dims and blurs; Esc, F1 or a click closes it; Full list shows this text)
 Gear icon (top right): settings for theme, custom color, grid, snaps, command line and clock.
 
@@ -182,6 +182,9 @@ var glass_card: Control
 var picker: GlassPicker
 var pattern_card: Control
 var pat := {}
+var photo_card: Control
+var photo_ui := {}
+var _photo_syncing := false
 var new_dialog: ConfirmationDialog
 var mode := "designer"  ## "designer" (plan and buy) or "artisan" (bench work: cut, grind, foil, solder)
 var mode_pill: Button
@@ -839,6 +842,12 @@ func _side_panel() -> Control:
 	info_panel.setup.call_deferred(canvas)
 	_no_focus.call_deferred(info_panel)
 
+	photo_card = _photo_card()
+	photo_card.visible = false
+	v.add_child(photo_card)
+	v.move_child(photo_card, opt_box.get_index() + 1)
+	canvas.photo_changed.connect(_photo_card_sync)
+	canvas.tool_changed.connect(func(_t: String) -> void: _photo_card_sync())
 	var keys := Label.new()
 	keys.theme_type_variation = "DimLabel"
 	keys.add_theme_font_size_override("font_size", 12)
@@ -1254,6 +1263,7 @@ func ribbon_action(id: String) -> void:
 		"export": show_step(2)
 		"erase": canvas.delete_selected()
 		"zoom_fit": canvas.reset_view()
+		"photo_insert": _on_photo_insert()
 		"grid": _set_grid(last_grid if canvas.grid_mode == "off" else "off")
 		"axes":
 			canvas.show_axes = not canvas.show_axes
@@ -1420,6 +1430,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_F6: canvas.show_pieces = not canvas.show_pieces; canvas.queue_redraw(); _sync_status_bar()
 			KEY_F1: open_controls()
 			KEY_F2: toggle_cmd_history()
+			KEY_H: _toggle_photo()
 			KEY_X:
 				canvas.show_axes = not canvas.show_axes
 				canvas.queue_redraw()
@@ -1692,6 +1703,7 @@ func run_command(text: String) -> bool:
 			canvas.set_hud(not canvas.show_hud)
 			_sync_status_bar()
 			_cmd_log("Cursor readout %s." % ("on" if canvas.show_hud else "off"))
+		"photo": _on_photo_insert()
 		"numbers":
 			canvas.set_show_numbers(not canvas.show_numbers)
 			_cmd_log("Piece numbers %s." % ("on" if canvas.show_numbers else "off"))
@@ -1813,6 +1825,147 @@ func _do_new() -> void:
 	_set_status("New panel.")
 
 
+## Photo trace: pick an image file (PNG, JPG, WEBP) as the semi-transparent underlay.
+func _on_photo_insert() -> void:
+	var d := _dialog(FileDialog.FILE_MODE_OPEN_FILE, "*.png, *.jpg, *.jpeg, *.webp ; Images")
+	d.title = "Insert photo to trace"
+	d.file_selected.connect(func(path: String) -> void:
+		canvas.attach_photo(path)
+		d.queue_free())
+
+
+func _photo_card() -> Control:
+	var card := PanelContainer.new()
+	card.name = "PhotoCard"
+	card.theme_type_variation = "Card"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	card.add_child(box)
+	var title := Label.new()
+	title.text = "Photo trace"
+	box.add_child(title)
+	var fl := Label.new()
+	fl.theme_type_variation = "DimLabel"
+	fl.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	box.add_child(fl)
+	photo_ui["file"] = fl
+	box.add_child(_small_label("Opacity"))
+	var op := HSlider.new()
+	op.min_value = 0
+	op.max_value = 100
+	op.step = 1
+	op.focus_mode = Control.FOCUS_NONE
+	op.value_changed.connect(func(x: float) -> void:
+		if not _photo_syncing:
+			canvas.set_photo_opacity(x / 100.0))
+	box.add_child(op)
+	photo_ui["opacity"] = op
+	for k in [["gray", "Grayscale"], ["locked", "Lock position"], ["visible", "Show photo (H)"]]:
+		var cb := CheckBox.new()
+		cb.text = k[1]
+		cb.focus_mode = Control.FOCUS_NONE
+		var key: String = k[0]
+		cb.toggled.connect(func(on: bool) -> void:
+			if _photo_syncing:
+				return
+			if key == "gray":
+				canvas.set_photo_gray(on)
+			elif key == "locked":
+				canvas.set_photo_locked(on)
+			else:
+				canvas.set_photo_visible(on))
+		box.add_child(cb)
+		photo_ui[key] = cb
+	var rrow := HBoxContainer.new()
+	var rl := Label.new()
+	rl.text = "Rotation"
+	rl.theme_type_variation = "DimLabel"
+	rrow.add_child(rl)
+	var rs := SpinBox.new()
+	rs.min_value = 0
+	rs.max_value = 360
+	rs.step = 0.5
+	rs.suffix = "°"
+	rs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rs.value_changed.connect(func(x: float) -> void:
+		if not _photo_syncing:
+			canvas.set_photo_rotation(x))
+	rrow.add_child(rs)
+	box.add_child(rrow)
+	photo_ui["rotation"] = rs
+	var size_l := Label.new()
+	size_l.theme_type_variation = "DimLabel"
+	box.add_child(size_l)
+	photo_ui["size"] = size_l
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var mv := Button.new()
+	mv.text = "Move photo"
+	mv.toggle_mode = true
+	mv.tooltip_text = "Drag the photo; corners scale it, the round handle rotates it (needs the photo unlocked)"
+	mv.focus_mode = Control.FOCUS_NONE
+	mv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mv.pressed.connect(func() -> void: _pick_tool("select" if canvas.tool == "photo_move" else "photo_move"))
+	row.add_child(mv)
+	photo_ui["move"] = mv
+	var cal := Button.new()
+	cal.text = "Calibrate"
+	cal.toggle_mode = true
+	cal.tooltip_text = "Click two points on the photo, then type their real distance"
+	cal.focus_mode = Control.FOCUS_NONE
+	cal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cal.pressed.connect(func() -> void: _pick_tool("select" if canvas.tool == "photo_cal" else "photo_cal"))
+	row.add_child(cal)
+	photo_ui["cal"] = cal
+	box.add_child(row)
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 6)
+	var rep := Button.new()
+	rep.text = "Change photo"
+	rep.focus_mode = Control.FOCUS_NONE
+	rep.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rep.pressed.connect(_on_photo_insert)
+	row2.add_child(rep)
+	var rm := Button.new()
+	rm.text = "Remove"
+	rm.focus_mode = Control.FOCUS_NONE
+	rm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rm.pressed.connect(func() -> void:
+		canvas.remove_photo()
+		_set_status("Photo removed."))
+	row2.add_child(rm)
+	box.add_child(row2)
+	return card
+
+
+func _photo_card_sync() -> void:
+	if photo_card == null:
+		return
+	var ph: PhotoTrace = canvas.photo
+	photo_card.visible = ph != null and step == 0
+	if ph == null:
+		return
+	_photo_syncing = true
+	(photo_ui["file"] as Label).text = ("Missing: " if ph.missing else "") + ph.path.get_file()
+	(photo_ui["opacity"] as HSlider).value = roundf(ph.opacity * 100.0)
+	(photo_ui["gray"] as CheckBox).button_pressed = ph.grayscale
+	(photo_ui["locked"] as CheckBox).button_pressed = ph.locked
+	(photo_ui["visible"] as CheckBox).button_pressed = ph.visible
+	(photo_ui["rotation"] as SpinBox).value = ph.rotation_deg
+	(photo_ui["size"] as Label).text = "%s × %s in" % [String.num(ph.width_in, 2), String.num(ph.height_in(), 2)]
+	(photo_ui["move"] as Button).set_pressed_no_signal(canvas.tool == "photo_move")
+	(photo_ui["cal"] as Button).set_pressed_no_signal(canvas.tool == "photo_cal")
+	_photo_syncing = false
+
+
+func _toggle_photo() -> void:
+	if canvas.photo == null:
+		_set_status("No photo to show or hide. Insert one with PHOTO.")
+		return
+	canvas.set_photo_visible(not canvas.photo.visible)
+	_set_status("Photo %s." % ("shown" if canvas.photo.visible else "hidden"))
+
+
 func _on_open() -> void:
 	var d := _dialog(FileDialog.FILE_MODE_OPEN_FILE)
 	d.file_selected.connect(func(path: String) -> void:
@@ -1823,7 +1976,10 @@ func _on_open() -> void:
 			current_path = path
 			canvas.load_project(p)
 			_sync_fields()
-			_set_status("Opened %s" % path.get_file())
+			var warn := ""
+			if canvas.photo != null and canvas.photo.missing:
+				warn = ". Warning: photo file not found (%s), its position is kept" % canvas.photo.path
+			_set_status("Opened %s%s" % [path.get_file(), warn])
 		d.queue_free())
 
 
@@ -1881,6 +2037,7 @@ func show_step(i: int) -> void:
 		opt_box.visible = false
 	glass_card.visible = step == 1
 	pattern_card.visible = step == 2
+	_photo_card_sync()
 	layout_card.visible = step == STEP_LAYOUT
 	cut_card.visible = step == STEP_CUT
 	soon_card.visible = STEP_SOON.has(step)

@@ -52,6 +52,8 @@ Snaps, each toggleable in the side panel: end, mid, center, intersection, tangen
 
 Projects save as `.glassbench` JSON files. Units are inches, with the origin at the panel's bottom-left corner.
 
+Photo trace: Home > View > Insert photo (or the commands PHOTO, TRACE, IMAGEATTACH) picks a PNG, JPG or WEBP and shows it under the grid and shapes at 45% opacity, fitted to the panel. The Photo trace card in the side panel has opacity, grayscale, lock, show/hide (H), rotation, Move photo (drag; corners scale, the round handle rotates), Calibrate (click two points on the photo, type the real distance, math allowed, e.g. 3/2*2) and Remove. The photo is a visual aid only: snapping, picking, pieces and exports ignore it. Projects save as format 4: the photo is stored as its file path (absolute) plus position, scale, rotation, opacity and flags, not embedded. If the file is gone on open, the status bar warns, the position is kept, and Insert photo relinks it (a file with the same name next to the project file is found automatically). Formats 1 to 3 still open.
+
 ## Layout
 
 - `scripts/design_canvas.gd`: drawing surface, grid, snapping, tools

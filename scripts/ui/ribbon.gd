@@ -76,6 +76,7 @@ const TABS := [
 			{"id": "grid", "name": "Grid", "key": "F7", "kind": "view", "glyph": "#"},
 			{"id": "axes", "name": "Origin and axes", "key": "X", "kind": "view", "glyph": "+"},
 			{"id": "fill", "name": "Piece fill", "key": "F6", "kind": "view", "glyph": "■"},
+			{"id": "photo_insert", "name": "Insert photo", "tip": "Insert a photo to trace over (PHOTO). Hide or show it with H", "kind": "action", "icon": "photo", "glyph": "▨"},
 		]},
 	]},
 	{"id": "glass", "name": "Glass", "panels": [
