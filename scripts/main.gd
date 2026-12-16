@@ -52,7 +52,7 @@ Right click ends a chain of lines.
 [b]Typed input[/b]  (any drawing or modify tool; type, then Enter or Space)
 3,4 exact point · @2,1 relative to the last point · @12*2<45 length and angle (degrees, counter-clockwise from right)
 12*2 a distance toward the cursor (circle: radius, offset: distance, polar: copies)
-Math works: + - * / ( ) and fractions like 3/8 or 1 1/2. Typed points skip snapping.
+Math works: + - * / ( ) and fractions like 3/8 or 1+1/2 (Space commits, like Enter). Typed points skip snapping.
 Backspace edits · Esc clears the text first, then Esc again leaves the tool
 
 [b]Modify[/b]  (select first for Mirror, Rotate, Array, Polar)
