@@ -20,6 +20,7 @@ This first build covers the Design step only.
 | Crossing select | Drag left on empty paper (green dashed box, takes anything it touches) |
 | Select all | Ctrl+A |
 | Trim (Shift+click extends), Mirror, Rotate, Array, Polar array, Offset | T, M, Q, R, P, O |
+| Command line (LINE, L, TRIM, ZOOM, THEME name...; Enter or Space runs, empty Enter repeats) | Ctrl+9 or the CMD button |
 | Cycle grid style (square, hex, polar) | G |
 | Grid on/off | F7 or Shift+G |
 | Grid snap, ortho, object snaps | F9, F8, F3 |

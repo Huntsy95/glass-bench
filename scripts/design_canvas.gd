@@ -55,6 +55,7 @@ var line_width := 1.0  ## theme scale for shape line widths
 
 var project := ProjectData.new()
 var tool := "select"
+var extend_mode := false  ## trim tool: plain clicks extend instead of cut (EXTEND command)
 var grid_mode := "square"
 var grid_step_in := 0.25
 var snap_enabled := true
@@ -225,6 +226,7 @@ func _snap_polar(p: Vector2) -> Vector2:
 
 func set_tool(t: String) -> void:
 	tool = t
+	extend_mode = false
 	_buf = ""
 	_clicks.clear()
 	_press = {}
@@ -465,7 +467,7 @@ func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
 			var i := pick(raw)
 			if i >= 0:
 				var res: Array[Dictionary] = []
-				if shift:
+				if shift or extend_mode:
 					res.append(Trim.extend(project.shapes, i, raw))
 				else:
 					res = Trim.trim(project.shapes, i, raw)

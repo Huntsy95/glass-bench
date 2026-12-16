@@ -36,8 +36,10 @@ var SB_OFF := Color("232836")
 var FRAME_COLOR := Color("23262d")
 var STATUS_COLOR := Color("161a22")
 const Themes := preload("res://scripts/themes.gd")
+const Commands := preload("res://scripts/commands.gd")
+const CMD_INPUT_START := "0123456789.-@("
 const SETTINGS_PATH := "user://settings.cfg"
-const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nF1 all controls"
+const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line\nF1 all controls"
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
 Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
@@ -71,11 +73,27 @@ F7 or G grid (G cycles square, hex, polar; Shift+G off) · F9 grid snap
 F8 ortho (lock to horizontal or vertical) · F3 object snaps (pick kinds with the arrow)
 X origin and axes · F6 piece fill · F1 this window · F10 cycle theme · Shift+F10 cycle font
 
+[b]Command line[/b]  (Ctrl+9 or the CMD button toggles it; when on, letters type into it instead of firing hotkeys)
+Type a command, then Enter or Space. Empty Enter repeats the last command. Esc clears the text.
+LINE L · ARC A · CIRCLE C · BOX B REC RECTANG · TRIM TR T · EXTEND EX · MIRROR MI M · ROTATE RO Q
+ARRAY AR R · POLAR P · OFFSET O · SELECT V · ERASE E DELETE · UNDO U · REDO · ZOOM Z (fits the panel)
+GRID · SNAP · ORTHO · OSNAP · AXES · FILL (toggle, or add ON / OFF) · THEME name · FONT name · HELP ?
+While a tool is active, 3,4 or @12<45 typed there is a point; Enter places it.
+
 [b]Files[/b]
 Ctrl+S save · Ctrl+O open · Delete or Backspace removes the selection"""
 
 var canvas: DesignCanvas
 var status: Label
+var cmdline_on := true
+var cmd_panel: Control
+var cmd_buf := ""
+var cmd_last := ""
+var cmd_prompt := "Command:"
+var cmd_history: Array[String] = []
+var cmd_hist_labels: Array[Label] = []
+var cmd_prompt_label: Label
+var cmd_input_label: Label
 var cursor_label: Label
 var shape_count: Label
 var sb_buttons := {}
@@ -111,11 +129,12 @@ func _ready() -> void:
 	custom_color = Color.from_string(_load_setting("custom_color", Themes.CUSTOM_DEFAULT.to_html(false)), Themes.CUSTOM_DEFAULT)
 	custom_dark = _load_setting("custom_dark", "true") == "true"
 	_set_font(_load_setting("font", "fredoka"))
+	cmdline_on = _load_setting("cmdline", "true") == "true"
 	_read_palette(_theme_dict(theme_id))
 	theme = _build_theme()
 	library = GlassLibrary.load_all()
 	_build_ui()
-	canvas.status_changed.connect(func(t: String) -> void: status.text = t)
+	canvas.status_changed.connect(_on_status)
 	canvas.shapes_changed.connect(_refresh_counts)
 	canvas.cursor_moved.connect(_on_cursor_moved)
 	canvas.option_changed.connect(_on_option_changed)
@@ -331,6 +350,8 @@ func _build_theme() -> Theme:
 	t.set_color("font_color", "DimLabel", TEXT_DIM)
 	t.set_type_variation("CanvasFrame", "PanelContainer")
 	t.set_stylebox("panel", "CanvasFrame", _box(FRAME_COLOR, INK, 3, 4))
+	t.set_type_variation("CmdPanel", "PanelContainer")
+	t.set_stylebox("panel", "CmdPanel", _box(STATUS_COLOR, INK, 3, 4))
 	t.set_type_variation("StatusPanel", "PanelContainer")
 	t.set_stylebox("panel", "StatusPanel", _box(STATUS_COLOR, INK, 3, 0))
 	t.set_color("default_color", "RichTextLabel", TEXT)
@@ -376,7 +397,13 @@ func _build_ui() -> void:
 	canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	canvas_frame.add_child(canvas)
-	body.add_child(canvas_frame)
+	var canvas_col := VBoxContainer.new()
+	canvas_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	canvas_col.add_theme_constant_override("separation", 6)
+	canvas_col.add_child(canvas_frame)
+	canvas_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	canvas_col.add_child(_cmd_panel())
+	body.add_child(canvas_col)
 	body.add_child(_side_panel())
 
 	root.add_child(_status_bar())
@@ -624,6 +651,8 @@ func _on_option_changed(key: String, value: float) -> void:
 
 
 func _on_tool_changed(t: String) -> void:
+	cmd_buf = ""
+	_cmd_refresh()
 	if tool_buttons.has(t):
 		tool_buttons[t].button_pressed = true
 	opt_box.visible = opt_rows.has(t)
@@ -709,6 +738,7 @@ func _status_bar() -> Control:
 		_sync_status_bar())
 	_sb_toggle(row, "axes", "AXES", "Origin and XYZ axes (X)", canvas.show_axes, func(on: bool) -> void: canvas.show_axes = on; canvas.queue_redraw())
 	_sb_toggle(row, "fill", "FILL", "Tint detected glass pieces (F6)", canvas.show_pieces, func(on: bool) -> void: canvas.show_pieces = on; canvas.queue_redraw())
+	_sb_toggle(row, "cmd", "CMD", "Command line (Ctrl+9)", cmdline_on, func(on: bool) -> void: _set_cmdline(on))
 	var help := Button.new()
 	help.text = "? Controls"
 	help.tooltip_text = "All controls and hotkeys (F1)"
@@ -730,7 +760,7 @@ func _set_grid(mode: String) -> void:
 
 func _sync_status_bar() -> void:
 	var states := {"grid": canvas.grid_mode != "off", "gsnap": canvas.snaps["grid"], "ortho": canvas.ortho,
-		"osnap": canvas.snap_enabled, "axes": canvas.show_axes, "fill": canvas.show_pieces}
+		"osnap": canvas.snap_enabled, "axes": canvas.show_axes, "fill": canvas.show_pieces, "cmd": cmdline_on}
 	for k in states:
 		sb_buttons[k].set_pressed_no_signal(states[k])
 	for i in grid_menu.item_count:
@@ -751,6 +781,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if get_viewport().gui_get_focus_owner() is LineEdit:
 		return
+	if cmdline_on and _cmdline_key(k):
+		get_viewport().set_input_as_handled()
+		return
 	if canvas.wants_key(k):
 		canvas.handle_key(k)
 		get_viewport().set_input_as_handled()
@@ -761,6 +794,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_A: canvas.select_all()
 			KEY_Z: canvas.undo()
 			KEY_Y: canvas.redo()
+			KEY_9: _set_cmdline(not cmdline_on)
 			KEY_S: _on_save()
 			KEY_O: _on_open()
 			_: handled = false
@@ -807,6 +841,196 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_: handled = false
 	if handled:
 		get_viewport().set_input_as_handled()
+
+
+# ---------- command line ----------
+
+func _cmd_panel() -> Control:
+	var panel := PanelContainer.new()
+	panel.theme_type_variation = "CmdPanel"
+	cmd_panel = panel
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 0)
+	panel.add_child(col)
+	for i in 3:
+		var l := Label.new()
+		l.theme_type_variation = "DimLabel"
+		l.clip_text = true
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.add_child(l)
+		cmd_hist_labels.append(l)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	col.add_child(row)
+	cmd_prompt_label = Label.new()
+	cmd_prompt_label.custom_minimum_size.x = 120
+	row.add_child(cmd_prompt_label)
+	cmd_input_label = Label.new()
+	cmd_input_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cmd_input_label.clip_text = true
+	cmd_input_label.custom_minimum_size.x = 40
+	row.add_child(cmd_input_label)
+	panel.visible = cmdline_on
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cmd_refresh()
+	return panel
+
+
+func _cmd_log(line: String) -> void:
+	if line == "" or (not cmd_history.is_empty() and cmd_history[cmd_history.size() - 1] == line):
+		return
+	cmd_history.append(line)
+	while cmd_history.size() > 50:
+		cmd_history.pop_front()
+	_cmd_refresh()
+
+
+func _cmd_refresh() -> void:
+	if cmd_input_label == null:
+		return
+	var n := cmd_history.size()
+	for i in 3:
+		var j := n - 3 + i
+		cmd_hist_labels[i].text = cmd_history[j] if j >= 0 else ""
+	cmd_prompt_label.text = cmd_prompt
+	cmd_input_label.text = cmd_buf + "\u2588"
+
+
+func _on_status(t: String) -> void:
+	status.text = t
+	cmd_prompt = "Command:" if canvas.tool == "select" else t
+	if t != "" and not (canvas.tool == "select" and t == canvas._tool_hint()):
+		_cmd_log(t)
+	_cmd_refresh()
+
+
+func _set_cmdline(on: bool) -> void:
+	cmdline_on = on
+	if cmd_panel:
+		cmd_panel.visible = on
+	if not on:
+		cmd_buf = ""
+		canvas.set_input_buffer("")
+	_save_setting("cmdline", "true" if on else "false")
+	_sync_status_bar()
+	_cmd_refresh()
+
+
+## Text that looks like a point or number (not a command) while a drawing tool runs.
+func _cmd_is_coord(t: String) -> bool:
+	return canvas.tool != "select" and t != "" and CMD_INPUT_START.find(t.substr(0, 1)) >= 0
+
+
+func _cmd_set(t: String) -> void:
+	cmd_buf = t
+	canvas.set_input_buffer(t if _cmd_is_coord(t) else "")
+	_cmd_refresh()
+
+
+## Returns true when the command line consumed the key.
+func _cmdline_key(k: InputEventKey) -> bool:
+	if k.ctrl_pressed or k.alt_pressed or k.meta_pressed:
+		return false
+	match k.keycode:
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+			# THEME and FONT take a name: Space after the word starts the argument.
+			if k.keycode == KEY_SPACE and cmd_buf.find(" ") < 0 and Commands.resolve(cmd_buf)["cmd"] in ["theme", "font"]:
+				_cmd_set(cmd_buf + " ")
+				return true
+			_cmd_submit()
+			return true
+		KEY_ESCAPE:
+			if cmd_buf == "":
+				return false
+			_cmd_set("")
+			return true
+		KEY_BACKSPACE:
+			if cmd_buf == "":
+				return false
+			_cmd_set(cmd_buf.substr(0, cmd_buf.length() - 1))
+			return true
+	if k.unicode > 32 and k.unicode != 127:
+		_cmd_set(cmd_buf + char(k.unicode))
+		return true
+	return false
+
+
+func _cmd_submit() -> void:
+	var text := cmd_buf.strip_edges()
+	if text == "":
+		if cmd_last != "":
+			_cmd_log("Command: %s" % cmd_last.to_upper())
+			run_command(cmd_last)
+		return
+	if _cmd_is_coord(text):
+		canvas.set_input_buffer(text)
+		if canvas.commit_input():
+			_cmd_log("> " + text)
+			_cmd_set("")
+		return
+	_cmd_log("Command: %s" % text.to_upper())
+	_cmd_set("")
+	if run_command(text):
+		cmd_last = text
+
+
+## Run one command line command. Returns false when it was not understood.
+func run_command(text: String) -> bool:
+	var r := Commands.resolve(text)
+	var args: Array = r["args"]
+	match r["cmd"]:
+		"":
+			_cmd_log("Unknown command \"%s\". Press F1 for help." % r["word"])
+			return false
+		"extend":
+			_pick_tool("trim")
+			canvas.extend_mode = canvas.tool == "trim"
+			if canvas.extend_mode:
+				_cmd_log("Extend: click a line to extend it to the next edge.")
+		"erase": canvas.delete_selected()
+		"undo": canvas.undo()
+		"redo": canvas.redo()
+		"zoom": canvas.reset_view()
+		"help": controls_dialog.popup_centered()
+		"grid":
+			var on := _cmd_flag(args, canvas.grid_mode != "off")
+			_set_grid(last_grid if on else "off")
+		"snap": canvas.snaps["grid"] = _cmd_flag(args, canvas.snaps["grid"])
+		"ortho": canvas.ortho = _cmd_flag(args, canvas.ortho)
+		"osnap": canvas.snap_enabled = _cmd_flag(args, canvas.snap_enabled)
+		"axes":
+			canvas.show_axes = _cmd_flag(args, canvas.show_axes)
+			canvas.queue_redraw()
+		"fill":
+			canvas.show_pieces = _cmd_flag(args, canvas.show_pieces)
+			canvas.queue_redraw()
+		"theme":
+			var arg := String(args[0]) if not args.is_empty() else ""
+			if Themes.ids().has(arg):
+				apply_theme(arg)
+			else:
+				_cmd_log("Themes: %s" % ", ".join(Themes.ids()))
+				return arg == ""
+		"font":
+			var arg := String(args[0]) if not args.is_empty() else ""
+			if _font_ids().has(arg):
+				apply_font(arg)
+			else:
+				_cmd_log("Fonts: %s" % ", ".join(_font_ids()))
+				return arg == ""
+		_:
+			_pick_tool(r["cmd"])
+	_sync_status_bar()
+	return true
+
+
+func _cmd_flag(args: Array, cur: bool) -> bool:
+	if not args.is_empty():
+		if args[0] == "on":
+			return true
+		if args[0] == "off":
+			return false
+	return not cur
 
 
 func _pick_tool(id: String) -> void:

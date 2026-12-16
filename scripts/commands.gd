@@ -1,0 +1,39 @@
+extends RefCounted
+## Command line vocabulary: maps typed text (AutoCAD style aliases) to a canonical command.
+
+const ALIASES := {
+	"line": "line", "l": "line",
+	"arc": "arc", "a": "arc",
+	"circle": "circle", "c": "circle",
+	"box": "box", "rectang": "box", "rec": "box", "b": "box",
+	"trim": "trim", "tr": "trim", "t": "trim",
+	"extend": "extend", "ex": "extend",
+	"mirror": "mirror", "mi": "mirror", "m": "mirror",
+	"rotate": "rotate", "ro": "rotate", "q": "rotate",
+	"array": "array", "ar": "array", "r": "array",
+	"polar": "polar", "arraypolar": "polar", "p": "polar",
+	"offset": "offset", "o": "offset",
+	"select": "select", "v": "select",
+	"erase": "erase", "e": "erase", "delete": "erase",
+	"undo": "undo", "u": "undo",
+	"redo": "redo",
+	"zoom": "zoom", "z": "zoom",
+	"grid": "grid", "snap": "snap", "ortho": "ortho", "osnap": "osnap",
+	"axes": "axes", "fill": "fill",
+	"theme": "theme", "font": "font",
+	"help": "help", "?": "help",
+}
+
+
+## "Theme Dusk" -> {cmd: "theme", args: ["dusk"]}. Unknown text gives cmd "" and the upper-cased word in "word".
+static func resolve(text: String) -> Dictionary:
+	var parts := text.strip_edges().to_lower().split(" ", false)
+	if parts.is_empty():
+		return {"cmd": "", "args": [], "word": ""}
+	var word := parts[0]
+	var args: Array = []
+	for i in range(1, parts.size()):
+		args.append(parts[i])
+	if ALIASES.has(word):
+		return {"cmd": ALIASES[word], "args": args, "word": word.to_upper()}
+	return {"cmd": "", "args": args, "word": word.to_upper()}
