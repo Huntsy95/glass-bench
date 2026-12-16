@@ -4,7 +4,7 @@ extends RefCounted
 ## Saved as JSON with a .glassbench extension. Units are inches, Y up, origin at the
 ## panel's bottom-left corner.
 
-const FORMAT := 2
+const FORMAT := 3
 const LINETYPES := ["solid", "dashed", "dotted", "center"]
 const WEIGHTS := [0.0, 0.125, 0.1875, 0.21875, 0.25, 0.375]  ## inches; 0 = hairline
 const EXTENSION := "glassbench"
@@ -19,6 +19,8 @@ var shapes: Array[Dictionary] = []
 var layers: Array[Dictionary] = default_layers()
 var current_layer := 0
 var log_entries: Array[Dictionary] = []
+## Glass per piece: {point: Vector2 (interior point), glass_id: String, grain_deg: float}. See GlassAssign.
+var glass_assignments: Array = []
 
 
 static func make_layer(lname: String, color: Variant = null, weight := 0.0, linetype := "solid", cuts := true) -> Dictionary:
@@ -85,6 +87,7 @@ func to_dict() -> Dictionary:
 		"current_layer": current_layer,
 		"shapes": out_shapes,
 		"log": log_entries,
+		"glass": _glass_to_json(),
 	}
 
 
@@ -113,10 +116,28 @@ static func from_dict(d: Dictionary) -> ProjectData:
 		if not shape.is_empty():
 			shape["layer"] = clampi(int(shape.get("layer", 0)), 0, p.layers.size() - 1)
 			p.shapes.append(shape)
+	for g in d.get("glass", []):
+		if g is Dictionary and g.get("point") is Array and g.point.size() == 2:
+			p.glass_assignments.append({"point": Vector2(float(g.point[0]), float(g.point[1])),
+				"glass_id": str(g.get("glass_id", "")), "grain_deg": float(g.get("grain_deg", 0.0))})
 	for e in d.get("log", []):
 		if e is Dictionary:
 			p.log_entries.append(e)
 	return p
+
+
+func _glass_to_json() -> Array:
+	var out: Array = []
+	for g in glass_assignments:
+		out.append({"point": [g.point.x, g.point.y], "glass_id": g.glass_id, "grain_deg": g.grain_deg})
+	return out
+
+
+func duplicate_glass() -> Array:
+	var out: Array = []
+	for g in glass_assignments:
+		out.append(g.duplicate())
+	return out
 
 
 func _layers_to_json() -> Array:
@@ -158,7 +179,15 @@ static func _shape_to_json(s: Dictionary) -> Dictionary:
 	var out := {}
 	for k in s:
 		var v: Variant = s[k]
-		out[k] = [v.x, v.y] if v is Vector2 else v
+		if v is Vector2:
+			out[k] = [v.x, v.y]
+		elif k == "pts" and v is Array:
+			var arr: Array = []
+			for q in v:
+				arr.append([q.x, q.y] if q is Vector2 else q)
+			out[k] = arr
+		else:
+			out[k] = v
 	return out
 
 
@@ -170,6 +199,12 @@ static func _shape_from_json(s: Variant) -> Dictionary:
 		var v: Variant = s[k]
 		if k in ["a", "b", "center"] and v is Array and v.size() == 2:
 			out[k] = Vector2(float(v[0]), float(v[1]))
+		elif k == "pts" and v is Array:
+			var arr: Array = []
+			for q in v:
+				if q is Array and q.size() == 2:
+					arr.append(Vector2(float(q[0]), float(q[1])))
+			out[k] = arr
 		elif v is float or v is int:
 			out[k] = float(v)
 		else:

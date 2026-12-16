@@ -16,12 +16,13 @@ var _sig := ""
 var _sel_hash := 0
 var _dirty := false
 var _timer := 0.0
+## Glass sheets in the library (set by the host; -1 hides the row).
+var library_count := -1
 
 
 func setup(c: DesignCanvas) -> void:
 	canvas = c
-	if get_child_count() == 0:
-		_build_cards()
+	build_cards()
 	for sig in [c.shapes_changed, c.status_changed, c.layer_list_changed, c.layers_changed]:
 		sig.connect(_mark_dirty)
 	refresh()
@@ -45,7 +46,10 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- layout
 
-func _build_cards() -> void:
+## Builds the cards once. Safe to call early so a host can insert its own cards with add_card().
+func build_cards() -> void:
+	if _props_body != null:
+		return
 	add_theme_constant_override("separation", 8)
 	_props_body = _card("Properties")
 	_stats_body = _card("Panel stats")
@@ -71,17 +75,31 @@ func _build_cards() -> void:
 	bench.add_child(note)
 
 
+## Adds a collapsible card (same look as the built-in ones) at child index `at` (-1 = end).
+func add_card(title: String, at := -1) -> VBoxContainer:
+	var body := _card(title)
+	if at >= 0:
+		move_child(body.get_parent().get_parent(), at)
+	return body
+
+
 func _card(title: String) -> VBoxContainer:
 	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
 	add_child(card)
 	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
 	card.add_child(box)
 	var head := Button.new()
+	head.theme_type_variation = "CardHeader"
 	head.flat = true
+	head.focus_mode = Control.FOCUS_NONE
 	head.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	head.text = "▾ " + title
+	head.tooltip_text = "Click to collapse or expand"
 	box.add_child(head)
 	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 4)
 	box.add_child(body)
 	head.pressed.connect(func() -> void:
 		body.visible = not body.visible
@@ -271,14 +289,17 @@ func _refresh_stats() -> void:
 	for s in p.cut_shapes():
 		cut += shape_length(s)
 	var rows := [
+		["Shapes", str(p.shapes.size())],
 		["Pieces", str(canvas.pieces.size())],
 		["Panel", "%s x %s in" % [_n(p.width_in), _n(p.height_in)]],
 		["Glass area", "%.1f in²  (%.2f ft²)" % [area, area / 144.0]],
 		["Cut length", _fmt_len(cut)],
 		["Foil (%s)" % p.foil, _fmt_len(foil)],
 		["Foil +10%", _fmt_len(foil * 1.1)],
-		["Solder (rough estimate)", "%.2f lb" % (p.width_in * p.height_in / 144.0 / SOLDER_FT2_PER_LB)],
+		["Solder (rough)", "%.2f lb" % (p.width_in * p.height_in / 144.0 / SOLDER_FT2_PER_LB)],
 	]
+	if library_count >= 0:
+		rows.append(["Glass library", "%d sheets" % library_count])
 	var grid := GridContainer.new()
 	grid.columns = 2
 	_stats_body.add_child(grid)

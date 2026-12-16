@@ -2,6 +2,7 @@ class_name Geo
 extends RefCounted
 ## Pure geometry helpers. Everything here works in inches, with Y pointing up.
 
+const SplineLib := preload("res://scripts/spline.gd")
 const ARC_STEPS := 48
 const CIRCLE_STEPS := 72
 
@@ -65,7 +66,14 @@ static func shape_points(s: Dictionary) -> PackedVector2Array:
 			for i in ARC_STEPS + 1:
 				var t: float = s.start + s.sweep * i / ARC_STEPS
 				pts.append(s.center + Vector2(cos(t), sin(t)) * s.radius)
+		"spline":
+			pts = SplineLib.sample(_fit(s))
 	return pts
+
+
+## Fit points of a spline shape as a packed array.
+static func _fit(s: Dictionary) -> PackedVector2Array:
+	return PackedVector2Array(s.get("pts", []))
 
 
 ## Points worth snapping to: ends, corners, centers.
@@ -85,6 +93,8 @@ static func snap_points(s: Dictionary) -> PackedVector2Array:
 		"arc":
 			var p := shape_points(s)
 			pts.append_array([p[0], p[p.size() - 1], s.center])
+		"spline":
+			pts = _fit(s)
 	return pts
 
 
@@ -116,6 +126,11 @@ static func primitives(s: Dictionary) -> Array[Dictionary]:
 			out.append({"seg": false, "c": s.center, "r": s.radius, "start": 0.0, "sweep": TAU})
 		"arc":
 			out.append({"seg": false, "c": s.center, "r": s.radius, "start": s.start, "sweep": s.sweep})
+		"spline":
+			var sp := shape_points(s)
+			for i in sp.size() - 1:
+				if sp[i] != sp[i + 1]:
+					out.append({"seg": true, "a": sp[i], "b": sp[i + 1]})
 	return out
 
 
@@ -236,6 +251,10 @@ static func midpoints(s: Dictionary) -> PackedVector2Array:
 				out.append((p[i] + p[i + 1]) * 0.5)
 		"arc":
 			out.append(s.center + Vector2.from_angle(s.start + s.sweep * 0.5) * s.radius)
+		"spline":
+			var sp := shape_points(s)
+			if sp.size() > 0:
+				out.append(sp[sp.size() / 2])
 	return out
 
 
@@ -253,6 +272,10 @@ static func endpoints(s: Dictionary) -> PackedVector2Array:
 		"arc":
 			var p := shape_points(s)
 			out.append_array([p[0], p[p.size() - 1]])
+		"spline":
+			var f := _fit(s)
+			if f.size() > 0:
+				out.append_array([f[0], f[f.size() - 1]])
 	return out
 
 
@@ -271,6 +294,8 @@ static func handles(s: Dictionary) -> PackedVector2Array:
 		"arc":
 			var p := shape_points(s)
 			return PackedVector2Array([p[0], p[p.size() - 1], midpoints(s)[0]])
+		"spline":
+			return _fit(s)
 	return PackedVector2Array()
 
 
@@ -296,6 +321,11 @@ static func with_handle(s: Dictionary, i: int, pos: Vector2) -> Dictionary:
 			var rebuilt := arc_from_three_points(h[0], h[1], h[2])
 			if not rebuilt.is_empty():
 				out = rebuilt
+		"spline":
+			var f := _fit(s)
+			if i >= 0 and i < f.size():
+				f[i] = pos
+				out["pts"] = Array(f)
 	return out
 
 
@@ -304,6 +334,11 @@ static func moved(s: Dictionary, delta: Vector2) -> Dictionary:
 	for k in ["a", "b", "center"]:
 		if out.has(k):
 			out[k] = out[k] + delta
+	if out.has("pts"):
+		var moved_pts: Array = []
+		for q in out["pts"]:
+			moved_pts.append(q + delta)
+		out["pts"] = moved_pts
 	return out
 
 

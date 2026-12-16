@@ -122,8 +122,24 @@ static func _split_one(s: Dictionary, pts: PackedVector2Array) -> Array[Dictiona
 	return out
 
 
+static func _spline_pieces(s: Dictionary, cuts: PackedVector2Array) -> Array[PackedVector2Array]:
+	return Geo.SplineLib.cut(Geo.shape_points(s), cuts)
+
+
+static func _spline_shape(s: Dictionary, poly: PackedVector2Array) -> Dictionary:
+	var o := s.duplicate(true)
+	o["pts"] = Array(poly)
+	return o
+
+
 static func split_at(s: Dictionary, pts: PackedVector2Array) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
+	if s.get("type", "") == "spline":
+		for pc in _spline_pieces(s, pts):
+			out.append(_spline_shape(s, pc))
+		if out.is_empty():
+			out.append(s)
+		return out
 	if s.get("type", "") == "box":
 		for side in box_to_lines(s):
 			var mine := PackedVector2Array()
@@ -149,6 +165,29 @@ static func _cut_points(s: Dictionary, cutters: Array[Dictionary]) -> PackedVect
 ## Trims a line, arc or circle against cutters; returns replacement pieces.
 static func _trim_simple(s: Dictionary, cutters: Array[Dictionary], click: Vector2) -> Array[Dictionary]:
 	var unchanged: Array[Dictionary] = [s]
+	if s.get("type", "") == "spline":
+		var cuts := PackedVector2Array()
+		for p in Geo.primitives(s):
+			for o in cutters:
+				for q in Geo.primitives(o):
+					cuts.append_array(Geo.intersect_prims(p, q))
+		var parts := _spline_pieces(s, cuts)
+		if parts.size() < 2:
+			return unchanged
+		var poly := Geo.shape_points(s)
+		var sc := Geo.SplineLib.param(poly, click)
+		var hit := parts.size() - 1
+		var run := 0.0
+		for k in parts.size():
+			run += Geo.SplineLib.length(parts[k])
+			if sc <= run + 1e-9:
+				hit = k
+				break
+		var res: Array[Dictionary] = []
+		for k in parts.size():
+			if k != hit:
+				res.append(_spline_shape(s, parts[k]))
+		return res
 	var raw := []
 	for p in _cut_points(s, cutters):
 		raw.append(_param(s, p))

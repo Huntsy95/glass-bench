@@ -50,6 +50,13 @@ static func _map(s: Dictionary, f_pt: Callable, f_ang: Callable, keeps_box: bool
 			ar["start"] = f_ang.call(st)
 			ar["sweep"] = sw * sweep_sign
 			out.append(ar)
+		"spline":
+			var sp := s.duplicate(true)
+			var mp: Array = []
+			for q in s["pts"]:
+				mp.append(f_pt.call(q))
+			sp["pts"] = mp
+			out.append(sp)
 		_:
 			out.append(s.duplicate(true))
 	return out
@@ -65,6 +72,11 @@ static func scale(s: Dictionary, base: Vector2, factor: float) -> Array[Dictiona
 			out[k] = base + (out[k] - base) * factor
 	if out.has("radius"):
 		out["radius"] = float(out["radius"]) * factor
+	if out.has("pts"):
+		var sp: Array = []
+		for q in out["pts"]:
+			sp.append(base + (q - base) * factor)
+		out["pts"] = sp
 	return [out]
 
 
@@ -149,6 +161,12 @@ static func offset(s: Dictionary, dist: float, side_point: Vector2) -> Array[Dic
 			var o := s.duplicate(true)
 			o["radius"] = nr
 			out.append(o)
+		"spline":
+			var np := Geo.SplineLib.offset_fit(PackedVector2Array(s["pts"]), dist, side_point)
+			if np.size() >= 2:
+				var so := s.duplicate(true)
+				so["pts"] = Array(np)
+				out.append(so)
 		"box":
 			var a: Vector2 = s["a"]
 			var b: Vector2 = s["b"]

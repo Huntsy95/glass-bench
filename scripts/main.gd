@@ -98,7 +98,6 @@ var cmd_hist_labels: Array[Label] = []
 var cmd_prompt_label: Label
 var cmd_input_label: Label
 var cursor_label: Label
-var shape_count: Label
 var info_panel: InfoPanel
 var sb_buttons := {}
 var grid_menu: PopupMenu
@@ -156,6 +155,9 @@ func _ready() -> void:
 	tool_buttons["select"].button_pressed = true
 	_setup_cursors()
 	_refresh_counts()
+	_rebuild_layers_ui()
+	if DisplayServer.get_name() != "headless":
+		get_window().min_size = Vector2i(1280, 720)
 	await get_tree().process_frame
 	canvas.reset_view()
 
@@ -238,6 +240,7 @@ func apply_theme(id: String) -> void:
 	theme = _build_theme()
 	if bg_rect:
 		bg_rect.color = PANEL_DARK
+	_cmd_refresh()
 	if canvas:
 		canvas.apply_theme(t)
 		_rebuild_layers_ui()
@@ -344,13 +347,14 @@ func _build_theme() -> Theme:
 	t.set_stylebox("hover", "OptionButton", _box(BUTTON_HOVER, INK, 3, 2))
 	t.set_stylebox("pressed", "OptionButton", _box(BUTTON_HOVER, INK, 3, 2))
 	t.set_type_variation("StatusToggle", "Button")
-	t.set_stylebox("normal", "StatusToggle", _box(SB_OFF, INK, 2))
-	t.set_stylebox("hover", "StatusToggle", _box(BUTTON_HOVER, INK, 2))
-	t.set_stylebox("pressed", "StatusToggle", _box(SB_ON, INK, 2))
-	t.set_stylebox("hover_pressed", "StatusToggle", _box(SB_ON.lightened(0.15), INK, 2))
+	t.set_stylebox("normal", "StatusToggle", _box(SB_OFF, INK, 2, 0, 4))
+	t.set_stylebox("hover", "StatusToggle", _box(BUTTON_HOVER, INK, 2, 0, 4))
+	t.set_stylebox("pressed", "StatusToggle", _box(SB_ON, INK, 2, 0, 4))
+	t.set_stylebox("hover_pressed", "StatusToggle", _box(SB_ON.lightened(0.15), INK, 2, 0, 4))
+	t.set_stylebox("focus", "StatusToggle", StyleBoxEmpty.new())
 	t.set_color("font_pressed_color", "StatusToggle", TEXT)
 	t.set_color("font_hover_pressed_color", "StatusToggle", TEXT)
-	t.set_font_size("font_size", "StatusToggle", 13)
+	t.set_font_size("font_size", "StatusToggle", 12 if font_size < 18 else 16)
 	for type in ["LineEdit", "OptionButton"]:
 		for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
 			if type == "OptionButton" or c == "font_color":
@@ -363,26 +367,63 @@ func _build_theme() -> Theme:
 	t.set_type_variation("CanvasFrame", "PanelContainer")
 	t.set_stylebox("panel", "CanvasFrame", _box(FRAME_COLOR, INK, 3, 4))
 	t.set_type_variation("CmdPanel", "PanelContainer")
-	t.set_stylebox("panel", "CmdPanel", _box(STATUS_COLOR, INK, 3, 4))
 	t.set_type_variation("StatusPanel", "PanelContainer")
-	t.set_stylebox("panel", "StatusPanel", _box(STATUS_COLOR, INK, 3, 0))
+	t.set_stylebox("panel", "StatusPanel", _box(STATUS_COLOR, INK, 3, 0, 4))
+	t.set_stylebox("panel", "CmdPanel", _box(STATUS_COLOR, INK, 3, 3, 5))
+	t.set_type_variation("Card", "PanelContainer")
+	t.set_stylebox("panel", "Card", _box(PANEL_DARK, INK, 3, 3, 6))
+	t.set_type_variation("CardHeader", "Button")
+	for st in ["normal", "pressed", "hover_pressed", "focus", "disabled"]:
+		t.set_stylebox(st, "CardHeader", _box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 0, 2))
+	t.set_stylebox("hover", "CardHeader", _box(BUTTON_HOVER, INK, 2, 0, 2))
+	t.set_color("font_hover_color", "CardHeader", TEXT)
+	t.set_color("font_pressed_color", "CardHeader", TEXT)
+	t.set_color("font_hover_pressed_color", "CardHeader", TEXT)
+	t.set_color("font_color", "CardHeader", TEXT)
+	t.set_type_variation("SmallButton", "Button")
+	t.set_font_size("font_size", "SmallButton", maxi(12, font_size - 2))
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var sb: StyleBoxFlat = t.get_stylebox(st, "Button").duplicate()
+		sb.content_margin_top = 3
+		sb.content_margin_bottom = 3
+		sb.content_margin_left = 8
+		sb.content_margin_right = 8
+		t.set_stylebox(st, "SmallButton", sb)
 	t.set_type_variation("RibbonBar", "PanelContainer")
-	t.set_stylebox("panel", "RibbonBar", _box(PANEL, INK, 3, 4, 6))
+	t.set_stylebox("panel", "RibbonBar", _box(PANEL, INK, 3, 4, 4))
 	t.set_type_variation("RibbonPanel", "PanelContainer")
-	t.set_stylebox("panel", "RibbonPanel", _box(PANEL_DARK, INK, 2, 0, 4))
+	t.set_stylebox("panel", "RibbonPanel", _box(PANEL_DARK, INK, 2, 0, 3))
 	t.set_type_variation("RibbonButton", "Button")
-	t.set_stylebox("normal", "RibbonButton", _box(BUTTON, INK, 2, 2, 3))
-	t.set_stylebox("hover", "RibbonButton", _box(BUTTON_HOVER, INK, 2, 2, 3))
-	t.set_stylebox("pressed", "RibbonButton", _box(ACCENT, INK, 2, 0, 3))
-	t.set_stylebox("hover_pressed", "RibbonButton", _box(ACCENT, INK, 2, 0, 3))
-	t.set_font_size("font_size", "RibbonButton", maxi(11, font_size - 3))
-	t.set_constant("icon_max_width", "RibbonButton", 26)
-	t.set_constant("h_separation", "RibbonButton", 2)
+	t.set_stylebox("normal", "RibbonButton", _box(BUTTON, INK, 2, 2, 2))
+	t.set_stylebox("hover", "RibbonButton", _box(BUTTON_HOVER, ACCENT, 2, 2, 2))
+	t.set_stylebox("pressed", "RibbonButton", _box(ACCENT, INK, 2, 0, 2))
+	t.set_stylebox("hover_pressed", "RibbonButton", _box(ACCENT.lightened(0.12), INK, 2, 0, 2))
+	t.set_stylebox("disabled", "RibbonButton", _box(PANEL_DARK, DISABLED_BORDER, 2, 0, 2))
+	t.set_stylebox("focus", "RibbonButton", StyleBoxEmpty.new())
+	t.set_font_size("font_size", "RibbonButton", maxi(12, font_size - 3))
+	t.set_constant("icon_max_width", "RibbonButton", 20)
+	t.set_constant("h_separation", "RibbonButton", 4)
+	t.set_type_variation("RibbonSoon", "RibbonButton")
+	t.set_stylebox("normal", "RibbonSoon", _box(PANEL_DARK, DISABLED_BORDER, 2, 0, 2))
+	t.set_stylebox("hover", "RibbonSoon", _box(PANEL_DARK, TEXT_DISABLED, 2, 0, 2))
+	t.set_stylebox("pressed", "RibbonSoon", _box(PANEL_DARK, TEXT_DISABLED, 2, 0, 2))
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+		t.set_color(c, "RibbonSoon", TEXT_DIM)
+	t.set_font_size("font_size", "RibbonSoon", maxi(12, font_size - 3))
+	t.set_constant("icon_max_width", "RibbonSoon", 20)
+	t.set_constant("h_separation", "RibbonSoon", 4)
 	t.set_type_variation("RibbonTab", "Button")
-	t.set_stylebox("normal", "RibbonTab", _box(SB_OFF, INK, 2, 0, 4))
-	t.set_stylebox("hover", "RibbonTab", _box(BUTTON_HOVER, INK, 2, 0, 4))
-	t.set_stylebox("pressed", "RibbonTab", _box(SB_ON, INK, 2, 0, 4))
-	t.set_stylebox("hover_pressed", "RibbonTab", _box(SB_ON.lightened(0.15), INK, 2, 0, 4))
+	var tab_n := _box(SB_OFF, INK, 2, 0, 2)
+	for sb in [tab_n]:
+		sb.content_margin_left = 8
+		sb.content_margin_right = 8
+	t.set_stylebox("normal", "RibbonTab", tab_n)
+	for pair in [["hover", BUTTON_HOVER], ["pressed", SB_ON], ["hover_pressed", SB_ON.lightened(0.15)]]:
+		var sb2: StyleBoxFlat = tab_n.duplicate()
+		sb2.bg_color = pair[1]
+		t.set_stylebox(pair[0], "RibbonTab", sb2)
+	t.set_stylebox("focus", "RibbonTab", StyleBoxEmpty.new())
+	t.set_font_size("font_size", "RibbonTab", maxi(12, font_size - 2))
 	t.set_color("font_pressed_color", "RibbonTab", TEXT)
 	t.set_color("font_hover_pressed_color", "RibbonTab", TEXT)
 	t.set_color("default_color", "RichTextLabel", TEXT)
@@ -405,11 +446,11 @@ func _build_ui() -> void:
 
 	var root := VBoxContainer.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.offset_left = 14
-	root.offset_top = 12
-	root.offset_right = -14
-	root.offset_bottom = -10
-	root.add_theme_constant_override("separation", 12)
+	root.offset_left = 12
+	root.offset_top = 8
+	root.offset_right = -12
+	root.offset_bottom = -8
+	root.add_theme_constant_override("separation", 8)
 	add_child(root)
 
 	root.add_child(_header())
@@ -419,7 +460,7 @@ func _build_ui() -> void:
 
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 14)
+	body.add_theme_constant_override("separation", 10)
 	root.add_child(body)
 	var left_holder := VBoxContainer.new()
 	body.add_child(left_holder)
@@ -445,7 +486,7 @@ func _build_ui() -> void:
 	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	side_scroll.add_child(side)
-	side_scroll.custom_minimum_size.x = 300
+	side_scroll.custom_minimum_size.x = 304
 	body.add_child(side_scroll)
 
 	root.add_child(_status_bar())
@@ -473,7 +514,7 @@ func _header() -> Control:
 	h.add_theme_constant_override("separation", 12)
 	var title := Label.new()
 	title.text = "Glass Bench"
-	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_font_size_override("font_size", 26)
 	h.add_child(title)
 	var sub := Label.new()
 	sub.text = "Design core preview"
@@ -482,6 +523,10 @@ func _header() -> Control:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(spacer)
+	var view_l := _small_label("View")
+	view_l.tooltip_text = "Look of the app: color theme and font"
+	view_l.mouse_filter = Control.MOUSE_FILTER_PASS
+	h.add_child(view_l)
 	theme_option = OptionButton.new()
 	theme_option.tooltip_text = "Color theme (F10 cycles)"
 	theme_option.focus_mode = Control.FOCUS_NONE
@@ -505,10 +550,15 @@ func _header() -> Control:
 	font_option.select(_font_ids().find(font_id))
 	font_option.item_selected.connect(func(i: int) -> void: apply_font(FONTS[i][0]))
 	h.add_child(font_option)
-	for item in [["New", _on_new], ["Open (Ctrl+O)", _on_open], ["Save (Ctrl+S)", _on_save]]:
+	var sep := VSeparator.new()
+	sep.custom_minimum_size.x = 8
+	h.add_child(sep)
+	for item in [["New", "New panel", _on_new], ["Open", "Open a project (Ctrl+O)", _on_open], ["Save", "Save the project (Ctrl+S)", _on_save]]:
 		var b := Button.new()
 		b.text = item[0]
-		b.pressed.connect(item[1])
+		b.tooltip_text = item[1]
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(item[2])
 		h.add_child(b)
 	return h
 
@@ -523,6 +573,8 @@ func _step_bar() -> Control:
 		b.toggle_mode = true
 		b.button_group = group
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.theme_type_variation = "SmallButton"
+		b.focus_mode = Control.FOCUS_NONE
 		if i == 0:
 			b.button_pressed = true
 		else:
@@ -574,41 +626,41 @@ func _side_panel() -> Control:
 	opt_box.visible = false
 	v.add_child(opt_box)
 
-	var layers_title := _small_label("Layers")
-	v.add_child(layers_title)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(0, 150)
+	# Cards: Properties, Layers, Panel stats, Bench. The side panel scrolls as a whole,
+	# so the layer list is a plain box (no nested scroll that could collapse to 0 height).
+	info_panel = InfoPanel.new()
+	info_panel.library_count = library.size()
+	v.add_child(info_panel)
+	info_panel.build_cards()
+	var layers_body := info_panel.add_card("Layers", 1)
 	layers_box = VBoxContainer.new()
 	layers_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	layers_box.add_theme_constant_override("separation", 8)
-	scroll.add_child(layers_box)
-	v.add_child(scroll)
+	layers_box.add_theme_constant_override("separation", 6)
+	layers_body.add_child(layers_box)
 	var lbtns := HBoxContainer.new()
 	var add_b := Button.new()
 	add_b.text = "+ Layer"
+	add_b.theme_type_variation = "SmallButton"
+	add_b.tooltip_text = "Add a layer"
+	add_b.focus_mode = Control.FOCUS_NONE
 	add_b.pressed.connect(func() -> void: canvas.add_layer("Layer %d" % (canvas.project.layers.size() + 1)))
 	lbtns.add_child(add_b)
 	var mv_b := Button.new()
 	mv_b.text = "Move selection here"
+	mv_b.theme_type_variation = "SmallButton"
+	mv_b.tooltip_text = "Put the selected shapes on the current layer"
+	mv_b.focus_mode = Control.FOCUS_NONE
+	mv_b.clip_text = true
 	mv_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mv_b.pressed.connect(func() -> void: canvas.move_selection_to_layer(canvas.project.current_layer))
 	lbtns.add_child(mv_b)
-	v.add_child(lbtns)
-	layers_nodes = [layers_title, scroll, lbtns]
-
-	shape_count = Label.new()
-	shape_count.theme_type_variation = "DimLabel"
-	v.add_child(shape_count)
-
-	info_panel = InfoPanel.new()
-	v.add_child(info_panel)
+	layers_body.add_child(lbtns)
+	layers_nodes = [layers_body.get_parent().get_parent() as Control]
 	info_panel.setup.call_deferred(canvas)
 
 	var keys := Label.new()
 	keys.theme_type_variation = "DimLabel"
-	keys.add_theme_font_size_override("font_size", 13)
+	keys.add_theme_font_size_override("font_size", 12)
 	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	keys.text = COMMON_KEYS
 	v.add_child(keys)
@@ -640,6 +692,8 @@ func _do_rebuild_layers() -> void:
 		name_b.button_group = group
 		name_b.button_pressed = i == pr.current_layer
 		name_b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		name_b.theme_type_variation = "SmallButton"
+		name_b.focus_mode = Control.FOCUS_NONE
 		name_b.clip_text = true
 		name_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_b.tooltip_text = "Make current: new shapes go on this layer"
@@ -666,6 +720,7 @@ func _do_rebuild_layers() -> void:
 			if absf(ProjectData.WEIGHTS[k] - float(l.weight)) < absf(ProjectData.WEIGHTS[best] - float(l.weight)):
 				best = k
 		wo.select(best)
+		wo.add_theme_font_size_override("font_size", 13)
 		wo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		wo.tooltip_text = "Line weight"
 		wo.item_selected.connect(func(k: int) -> void: canvas.set_layer_prop(i, "weight", ProjectData.WEIGHTS[k]))
@@ -674,6 +729,7 @@ func _do_rebuild_layers() -> void:
 		for t in ["Solid", "Dashed", "Dotted", "Center"]:
 			lo.add_item(t)
 		lo.select(maxi(0, ProjectData.LINETYPES.find(l.linetype)))
+		lo.add_theme_font_size_override("font_size", 13)
 		lo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lo.tooltip_text = "Line type"
 		lo.item_selected.connect(func(k: int) -> void: canvas.set_layer_prop(i, "linetype", ProjectData.LINETYPES[k]))
@@ -712,7 +768,9 @@ func _spin(val: float) -> SpinBox:
 
 
 func _refresh_counts() -> void:
-	shape_count.text = "%d shapes drawn · %d glass sheets in library" % [canvas.project.shapes.size(), library.size()]
+	# Shape and library counts live in the Panel stats card.
+	if info_panel:
+		info_panel.library_count = library.size()
 
 
 func _sync_fields() -> void:
@@ -799,21 +857,30 @@ func _sb_arrow(row: HBoxContainer, tip: String) -> PopupMenu:
 func _status_bar() -> Control:
 	var panel := PanelContainer.new()
 	panel.theme_type_variation = "StatusPanel"
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
-	panel.add_child(row)
+	var outer := HBoxContainer.new()
+	outer.add_theme_constant_override("separation", 10)
+	panel.add_child(outer)
+	# The status text gets all the width the compact right-hand group leaves; the full
+	# text is also in its tooltip and in the command line history.
 	status = Label.new()
-	status.theme_type_variation = "DimLabel"
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status.clip_text = true
-	row.add_child(status)
+	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status.mouse_filter = Control.MOUSE_FILTER_PASS
+	status.add_theme_font_size_override("font_size", maxi(13, font_size - 1))
+	outer.add_child(status)
 	cursor_label = Label.new()
 	cursor_label.theme_type_variation = "DimLabel"
-	cursor_label.custom_minimum_size.x = 400
+	cursor_label.add_theme_font_size_override("font_size", 13 if font_size < 18 else 17)
+	cursor_label.custom_minimum_size.x = 200
 	cursor_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	cursor_label.clip_text = true
+	cursor_label.tooltip_text = "Cursor position in inches (L and angle from the last point while drawing)"
+	cursor_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	cursor_label.text = "X 0.000  Y 0.000"
-	row.add_child(cursor_label)
+	outer.add_child(cursor_label)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 2)
+	outer.add_child(row)
 
 	_sb_toggle(row, "grid", "GRID", "Grid display (F7, G cycles style)", true, func(on: bool) -> void: _set_grid(last_grid if on else "off"))
 	grid_menu = _sb_arrow(row, "Grid style and step")
@@ -849,7 +916,7 @@ func _status_bar() -> Control:
 	_sb_toggle(row, "fill", "FILL", "Tint detected glass pieces (F6)", canvas.show_pieces, func(on: bool) -> void: canvas.show_pieces = on; canvas.queue_redraw())
 	_sb_toggle(row, "cmd", "CMD", "Command line (Ctrl+9)", cmdline_on, func(on: bool) -> void: _set_cmdline(on))
 	var help := Button.new()
-	help.text = "? Controls"
+	help.text = " ? "
 	help.tooltip_text = "All controls and hotkeys (F1)"
 	help.focus_mode = Control.FOCUS_NONE
 	help.theme_type_variation = "StatusToggle"
@@ -857,7 +924,8 @@ func _status_bar() -> Control:
 	row.add_child(help)
 	clock_label = Label.new()
 	clock_label.theme_type_variation = "DimLabel"
-	clock_label.custom_minimum_size.x = 76
+	clock_label.custom_minimum_size.x = 62
+	clock_label.add_theme_font_size_override("font_size", 13 if font_size < 18 else 17)
 	clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	clock_label.tooltip_text = "Local time"
 	clock_label.visible = _load_setting("show_clock", "true") == "true"
@@ -909,7 +977,7 @@ func ribbon_action(id: String) -> void:
 			canvas.show_pieces = not canvas.show_pieces
 			canvas.queue_redraw()
 		"layer_panel":
-			var on := not layers_nodes[1].visible
+			var on := not layers_nodes[0].visible
 			for n in layers_nodes:
 				n.visible = on
 	_sync_status_bar()
@@ -1025,6 +1093,9 @@ func _cmd_panel() -> Control:
 		var l := Label.new()
 		l.theme_type_variation = "DimLabel"
 		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.add_theme_font_size_override("font_size", 13 if font_size < 18 else 16)
+		l.add_theme_constant_override("line_spacing", 0)
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col.add_child(l)
 		cmd_hist_labels.append(l)
@@ -1032,7 +1103,8 @@ func _cmd_panel() -> Control:
 	row.add_theme_constant_override("separation", 8)
 	col.add_child(row)
 	cmd_prompt_label = Label.new()
-	cmd_prompt_label.custom_minimum_size.x = 120
+	cmd_prompt_label.clip_text = true
+	cmd_prompt_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(cmd_prompt_label)
 	cmd_input_label = Label.new()
 	cmd_input_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1058,15 +1130,32 @@ func _cmd_refresh() -> void:
 	if cmd_input_label == null:
 		return
 	var n := cmd_history.size()
+	# The prompt already shows the newest tool message; don't repeat it just above.
+	if n > 0 and cmd_history[n - 1] == cmd_prompt:
+		n -= 1
 	for i in 3:
 		var j := n - 3 + i
 		cmd_hist_labels[i].text = cmd_history[j] if j >= 0 else ""
+		cmd_hist_labels[i].visible = j >= 0
+	if n == 0:
+		# No history yet: one dim hint line instead of blank rows.
+		cmd_hist_labels[2].visible = true
+		cmd_hist_labels[2].text = "Type a command (LINE, CIRCLE, TRIM, LAYER ...) and press Enter. F1 lists them all."
 	cmd_prompt_label.text = cmd_prompt
+	var accent_ok := absf(ACCENT.get_luminance() - STATUS_COLOR.get_luminance()) > 0.3
+	cmd_prompt_label.add_theme_color_override("font_color", ACCENT if accent_ok else TEXT)
+	var f := cmd_prompt_label.get_theme_font("font")
+	var fs := cmd_prompt_label.get_theme_font_size("font_size")
+	var want := f.get_string_size(cmd_prompt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 6.0 if f else 120.0
+	var cap := cmd_panel.size.x * 0.65 if cmd_panel and cmd_panel.size.x > 0.0 else 520.0
+	cmd_prompt_label.custom_minimum_size.x = minf(want, cap)
+	cmd_prompt_label.tooltip_text = cmd_prompt
 	cmd_input_label.text = cmd_buf + "\u2588"
 
 
 func _on_status(t: String) -> void:
 	status.text = t
+	status.tooltip_text = t
 	cmd_prompt = "Command:" if canvas.tool == "select" else t
 	if t != "" and not (canvas.tool == "select" and t == canvas._tool_hint()):
 		_cmd_log(t)

@@ -169,10 +169,10 @@ func setup(p_host: Control, p_top: Control, p_left: Control, p_float: Control) -
 
 func _build() -> void:
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 4)
+	v.add_theme_constant_override("separation", 3)
 	add_child(v)
 	header = BoxContainer.new()
-	header.add_theme_constant_override("separation", 8)
+	header.add_theme_constant_override("separation", 6)
 	v.add_child(header)
 	grip = Label.new()
 	grip.text = "⠇⠇"
@@ -233,7 +233,7 @@ func _build() -> void:
 	body.add_child(stack)
 	for t in TABS:
 		var box := BoxContainer.new()
-		box.add_theme_constant_override("separation", 8)
+		box.add_theme_constant_override("separation", 6)
 		box.visible = t["id"] == cur_tab
 		stack.add_child(box)
 		tab_boxes[t["id"]] = box
@@ -254,7 +254,7 @@ func _build_panel(p: Dictionary) -> Control:
 	var pc := PanelContainer.new()
 	pc.theme_type_variation = "RibbonPanel"
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 2)
+	v.add_theme_constant_override("separation", 1)
 	pc.add_child(v)
 	var g := GridContainer.new()
 	g.add_theme_constant_override("h_separation", 3)
@@ -264,7 +264,7 @@ func _build_panel(p: Dictionary) -> Control:
 	var l := Label.new()
 	l.text = p["name"]
 	l.theme_type_variation = "DimLabel"
-	l.add_theme_font_size_override("font_size", 11)
+	l.add_theme_font_size_override("font_size", 10)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(l)
@@ -293,7 +293,9 @@ func _build_item(it: Dictionary) -> Control:
 	var kind: String = it["kind"]
 	if kind == "layer_combo":
 		layer_combo = OptionButton.new()
-		layer_combo.custom_minimum_size = Vector2(150, 30)
+		layer_combo.custom_minimum_size = Vector2(140, 24)
+		layer_combo.add_theme_font_size_override("font_size", 13)
+		layer_combo.clip_text = true
 		layer_combo.focus_mode = Control.FOCUS_NONE
 		layer_combo.tooltip_text = _tip(it)
 		layer_combo.item_selected.connect(func(i: int) -> void: canvas.set_current_layer(i))
@@ -304,7 +306,10 @@ func _build_item(it: Dictionary) -> Control:
 		lb.text = it["name"]
 		lb.toggle_mode = true
 		lb.button_pressed = true
-		lb.custom_minimum_size = Vector2(150, 30)
+		lb.custom_minimum_size = Vector2(140, 24)
+		var lpath := ICON_DIR + "layer.svg"
+		if ResourceLoader.exists(lpath):
+			lb.icon = load(lpath)
 		lb.focus_mode = Control.FOCUS_NONE
 		lb.tooltip_text = _tip(it)
 		lb.toggled.connect(func(_on: bool) -> void: host.ribbon_action(id))
@@ -312,18 +317,20 @@ func _build_item(it: Dictionary) -> Control:
 	var b := Button.new()
 	b.theme_type_variation = "RibbonButton"
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(58, 52)
+	# Compact: small icon left of a short label, two rows per panel.
+	b.custom_minimum_size = Vector2(0, 24)
 	b.tooltip_text = _tip(it)
 	b.clip_text = false
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var path := ICON_DIR + id + ".svg"
 	if ResourceLoader.exists(path):
 		b.icon = load(path)
 		b.text = it["name"]
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
 		b.expand_icon = false
 	else:
-		b.text = "%s\n%s" % [it.get("glyph", "?"), it["name"]]
+		b.text = "%s %s" % [it.get("glyph", "?"), it["name"]]
 	match kind:
 		"tool":
 			b.toggle_mode = true
@@ -336,7 +343,8 @@ func _build_item(it: Dictionary) -> Control:
 		"action":
 			b.pressed.connect(func() -> void: host.ribbon_action(id))
 		"soon":
-			b.modulate = Color(1, 1, 1, 0.5)
+			b.theme_type_variation = "RibbonSoon"
+			b.self_modulate = Color(1, 1, 1, 0.8)
 			var nm: String = it.get("tip", it["name"])
 			b.pressed.connect(func() -> void: host.ribbon_note("Coming later: %s" % nm))
 	return b
@@ -371,7 +379,7 @@ func _relayout() -> void:
 		if fixed > 0:
 			g.columns = fixed
 		elif vertical:
-			g.columns = clampi(n, 1, 3)
+			g.columns = clampi(n, 1, 2)
 		else:
 			g.columns = maxi(1, ceili(n / 2.0))
 	for tid in tab_boxes:

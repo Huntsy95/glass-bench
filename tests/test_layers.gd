@@ -105,7 +105,7 @@ func _test_files() -> void:
 	check(r.layers.size() == 4 and r.layers[0].color == null and r.layers[1].color == Color("ff8800"), "colors round trip (theme stays null)")
 	check(r.layers[1].linetype == "center" and r.layers[2].visible == false and r.layers[3].locked and r.layers[1].weight == 0.21875, "layer props round trip")
 	check(r.current_layer == 3 and r.shapes[0].layer == 2 and r.shapes[0].a is Vector2, "current layer and shape layer round trip")
-	check(q.to_dict().format == 2, "format 2")
+	check(q.to_dict().format == ProjectData.FORMAT, "current format")
 
 
 func _test_layers_behavior() -> void:

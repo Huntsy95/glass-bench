@@ -12,14 +12,18 @@ signal cursor_moved(p_in: Vector2, from_pt: Variant)
 signal option_changed(key: String, value: float)  ## typed offset distance / polar count
 signal layer_list_changed  ## layers added, current layer moved, project loaded (rebuild the panel list)
 signal layers_changed  ## any layer property changed (redraw, rebuild pieces)
+signal current_glass_changed(id: String)
+signal glass_changed  ## a glass was assigned / cleared / undone
 signal measured(text: String)  ## a measure tool produced a result (for the command line history)
 
 const Trim := preload("res://scripts/modify/trim.gd")
 const Transform := preload("res://scripts/modify/transform.gd")
 const Pieces := preload("res://scripts/pieces.gd")
-const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset", "scale"]
+const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset", "scale", "fillet"]
+const Fillet := preload("res://scripts/modify/fillet.gd")
 const Coord := preload("res://scripts/coord_input.gd")
 const Measure := preload("res://scripts/measure.gd")
+const GlassAssign := preload("res://scripts/glass_assign.gd")
 const MEASURE_TOOLS := ["dist", "radius", "angle", "area"]  ## never change shapes
 const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar", "scale"]
 
@@ -75,7 +79,14 @@ var array_cols := 3
 var array_rows := 1
 var polar_count := 6
 var offset_dist := 0.25
+var fillet_radius := 0.25
 var pieces: Array = []
+var current_glass := ""  ## glass id the glass tool paints with
+var current_grain := 0.0
+var glass_library: Array = []  ## sheet catalog (GlassLibrary.load_all()), set by main
+var _glass_fx := {}  ## piece index -> {color, alpha, lines (inch polylines), dots (inch points)}
+var _glass_undo: Array = []  ## {tag = _undo.size() when taken, snap}
+var _glass_redo: Array = []
 
 var _clicks: Array[Vector2] = []
 var _hover := Vector2.ZERO
@@ -218,7 +229,125 @@ func refresh_pieces() -> void:
 		pieces = Pieces.find_pieces(project.cut_shapes(), Rect2(0, 0, project.width_in, project.height_in))
 	else:
 		pieces = []
+	_rebuild_glass_fx()
 	queue_redraw()
+
+
+func glass_info(id: String) -> Dictionary:
+	for g in glass_library:
+		if g.get("id", "") == id:
+			return g
+	return {}
+
+
+## Assigns glass to the piece containing p (inches). grain_deg rotates streaks / waves.
+func assign_glass(p: Vector2, glass_id: String, grain_deg := 0.0) -> bool:
+	var i := Pieces.piece_at(pieces, p)
+	if i < 0:
+		return false
+	_push_glass_undo()
+	project.glass_assignments = GlassAssign.without(pieces, project.glass_assignments, p)
+	project.glass_assignments.append({"point": GlassAssign.interior_point(pieces[i].poly), "glass_id": glass_id, "grain_deg": grain_deg})
+	_glass_changed()
+	return true
+
+
+func clear_glass(p: Vector2) -> bool:
+	var before := project.glass_assignments.size()
+	var kept := GlassAssign.without(pieces, project.glass_assignments, p)
+	if kept.size() == before:
+		return false
+	_push_glass_undo()
+	project.glass_assignments = kept
+	_glass_changed()
+	return true
+
+
+## Glass assignment on the piece containing p, or {}.
+func glass_at(p: Vector2) -> Dictionary:
+	var i := Pieces.piece_at(pieces, p)
+	return GlassAssign.resolve(pieces, project.glass_assignments).get(i, {}) if i >= 0 else {}
+
+
+func _glass_changed() -> void:
+	_rebuild_glass_fx()
+	glass_changed.emit()
+	queue_redraw()
+
+
+func _push_glass_undo() -> void:
+	_glass_undo.append({"tag": _undo.size(), "snap": project.duplicate_glass()})
+	_glass_redo.clear()
+
+
+func _rebuild_glass_fx() -> void:
+	_glass_fx = {}
+	if project.glass_assignments.is_empty():
+		return
+	var res := GlassAssign.resolve(pieces, project.glass_assignments)
+	for i in res:
+		var a: Dictionary = res[i]
+		var g := glass_info(str(a.glass_id))
+		if g.is_empty():
+			continue
+		var col := Color.from_string(str(g.get("color", "#888888")), Color.GRAY)
+		var op := str(g.get("opacity", "opaque"))
+		var fx := {"color": col, "alpha": 0.5 if op == "clear" else (0.58 if op == "semi" else 0.65),
+			"lines": [], "dots": PackedVector2Array()}
+		var tex := str(g.get("texture", "smooth"))
+		var typ := str(g.get("type", ""))
+		var poly: PackedVector2Array = pieces[i].poly
+		var grain := float(a.get("grain_deg", 0.0))
+		if tex == "seedy":
+			fx.dots = _glass_dots(poly, i)
+		elif tex in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip"]:
+			fx.lines = _glass_lines(poly, grain, 0.3, 0.05)
+		elif typ in ["streaky", "wispy"]:
+			fx.lines = _glass_lines(poly, grain, 0.45 if typ == "streaky" else 0.7, 0.0)
+		_glass_fx[i] = fx
+
+
+func _glass_lines(poly: PackedVector2Array, grain_deg: float, spacing: float, wave: float) -> Array:
+	var out: Array = []
+	var r := Rect2(poly[0], Vector2.ZERO)
+	for q in poly:
+		r = r.expand(q)
+	var c := r.get_center()
+	var rad := r.size.length() * 0.5 + 0.1
+	var d := Vector2.from_angle(deg_to_rad(grain_deg))
+	var n := d.orthogonal()
+	var count := mini(int(rad * 2.0 / spacing), 60)
+	for k in count + 1:
+		var off := -rad + k * spacing
+		var line := PackedVector2Array()
+		var steps := 24 if wave > 0.0 else 2
+		for s in steps + 1:
+			var t := float(s) / steps
+			var w := sin(t * TAU * 3.0 + k) * wave if wave > 0.0 else 0.0
+			line.append(c + n * (off + w) + d * lerpf(-rad, rad, t))
+		for seg in Geometry2D.intersect_polyline_with_polygon(line, poly):
+			out.append(seg)
+	return out
+
+
+func _glass_dots(poly: PackedVector2Array, seed_i: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var r := Rect2(poly[0], Vector2.ZERO)
+	for q in poly:
+		r = r.expand(q)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7919 + seed_i
+	var step := maxf(0.28, sqrt(r.get_area() / 120.0))
+	var y := r.position.y + step * 0.5
+	while y < r.end.y:
+		var x := r.position.x + step * 0.5
+		while x < r.end.x:
+			var p := Vector2(x + rng.randf_range(-0.4, 0.4) * step, y + rng.randf_range(-0.4, 0.4) * step)
+			if Geometry2D.is_point_in_polygon(p, poly):
+				out.append(p)
+			x += step
+		y += step
+	return out
 
 
 ## Snaps a point in inches. Sets _snap_kind to what it snapped to ("" for none).
@@ -386,6 +515,11 @@ func select_all() -> void:
 
 
 func undo() -> void:
+	if not _glass_undo.is_empty() and _glass_undo.back().tag == _undo.size():
+		_glass_redo.append({"tag": _undo.size(), "snap": project.duplicate_glass()})
+		project.glass_assignments = _glass_undo.pop_back().snap
+		_glass_changed()
+		return
 	if _undo.is_empty():
 		return
 	_redo.append(project.duplicate_shapes())
@@ -396,6 +530,11 @@ func undo() -> void:
 
 
 func redo() -> void:
+	if not _glass_redo.is_empty() and _glass_redo.back().tag == _undo.size():
+		_glass_undo.append({"tag": _undo.size(), "snap": project.duplicate_glass()})
+		project.glass_assignments = _glass_redo.pop_back().snap
+		_glass_changed()
+		return
 	if _redo.is_empty():
 		return
 	_undo.append(project.duplicate_shapes())
@@ -424,6 +563,8 @@ func load_project(p: ProjectData) -> void:
 	project = p
 	_undo.clear()
 	_redo.clear()
+	_glass_undo.clear()
+	_glass_redo.clear()
 	selection.clear()
 	_clicks.clear()
 	_mod_shape = -1
@@ -437,6 +578,7 @@ func _push_undo() -> void:
 	if _undo.size() > 200:
 		_undo.pop_front()
 	_redo.clear()
+	_glass_redo.clear()
 
 
 func pick(p: Vector2) -> int:
@@ -494,7 +636,21 @@ func _draw_click(p: Vector2) -> void:
 				if not arc.is_empty():
 					add_shape(arc)
 				_clicks.clear()
+		"spline":
+			if _clicks.is_empty() or not _clicks[_clicks.size() - 1].is_equal_approx(p):
+				_clicks.append(p)
 	status_changed.emit(_tool_hint())
+
+
+## Spline tool: turn the clicked fit points into a spline shape.
+func finish_spline() -> bool:
+	var ok := tool == "spline" and _clicks.size() >= 2
+	if ok:
+		add_shape({"type": "spline", "pts": Array(_clicks)})
+	_clicks.clear()
+	status_changed.emit(_tool_hint())
+	queue_redraw()
+	return ok
 
 
 func _tool_hint() -> String:
@@ -509,6 +665,12 @@ func _tool_hint() -> String:
 			return "Circle: click the center." if _clicks.is_empty() else "Circle: click to set the radius."
 		"arc":
 			return ["Arc: click the start point.", "Arc: click the end point.", "Arc: click a point the arc passes through."][_clicks.size()]
+		"spline":
+			return "Spline: click the first point." if _clicks.is_empty() else "Spline: click points (%d so far). Enter, Space or right-click finishes, Esc cancels." % _clicks.size()
+		"fillet":
+			if _mod_shape < 0:
+				return "Fillet: click the first line (radius %s in, type a number to change)" % String.num(fillet_radius, 4)
+			return "Fillet: click the second line"
 		"trim":
 			return "Trim: click the part of a shape to remove. Shift+click extends. Esc exits."
 		"mirror":
@@ -558,6 +720,9 @@ func _selected_shapes() -> Array[Dictionary]:
 func click_at(p_in: Vector2, shift := false, exact := false) -> void:
 	if tool == "select":
 		return
+	if tool == "glass":
+		_glass_click(p_in, shift)
+		return
 	if tool in MEASURE_TOOLS:
 		_measure_click(p_in, shift, exact)
 	elif tool in MODIFY_TOOLS:
@@ -567,6 +732,18 @@ func click_at(p_in: Vector2, shift := false, exact := false) -> void:
 		if tool == "line" and _clicks.size() == 1 and not exact:
 			p = _ortho_point(p)
 		_draw_click(p)
+
+
+## Glass tool: click assigns current_glass, Shift+click picks the glass of the piece.
+func _glass_click(p_in: Vector2, shift: bool) -> void:
+	if shift:
+		var a := glass_at(p_in)
+		if not a.is_empty():
+			current_glass = str(a.glass_id)
+			current_grain = float(a.grain_deg)
+			current_glass_changed.emit(current_glass)
+	elif current_glass != "":
+		assign_glass(p_in, current_glass, current_grain)
 
 
 func _append_shapes(list: Array[Dictionary]) -> Array[int]:
@@ -597,6 +774,28 @@ func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
 					selection.clear()
 					_hover_shape = -1
 					shapes_changed.emit()
+		"fillet":
+			if _mod_shape < 0:
+				_mod_shape = pick(raw)
+				_clicks = [raw]
+			else:
+				var j := pick(raw)
+				var plan := Fillet.plan(project.shapes, _mod_shape, _clicks[0], j, raw, fillet_radius)
+				if plan.ok:
+					_push_undo()
+					var rm: Array = plan.remove.duplicate()
+					rm.sort()
+					rm.reverse()
+					for k in rm:
+						project.shapes.remove_at(k)
+					_append_shapes(plan.add)
+					selection.clear()
+					_hover_shape = -1
+					shapes_changed.emit()
+				else:
+					status_changed.emit(plan.msg)
+				_mod_shape = -1
+				_clicks.clear()
 		"offset":
 			if _mod_shape < 0:
 				_mod_shape = pick(raw)
@@ -712,6 +911,12 @@ func _ghost_shapes() -> Array[Dictionary]:
 				if f > 0.0:
 					for s in _selected_shapes():
 						out.append_array(Transform.scale(s, _clicks[0], f))
+		"fillet":
+			if _mod_shape >= 0 and _mod_shape < project.shapes.size() and not _clicks.is_empty() and _hover_shape >= 0:
+				var plan := Fillet.plan(project.shapes, _mod_shape, _clicks[0], _hover_shape, _hover_raw, fillet_radius)
+				if plan.ok:
+					for g in plan.add:
+						out.append(g)
 		"offset":
 			if _mod_shape >= 0 and _mod_shape < project.shapes.size():
 				out = Transform.offset(project.shapes[_mod_shape], offset_dist, _hover)
@@ -805,7 +1010,11 @@ func _gui_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				_panning = mb.pressed
 			MOUSE_BUTTON_RIGHT:
-				if mb.pressed and tool == "area" and _clicks.size() >= 3:
+				if mb.pressed and tool == "glass":
+					clear_glass(to_inches(mb.position))
+				elif mb.pressed and tool == "spline" and _clicks.size() >= 2:
+					finish_spline()
+				elif mb.pressed and tool == "area" and _clicks.size() >= 3:
 					finish_measure()
 				elif mb.pressed and (not _clicks.is_empty() or _mod_shape >= 0 or not _mline.is_empty()):
 					_clicks.clear()
@@ -848,7 +1057,7 @@ func hover_at(p_in: Vector2) -> void:
 			_apply_cursor()
 	else:
 		_hover = snap(_hover_raw)
-		if tool in ["trim", "offset"]:
+		if tool in ["trim", "offset", "fillet"]:
 			_hover_shape = pick(_hover_raw)
 		if tool == "line" and _clicks.size() == 1:
 			_hover = _ortho_point(_hover)
@@ -906,10 +1115,13 @@ func _draw() -> void:
 			for q in poly:
 				sp.append(to_screen(q))
 			if sp.size() >= 3 and not Geometry2D.triangulate_polygon(sp).is_empty():
-				var col: Color = PIECE_PALETTE[i % PIECE_PALETTE.size()]
-				draw_colored_polygon(sp, Color(col, piece_alpha))
+				if _glass_fx.has(i):
+					_draw_glass_piece(sp, _glass_fx[i])
+				else:
+					var col: Color = PIECE_PALETTE[i % PIECE_PALETTE.size()]
+					draw_colored_polygon(sp, Color(col, piece_alpha))
 
-	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or tool in ["trim", "offset"]):
+	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or tool in ["trim", "offset", "fillet"]):
 		_draw_shape(project.shapes[_hover_shape], C_HOVER, maxf(9.0 * line_width, _layer_px(project.shapes[_hover_shape]) + 6.0), true)
 	for i in project.shapes.size():
 		var sh: Dictionary = project.shapes[i]
@@ -949,6 +1161,20 @@ func _draw() -> void:
 		_draw_axes()
 	_draw_snap_marker()
 	_draw_hud()
+
+
+func _draw_glass_piece(sp: PackedVector2Array, fx: Dictionary) -> void:
+	var col: Color = fx.color
+	draw_colored_polygon(sp, Color(col, fx.alpha))
+	var tex := Color(col.lightened(0.45), 0.55)
+	for line in fx.lines:
+		var pl := PackedVector2Array()
+		for q in line:
+			pl.append(to_screen(q))
+		draw_polyline(pl, tex, 1.5, true)
+	var dot := Color(col.lightened(0.5), 0.8)
+	for q in fx.dots:
+		draw_circle(to_screen(q), 1.8, dot)
 
 
 ## Pixel width of a shape: theme line width, or the layer weight at zoom if that is bigger.
@@ -1035,6 +1261,10 @@ func _draw_preview() -> void:
 			preview = {"type": "box", "a": a, "b": _hover}
 		"circle":
 			preview = {"type": "circle", "center": a, "radius": a.distance_to(_hover)}
+		"spline":
+			var sp := Array(_clicks)
+			sp.append(_hover)
+			preview = {"type": "spline", "pts": sp}
 		"arc":
 			if _clicks.size() == 1:
 				preview = {"type": "line", "a": a, "b": _hover}
@@ -1170,6 +1400,8 @@ func wants_key(event: InputEvent) -> bool:
 		return true
 	if tool == "area" and _clicks.size() >= 3 and k.keycode in [KEY_ENTER, KEY_KP_ENTER]:
 		return true
+	if tool == "spline" and _clicks.size() >= 2 and k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		return true
 	return k.unicode > 0 and INPUT_START.find(char(k.unicode)) >= 0
 
 
@@ -1186,7 +1418,9 @@ func handle_key(event: InputEvent) -> bool:
 		KEY_ESCAPE:
 			_buf = ""
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-			if _buf == "" and tool == "area":
+			if _buf == "" and tool == "spline":
+				finish_spline()
+			elif _buf == "" and tool == "area":
 				finish_measure()
 			else:
 				commit_input()
@@ -1212,6 +1446,13 @@ func commit_input() -> bool:
 		option_changed.emit("offset_dist", offset_dist)
 		_buf = ""
 		status_changed.emit("Offset distance %s in." % String.num(offset_dist, 4))
+		queue_redraw()
+		return true
+	if plain != null and tool == "fillet":
+		fillet_radius = maxf(float(plain), 0.0)
+		option_changed.emit("fillet_radius", fillet_radius)
+		_buf = ""
+		status_changed.emit("Fillet radius %s in." % String.num(fillet_radius, 4))
 		queue_redraw()
 		return true
 	if plain != null and tool == "scale":
