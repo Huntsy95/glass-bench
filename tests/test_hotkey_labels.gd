@@ -122,5 +122,5 @@ func _run(m: Node) -> void:
 		var tex := load(p) as Texture2D
 		check(tex != null and tex.get_width() == 24 and tex.get_height() == 24, "%s icon imports at 24 px" % id)
 		var svg := FileAccess.get_file_as_string(p).to_lower()
-		check(not svg.contains("#f2b84b") and not svg.contains("#dfe6ee"), "%s is a plain white silhouette (no yellow or gray)" % id)
+		check(svg.contains("#f2b84b") and not svg.contains("#dfe6ee"), "%s is a white silhouette with one accent touch (no gray)" % id)
 		check(svg.contains("#ffffff") and svg.contains("#0e1117"), "%s keeps white fill and dark outline" % id)

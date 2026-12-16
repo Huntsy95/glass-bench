@@ -90,13 +90,13 @@ const CARD_SCALE := 0.86
 const CAP_INS := 0.2
 ## Leader track offset inside a channel, route turn penalty, penalty for the non-preferred side (units).
 const TRK := 0.135
-const TURN := 0.5
+const TURN := 8.0
 const SIDE_BIAS := 2.0
 ## Leader routing costs (units of length): passing over an unmapped key is fine but a gutter is
 ## nicer; passing over a mapped (tinted) key, crossing another leader (sharing a grid node) or
 ## running along another leader are near-hard. HIST_COST is added to a node each pass it stays
 ## contested. ROUTE_PASSES bounds the rip-up-and-reroute passes.
-const UNMAPPED_COST := 6.0
+const UNMAPPED_COST := 1.0
 const MAPPED_COST := 40.0
 const CROSS_COST := 60.0
 const OVERLAP_COST := 300.0
