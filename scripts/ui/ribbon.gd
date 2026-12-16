@@ -3,18 +3,14 @@ extends PanelContainer
 ## Compact one-row ribbon: small tab buttons, icon-only tools grouped by thin separators,
 ## and split buttons whose "+" badge (or right-click) opens a menu of tool variants.
 ## The chosen variant becomes the group's face and is remembered in settings.
-## Customize / dock / pin are archived behind ENABLE_CUSTOMIZE (default docked top).
-
-## Archived: the Customize dialog, docking (top / left / float) and pinning.
-## Flip to true to bring the gear, Dock menu and Pin button back.
-const ENABLE_CUSTOMIZE := false
+## Position: Top / Bottom (one row) or Left / Right (a vertical strip of icon columns);
+## the setting "ribbon_pos" is saved. The canvas fills the remaining space.
 
 const ICON_DIR := "res://assets/icons/"
 const BTN := 30         # tool button size (square)
-const FLOAT_W := 780
-const LEFT_W := 214
-const DOCKS := ["top", "left", "float"]
-const DOCK_NAMES := ["Top", "Left", "Float"]
+const POSITIONS := ["top", "bottom", "left", "right"]
+const POSITION_NAMES := ["Top", "Bottom", "Left", "Right"]
+const COLUMNS := 2      # icon columns in the Left / Right strip
 
 ## kinds: tool (toggle in the tool group; "variants" makes it a split button), action,
 ## view (toggle), soon (placeholder), layer_combo and layer_toggle.
@@ -105,12 +101,8 @@ const TABS := [
 
 var host: Control
 var canvas: Node
-var dock := "top"
-var pinned := true
+var pos := "top"
 var minimized := false
-var flyout := false
-var float_pos := Vector2(380, 150)
-var layout := {}
 var tool_buttons := {}      # tool id (every variant too) -> Button (shared with the host)
 var item_buttons := {}      # any item id -> Control
 var items := {}             # item id -> definition
@@ -120,7 +112,7 @@ var variant_defs := {}      # variant id -> definition
 var variant_menu: PopupMenu
 var variant_menu_group := ""
 var panel_nodes := {}       # panel id -> Control (the panel's button row)
-var panel_grids := {}       # panel id -> BoxContainer
+var panel_grids := {}       # panel id -> GridContainer
 var panel_defs := {}        # panel id -> definition
 var tab_buttons := {}       # tab id -> Button
 var tab_boxes := {}         # tab id -> BoxContainer
@@ -128,17 +120,13 @@ var cur_tab := "home"
 var layer_combo: OptionButton
 var header: BoxContainer
 var tab_flow: BoxContainer
-var cluster: HBoxContainer
-var grip: Label
+var cluster: BoxContainer
 var body: ScrollContainer
-var dock_menu: MenuButton
-var pin_button: Button
 var min_button: Button
-var customize_dialog: AcceptDialog
-var cust_box: VBoxContainer
-var top_holder: Control
-var left_holder: Control
-var float_layer: Control
+var holders := {}           # position -> container the ribbon is placed in
+var holder: Control         # the current container
+var _vseps: Array[Control] = []
+var _hseps: Array[Control] = []
 var _toggle_btns: Array[Button] = []  ## on/off view toggles (blue status style, not the tool accent)
 var _group := ButtonGroup.new()
 var _tab_group := ButtonGroup.new()
@@ -148,13 +136,6 @@ var _tab_group := ButtonGroup.new()
 static func icon(id: String) -> Texture2D:
 	var p := ICON_DIR + id + ".svg"
 	return load(p) as Texture2D if ResourceLoader.exists(p) else null
-
-
-static func default_layout() -> Dictionary:
-	var order: Array = []
-	for p in TABS[0]["panels"]:
-		order.append(p["id"])
-	return {"hidden": [], "order": order}
 
 
 ## Default variant for each split group: the first in its list.
@@ -185,62 +166,18 @@ static func parse_variants(s: String) -> Dictionary:
 	return d
 
 
-## Parse a saved layout string; unknown ids are dropped, missing panels are appended.
-static func parse_layout(s: String) -> Dictionary:
-	var d := default_layout()
-	var v: Variant = JSON.parse_string(s) if s != "" else null
-	if v is Dictionary:
-		var known := {}
-		for t in TABS:
-			for p in t["panels"]:
-				for it in p["items"]:
-					known[it["id"]] = true
-		var hidden: Array = []
-		for h in (v as Dictionary).get("hidden", []):
-			if known.has(String(h)) and not hidden.has(String(h)):
-				hidden.append(String(h))
-		d["hidden"] = hidden
-		var order: Array = []
-		for o in (v as Dictionary).get("order", []):
-			if d["order"].has(String(o)) and not order.has(String(o)):
-				order.append(String(o))
-		for o in d["order"]:
-			if not order.has(o):
-				order.append(o)
-		d["order"] = order
-	return d
-
-
-func setup(p_host: Control, p_top: Control, p_left: Control, p_float: Control) -> void:
+func setup(p_host: Control, p_holders: Dictionary) -> void:
 	host = p_host
 	canvas = host.canvas
-	top_holder = p_top
-	left_holder = p_left
-	float_layer = p_float
+	holders = p_holders
 	theme_type_variation = "RibbonBar"
-	if ENABLE_CUSTOMIZE:
-		layout = parse_layout(host._load_setting("ribbon_layout", ""))
-		pinned = host._load_setting("ribbon_pinned", "true") == "true"
-		var fp: PackedStringArray = host._load_setting("ribbon_float_pos", "380,150").split(",")
-		if fp.size() == 2:
-			float_pos = Vector2(float(fp[0]), float(fp[1]))
-	else:
-		# Default scheme: older saved layouts, docks and pin states are ignored and reset.
-		layout = default_layout()
-		pinned = true
-		for k in [["ribbon_layout", ""], ["ribbon_dock", "top"], ["ribbon_pinned", "true"]]:
-			if host._load_setting(k[0], k[1]) != k[1]:
-				host._save_setting(k[0], k[1])
 	minimized = host._load_setting("ribbon_minimized", "false") == "true"
 	group_variant = parse_variants(host._load_setting("ribbon_variants", ""))
 	_build()
-	mouse_exited.connect(_on_mouse_exited)
-	mouse_entered.connect(_on_mouse_entered)
 	canvas.layer_list_changed.connect(refresh_layers)
-	apply_layout()
 	_style_toggles()
-	var d: String = host._load_setting("ribbon_dock", "top") if ENABLE_CUSTOMIZE else "top"
-	set_dock(d if DOCKS.has(d) else "top", false)
+	var d: String = host._load_setting("ribbon_pos", "top")
+	set_position_mode(d if POSITIONS.has(d) else "top", false)
 	for gid in group_variant:
 		_show_variant(gid)
 	refresh_layers()
@@ -253,17 +190,8 @@ func _build() -> void:
 	header = BoxContainer.new()
 	header.add_theme_constant_override("separation", 4)
 	add_child(header)
-	grip = Label.new()
-	grip.text = "⠇⠇"
-	grip.tooltip_text = "Drag to move the floating ribbon"
-	grip.mouse_filter = Control.MOUSE_FILTER_STOP
-	grip.mouse_default_cursor_shape = Control.CURSOR_MOVE
-	grip.theme_type_variation = "DimLabel"
-	grip.visible = false
-	grip.gui_input.connect(_grip_input)
-	header.add_child(grip)
 	# Tabs: small text buttons at the left of the row.
-	tab_flow = HBoxContainer.new()
+	tab_flow = BoxContainer.new()
 	tab_flow.add_theme_constant_override("separation", 2)
 	header.add_child(tab_flow)
 	for t in TABS:
@@ -277,10 +205,9 @@ func _build() -> void:
 		b.tooltip_text = t["name"] + (" (annotation and viewports, coming later)" if t["id"] == "more" else "")
 		var tid: String = t["id"]
 		b.pressed.connect(func() -> void: _pick_tab(tid))
-		b.mouse_entered.connect(_on_mouse_entered)
 		tab_flow.add_child(b)
 		tab_buttons[tid] = b
-	header.add_child(_vsep())
+	_sep(header)
 	# Tool strip for the current tab; scrolls sideways only if the window is very narrow.
 	body = ScrollContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -299,32 +226,14 @@ func _build() -> void:
 		var first := true
 		for p in t["panels"]:
 			if not first:
-				box.add_child(_vsep())
+				_sep(box)
 			first = false
 			box.add_child(_build_panel(p))
-	cluster = HBoxContainer.new()
+	cluster = BoxContainer.new()
 	cluster.add_theme_constant_override("separation", 2)
 	header.add_child(cluster)
-	if ENABLE_CUSTOMIZE:
-		var gear := _small_button("⚙", "Customize the ribbon")
-		gear.pressed.connect(open_customize)
-		cluster.add_child(gear)
-		dock_menu = MenuButton.new()
-		dock_menu.text = "Dock"
-		dock_menu.theme_type_variation = "RibbonTab"
-		dock_menu.tooltip_text = "Dock the ribbon: Top, Left or Floating"
-		dock_menu.focus_mode = Control.FOCUS_NONE
-		var pm := dock_menu.get_popup()
-		for i in DOCKS.size():
-			pm.add_radio_check_item(DOCK_NAMES[i], i)
-		pm.id_pressed.connect(func(i: int) -> void: set_dock(DOCKS[i]))
-		cluster.add_child(dock_menu)
-		pin_button = _small_button("Pin", "Pinned: always expanded. Unpinned: collapses to the tabs until you hover them")
-		pin_button.toggle_mode = true
-		pin_button.button_pressed = pinned
-		pin_button.toggled.connect(func(on: bool) -> void: set_pinned(on))
-		cluster.add_child(pin_button)
 	min_button = _small_button("", "Minimize the ribbon (Ctrl+0)")
+	min_button.text = "▴"
 	min_button.custom_minimum_size = Vector2(22, 22)
 	min_button.pressed.connect(toggle_minimized)
 	cluster.add_child(min_button)
@@ -356,11 +265,14 @@ func _style_toggles() -> void:
 		b.add_theme_color_override("icon_hover_pressed_color", txt)
 
 
-func _vsep() -> VSeparator:
-	var s := VSeparator.new()
-	s.add_theme_constant_override("separation", 6)
-	s.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return s
+## A thin separator that shows as a vertical rule in a row and a horizontal one in a strip.
+func _sep(parent: Control) -> void:
+	for pair in [[VSeparator.new(), _vseps], [HSeparator.new(), _hseps]]:
+		var sp: Control = pair[0]
+		sp.add_theme_constant_override("separation", 6)
+		sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		parent.add_child(sp)
+		(pair[1] as Array).append(sp)
 
 
 func _small_button(text: String, tip: String) -> Button:
@@ -373,8 +285,10 @@ func _small_button(text: String, tip: String) -> Button:
 
 
 func _build_panel(p: Dictionary) -> Control:
-	var g := HBoxContainer.new()
-	g.add_theme_constant_override("separation", 2)
+	var g := GridContainer.new()
+	g.columns = 99
+	g.add_theme_constant_override("h_separation", 2)
+	g.add_theme_constant_override("v_separation", 2)
 	g.tooltip_text = p["name"]
 	panel_nodes[p["id"]] = g
 	panel_grids[p["id"]] = g
@@ -522,7 +436,17 @@ func open_variants(gid: String) -> PopupMenu:
 		variant_menu.set_item_metadata(variant_menu.get_item_index(i), cur)
 	var b: Control = item_buttons[gid]
 	if b.is_inside_tree():
-		variant_menu.position = Vector2i(b.get_screen_position() + Vector2(0, b.size.y + 2))
+		variant_menu.reset_size()
+		var ms := Vector2(variant_menu.get_contents_minimum_size())
+		var bp := b.get_screen_position()
+		var at := bp + Vector2(0, b.size.y + 2)         # top: below the button
+		match pos:
+			"bottom": at = bp - Vector2(0, ms.y + 2)     # bottom: above it
+			"left": at = bp + Vector2(b.size.x + 2, 0)   # left strip: to the right
+			"right": at = bp - Vector2(ms.x + 2, 0)      # right strip: to the left
+		var vp := b.get_viewport().get_visible_rect().size
+		at = at.clamp(Vector2.ZERO, (vp - ms).max(Vector2.ZERO))
+		variant_menu.position = Vector2i(at)
 	variant_menu.reset_size()
 	variant_menu.popup()
 	return variant_menu
@@ -578,162 +502,79 @@ func face_of(gid: String) -> String:
 	return group_variant.get(gid, gid)
 
 
-# ---------- layout ----------
+# ---------- position and states ----------
 
-func is_item_visible(id: String) -> bool:
-	return not (layout["hidden"] as Array).has(id)
-
-
-func apply_layout() -> void:
-	var home: Control = tab_boxes["home"]
-	var order: Array = layout["order"]
-	var seps: Array = []
-	for c in home.get_children():
-		if c is VSeparator:
-			seps.append(c)
-	var k := 0
-	for i in order.size():
-		home.move_child(panel_nodes[order[i]], k)
-		k += 1
-		if i < seps.size():
-			home.move_child(seps[i], k)
-			k += 1
-	for id in item_buttons:
-		(item_buttons[id] as Control).visible = is_item_visible(id)
-	_relayout()
+func is_vertical() -> bool:
+	return pos == "left" or pos == "right"
 
 
-func _relayout() -> void:
-	var vertical := dock == "left"
-	for pid in panel_grids:
-		var g: Control = panel_grids[pid]
-		var n := 0
-		for c in g.get_children():
-			if c.visible:
-				n += 1
-		panel_nodes[pid].visible = n > 0
-	for tid in tab_boxes:
-		(tab_boxes[tid] as BoxContainer).vertical = vertical
-
-
-func set_item_visible(id: String, on: bool) -> void:
-	var hidden: Array = layout["hidden"]
-	if on:
-		hidden.erase(id)
-	else:
-		if not hidden.has(id):
-			hidden.append(id)
-	apply_layout()
-	save_layout()
-
-
-func move_panel(pid: String, delta: int) -> void:
-	var order: Array = layout["order"]
-	var i := order.find(pid)
-	var j := i + delta
-	if i < 0 or j < 0 or j >= order.size():
+## Dock the ribbon Top, Bottom, Left or Right (saved as "ribbon_pos").
+func set_position_mode(mode: String, save := true) -> void:
+	if not POSITIONS.has(mode):
 		return
-	order.remove_at(i)
-	order.insert(j, pid)
-	apply_layout()
-	save_layout()
+	pos = mode
+	holder = holders[mode]
+	if get_parent() != holder:
+		if get_parent():
+			get_parent().remove_child(self)
+		holder.add_child(self)
+	var v := is_vertical()
+	header.vertical = v
+	tab_flow.vertical = v
+	cluster.vertical = v
+	for sp in _vseps:
+		sp.visible = not v
+	for sp in _hseps:
+		sp.visible = v
+	for pid in panel_grids:
+		var g: GridContainer = panel_grids[pid]
+		var n := g.get_child_count()
+		g.columns = (1 if pid == "layers" else COLUMNS) if v else maxi(1, n)
+	for tid in tab_boxes:
+		(tab_boxes[tid] as BoxContainer).vertical = v
+	for k in tab_buttons:
+		(tab_buttons[k] as Button).clip_text = v
+	body.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED if v else ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	body.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER if v else ScrollContainer.SCROLL_MODE_DISABLED
+	body.size_flags_horizontal = Control.SIZE_FILL if v else Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL if v else Control.SIZE_FILL
+	var strip_w := COLUMNS * BTN + 2
+	if layer_combo:
+		layer_combo.custom_minimum_size = Vector2(strip_w if v else 112, BTN)
+	size_flags_horizontal = Control.SIZE_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL if v else Control.SIZE_FILL
+	for k in POSITIONS:
+		(holders[k] as Control).visible = k == mode and not minimized
+	_update_body()
+	if save:
+		host._save_setting("ribbon_pos", mode)
 
 
-func save_layout() -> void:
-	host._save_setting("ribbon_layout", JSON.stringify(layout) if ENABLE_CUSTOMIZE else "")
-
-
-## Back to the default scheme: all tools, default variants, docked top, expanded.
+## Back to the default scheme: default variants, docked top, expanded.
 func reset_layout() -> void:
-	layout = default_layout()
-	apply_layout()
-	save_layout()
 	group_variant = default_variants()
 	for gid in group_variant:
 		_show_variant(gid)
 	host._save_setting("ribbon_variants", JSON.stringify(group_variant))
-
-
-# ---------- docking and states ----------
-
-func set_dock(mode: String, save := true) -> void:
-	if not DOCKS.has(mode) or (not ENABLE_CUSTOMIZE and mode != "top"):
-		return
-	dock = mode
-	var target: Control = {"top": top_holder, "left": left_holder, "float": float_layer}[mode]
-	if get_parent() != target:
-		if get_parent():
-			get_parent().remove_child(self)
-		target.add_child(self)
-	top_holder.visible = mode == "top"
-	left_holder.visible = mode == "left"
-	float_layer.visible = mode == "float"
-	if dock_menu:
-		var pm := dock_menu.get_popup()
-		for i in DOCKS.size():
-			pm.set_item_checked(i, DOCKS[i] == mode)
-	header.vertical = mode == "left"
-	grip.visible = mode == "float"
-	body.custom_minimum_size = Vector2(FLOAT_W - 24, 0) if mode == "float" else Vector2.ZERO
-	custom_minimum_size = Vector2(LEFT_W, 0) if mode == "left" else Vector2.ZERO
-	size_flags_horizontal = Control.SIZE_FILL
-	size_flags_vertical = Control.SIZE_EXPAND_FILL if mode == "left" else Control.SIZE_FILL
-	if mode == "float":
-		set_anchors_preset(Control.PRESET_TOP_LEFT)
-		position = float_pos
-		size = Vector2(FLOAT_W, 0)
-	_relayout()
-	_update_body()
-	if save and ENABLE_CUSTOMIZE:
-		host._save_setting("ribbon_dock", mode)
-
-
-func set_pinned(on: bool) -> void:
-	if not ENABLE_CUSTOMIZE:
-		return
-	pinned = on
-	if pin_button:
-		pin_button.set_pressed_no_signal(on)
-	flyout = false
-	_update_body()
-	host._save_setting("ribbon_pinned", "true" if on else "false")
+	set_position_mode("top")
 
 
 func toggle_minimized() -> void:
 	minimized = not minimized
-	flyout = false
 	_update_body()
 	host._save_setting("ribbon_minimized", "true" if minimized else "false")
 
 
 func is_collapsed() -> bool:
-	return not body.visible
+	return minimized
 
 
-## Minimized: only a slim strip with the restore button stays.
+## Minimized: the whole ribbon goes away; the host shows a restore arrow in its header.
 func _update_body() -> void:
-	var base := minimized or not pinned
-	body.visible = not base or flyout
-	tab_flow.visible = body.visible
-	for c in header.get_children():
-		if c is VSeparator:
-			c.visible = body.visible
-	var tex := icon("chevron_down") if not body.visible else null
-	min_button.icon = tex
-	min_button.text = "" if tex else ("▾" if not body.visible else "▴")
-	min_button.tooltip_text = ("Show the ribbon" if minimized else "Minimize the ribbon") + " (Ctrl+0)"
-	header.alignment = BoxContainer.ALIGNMENT_END if not body.visible else BoxContainer.ALIGNMENT_BEGIN
-	# Docked top and minimized: the row goes away; the host shows a restore arrow in its header.
-	if dock == "top" and top_holder:
-		top_holder.visible = not minimized
+	if holder:
+		holder.visible = not minimized
 	if host and host.has_method("on_ribbon_minimized"):
 		host.on_ribbon_minimized(minimized)
-	_fit.call_deferred()
-
-
-func _fit() -> void:
-	if dock == "float" and is_inside_tree():
-		size = Vector2(FLOAT_W, 0)
 
 
 func _pick_tab(tid: String) -> void:
@@ -750,43 +591,6 @@ func select_tab(tid: String) -> void:
 		tab_buttons[k].set_pressed_no_signal(k == tid)
 	for k in tab_boxes:
 		(tab_boxes[k] as Control).visible = k == tid
-	if not pinned:
-		flyout = true
-	_update_body()
-
-
-func _on_mouse_entered() -> void:
-	if not pinned and not minimized and not flyout:
-		flyout = true
-		_update_body()
-
-
-func _on_mouse_exited() -> void:
-	_check_leave.call_deferred()
-
-
-func _check_leave() -> void:
-	if not flyout or not is_inside_tree():
-		return
-	if Rect2(Vector2.ZERO, size).has_point(get_local_mouse_position()):
-		return
-	if layer_combo and layer_combo.get_popup().visible:
-		return
-	if variant_menu and variant_menu.visible:
-		return
-	flyout = false
-	_update_body()
-
-
-func _grip_input(e: InputEvent) -> void:
-	var m := e as InputEventMouseMotion
-	if m and (m.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
-		var lim: Vector2 = host.size - Vector2(120, 40)
-		position = (position + m.relative).clamp(Vector2.ZERO, lim.max(Vector2.ZERO))
-		float_pos = position
-	var b := e as InputEventMouseButton
-	if b and b.button_index == MOUSE_BUTTON_LEFT and not b.pressed:
-		host._save_setting("ribbon_float_pos", "%d,%d" % [int(float_pos.x), int(float_pos.y)])
 
 
 # ---------- syncing ----------
@@ -806,79 +610,3 @@ func sync_view() -> void:
 	var st := {"grid": canvas.grid_mode != "off", "axes": canvas.show_axes, "fill": canvas.show_pieces}
 	for k in st:
 		(item_buttons[k] as Button).set_pressed_no_signal(st[k])
-
-
-# ---------- customize (archived: only reachable when ENABLE_CUSTOMIZE) ----------
-
-func open_customize() -> void:
-	if not ENABLE_CUSTOMIZE:
-		return
-	if customize_dialog == null:
-		customize_dialog = AcceptDialog.new()
-		customize_dialog.title = "Customize ribbon"
-		customize_dialog.ok_button_text = "Done"
-		customize_dialog.add_button("Reset to default", false, "reset")
-		customize_dialog.custom_action.connect(func(a: StringName) -> void:
-			if a == &"reset":
-				reset_layout()
-				host.set_clock_visible(true)
-				_rebuild_customize())
-		var sc := ScrollContainer.new()
-		sc.custom_minimum_size = Vector2(440, 480)
-		cust_box = VBoxContainer.new()
-		cust_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cust_box.add_theme_constant_override("separation", 6)
-		sc.add_child(cust_box)
-		customize_dialog.add_child(sc)
-		host.add_child(customize_dialog)
-	_rebuild_customize()
-	customize_dialog.popup_centered()
-
-
-func _rebuild_customize() -> void:
-	for c in cust_box.get_children():
-		cust_box.remove_child(c)
-		c.queue_free()
-	var clock := CheckBox.new()
-	clock.text = "Show clock"
-	clock.button_pressed = host.clock_label.visible
-	clock.toggled.connect(func(on: bool) -> void: host.set_clock_visible(on))
-	cust_box.add_child(clock)
-	var h := Label.new()
-	h.text = "Home panels: order (up / down)"
-	h.theme_type_variation = "DimLabel"
-	cust_box.add_child(h)
-	for pid in layout["order"]:
-		var row := HBoxContainer.new()
-		var l := Label.new()
-		l.text = panel_defs[pid]["name"]
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(l)
-		for d in [["▲", -1], ["▼", 1]]:
-			var b := Button.new()
-			b.text = d[0]
-			b.focus_mode = Control.FOCUS_NONE
-			var delta: int = d[1]
-			b.pressed.connect(func() -> void:
-				move_panel(pid, delta)
-				_rebuild_customize.call_deferred())
-			row.add_child(b)
-		cust_box.add_child(row)
-	var h2 := Label.new()
-	h2.text = "Show or hide tools"
-	h2.theme_type_variation = "DimLabel"
-	cust_box.add_child(h2)
-	for t in TABS:
-		for p in t["panels"]:
-			var pl := Label.new()
-			pl.text = "%s / %s" % [t["name"], p["name"]]
-			cust_box.add_child(pl)
-			var fl := HFlowContainer.new()
-			for it in p["items"]:
-				var cb := CheckBox.new()
-				cb.text = it["name"]
-				cb.button_pressed = is_item_visible(it["id"])
-				var iid: String = it["id"]
-				cb.toggled.connect(func(on: bool) -> void: set_item_visible(iid, on))
-				fl.add_child(cb)
-			cust_box.add_child(fl)

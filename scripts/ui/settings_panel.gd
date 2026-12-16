@@ -1,6 +1,7 @@
 class_name SettingsPanel
 extends PopupPanel
 ## Settings popover opened from a gear button. Changes apply immediately.
+## Ribbon position goes through main.ribbon (saved as ribbon_pos).
 ## Settings written here (section "ui" of user://settings.cfg): paper, foil_width, clock_24h
 ## (plus main's own: theme, cmdline, show_clock).
 
@@ -24,6 +25,7 @@ var grid_style: OptionButton
 var grid_step: OptionButton
 var paper: OptionButton
 var foil: OptionButton
+var ribbon_btns := {}  ## position -> Button (segmented Top / Bottom / Left / Right)
 var checks := {}  ## key -> CheckBox
 var _reset_btn: Button
 var _confirm: ConfirmationDialog
@@ -64,6 +66,7 @@ func _build() -> void:
 	for c in get_children():
 		c.queue_free()
 	checks.clear()
+	ribbon_btns.clear()
 	_swatches.clear()
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -92,10 +95,12 @@ func _build() -> void:
 	_swatch_box.add_child(_custom_btn)
 
 	card = _card(root, "Workspace")
+	_ribbon_row(card)
 	grid_style = _option(card, "Grid style", ["Square", "Hex", "Polar", "Off"], _on_grid_style)
 	grid_step = _option(card, "Grid step", GRID_STEP_NAMES, _on_grid_step)
 	_check(card, "axes", "Show axes", func(on: bool) -> void: canvas.show_axes = on; canvas.queue_redraw())
 	_check(card, "fill", "Piece fill", func(on: bool) -> void: canvas.show_pieces = on; canvas.queue_redraw())
+	_check(card, "numbers", "Piece numbers", func(on: bool) -> void: canvas.set_show_numbers(on))
 	_check(card, "hud", "Cursor readout (HUD)", func(on: bool) -> void: canvas.set_hud(on))
 	_check(card, "cmd", "Command line", _set_cmdline)
 	_check(card, "clock", "Clock", _set_clock)
@@ -183,6 +188,36 @@ func _flat_check(text: String) -> CheckBox:
 	for st in ["normal", "pressed", "hover", "hover_pressed", "focus", "disabled"]:
 		c.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	return c
+
+
+## "Ribbon" row: four small segmented toggle buttons (text).
+func _ribbon_row(parent: Control) -> void:
+	var row := HBoxContainer.new()
+	var l := Label.new()
+	l.text = "Ribbon"
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var grp := ButtonGroup.new()
+	var box := HBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	row.add_child(box)
+	for i in Ribbon.POSITIONS.size():
+		var id: String = Ribbon.POSITIONS[i]
+		var b := Button.new()
+		b.theme_type_variation = "SmallButton"
+		b.text = Ribbon.POSITION_NAMES[i]
+		b.custom_minimum_size = Vector2(52, 24)
+		b.toggle_mode = true
+		b.button_group = grp
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = "Put the ribbon at the %s" % id
+		b.pressed.connect(func() -> void:
+			if _syncing: return
+			main.ribbon.set_position_mode(id)
+			_after())
+		box.add_child(b)
+		ribbon_btns[id] = b
+	parent.add_child(row)
 
 
 func _option(parent: Control, label: String, items: Array, cb: Callable) -> OptionButton:
@@ -297,6 +332,9 @@ func refresh() -> void:
 	checks["axes"].set_pressed_no_signal(canvas.show_axes)
 	checks["fill"].set_pressed_no_signal(canvas.show_pieces)
 	checks["hud"].set_pressed_no_signal(canvas.show_hud)
+	checks["numbers"].set_pressed_no_signal(canvas.show_numbers)
+	if main.get("ribbon") != null and ribbon_btns.has(main.ribbon.pos):
+		(ribbon_btns[main.ribbon.pos] as Button).set_pressed_no_signal(true)
 	checks["cmd"].set_pressed_no_signal(_cmdline_on())
 	checks["clock"].set_pressed_no_signal(_clock_on())
 	checks["clock24"].set_pressed_no_signal(_read("clock_24h", "false") == "true")
@@ -351,6 +389,9 @@ func reset_settings() -> void:
 	canvas.show_axes = true
 	canvas.show_pieces = true
 	canvas.set_hud(true)
+	canvas.set_show_numbers(false)
+	if main.get("ribbon") != null:
+		main.ribbon.set_position_mode("top", false)
 	canvas.snap_enabled = true
 	canvas.ortho = false
 	for k in canvas.snaps:

@@ -27,6 +27,17 @@ func _init() -> void:
 	check(not c.show_axes, "axes toggle reaches canvas")
 	p.checks["hud"].button_pressed = false
 	check(not c.show_hud, "HUD toggle reaches canvas")
+	var n0: bool = c.show_numbers
+	p.checks["numbers"].button_pressed = not n0
+	check(c.show_numbers == not n0, "Piece numbers toggle reaches canvas")
+	check(p.ribbon_btns.size() == 4 and p.ribbon_btns["top"].button_pressed, "Ribbon row has 4 buttons, Top active")
+	p.ribbon_btns["left"].pressed.emit()
+	check(m.ribbon.pos == "left" and p._read("ribbon_pos", "") == "left", "Ribbon Left applies and persists")
+	p.ribbon_btns["bottom"].pressed.emit()
+	check(m.ribbon.pos == "bottom" and p._read("ribbon_pos", "") == "bottom", "Ribbon Bottom applies and persists")
+	m.ribbon.set_position_mode("right")
+	p.refresh()
+	check(p.ribbon_btns["right"].button_pressed, "refresh shows the current position")
 	p.checks["osnap"].button_pressed = false
 	check(not c.snap_enabled, "object snap master")
 	p.checks["snap_mid"].disabled = false
@@ -61,6 +72,7 @@ func _init() -> void:
 	check(c.show_axes and c.show_hud and c.snap_enabled and not c.ortho, "reset canvas flags")
 	check(c.grid_mode == "square" and is_equal_approx(c.grid_step_in, 0.25) and c.snaps["mid"], "reset grid and snaps")
 	check(m.theme_id == "workshop" and m.cmdline_on, "reset theme and command line")
+	check(m.ribbon.pos == "top" and not c.show_numbers, "reset ribbon position and numbers")
 	check(p._read("paper", "letter") == "letter" and not FileAccess.file_exists(SettingsPanel.SETTINGS_PATH), "reset clears file")
 	check(p.checks["axes"].button_pressed and not p.checks["ortho"].button_pressed, "controls resynced")
 

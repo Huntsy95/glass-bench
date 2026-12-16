@@ -156,7 +156,7 @@ func _test_overlay_layout(m: Node) -> void:
 	check(m.hud_layer.mouse_filter == Control.MOUSE_FILTER_IGNORE and m.cmd_box.mouse_filter == Control.MOUSE_FILTER_IGNORE, "overlay passes mouse to the canvas")
 	check(m.find_child("StatusPanel", true, false) == null and m.get("cmd_hist_labels") == null, "old status bar and command panel rows are gone")
 	var header_h: float = (m.settings_button.get_parent() as Control).size.y
-	var rib_h: float = m.ribbon.top_holder.size.y if m.ribbon.top_holder.visible else 0.0
+	var rib_h: float = m.ribbon.holder.size.y if m.ribbon.holder.visible else 0.0
 	var avail := 900.0 - header_h - rib_h
 	check(frame.size.y >= 0.8 * avail, "canvas frame fills the height (%.0f of %.0f)" % [frame.size.y, avail])
 	check(m.cmd_panel.size.y < 34.0, "command row is one text row (%.0f px)" % m.cmd_panel.size.y)
@@ -200,6 +200,21 @@ func _test_overlay_layout(m: Node) -> void:
 	check(not m.cmd_box.visible and m.status_cluster.visible, "Ctrl+9 hides only the command row")
 	m._unhandled_key_input(_key(KEY_9, true))
 	check(m.cmd_box.visible, "Ctrl+9 brings it back")
+	root.size = Vector2i(1440, 900)
+	for i in 4:
+		await process_frame
+	# NUMBERS command toggles the piece-number overlay; RIBBON keeps the canvas big
+	var nb: bool = c.show_numbers
+	m.run_command("NUMBERS")
+	check(c.show_numbers == not nb, "NUMBERS command toggles piece numbers")
+	m.run_command("num")
+	check(c.show_numbers == nb, "NUM toggles it back")
+	for mode in ["left", "right", "bottom", "top"]:
+		m.run_command("RIBBON " + mode.to_upper())
+		for i in 3:
+			await process_frame
+		var fr := m.find_child("CanvasFrame", true, false) as Control
+		check(fr.size.x * fr.size.y >= 0.75 * (1440.0 - 314.0) * 900.0, "ribbon %s: canvas frame keeps 75%% of the area left of the side panel" % mode)
 	# Settings gear and public setters
 	check(m.settings_button != null and m.settings_button.is_visible_in_tree(), "settings gear in the header")
 	check(m.get("theme_option") == null, "theme dropdown left the header")

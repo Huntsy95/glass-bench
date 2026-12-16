@@ -1,0 +1,239 @@
+class_name SheetLayout
+extends RefCounted
+## "Layout on sheets": places numbered pieces on store-size sheets of their assigned glass,
+## grain along the sheet's +X axis. Inches throughout. The sheet frame is Y-down (screen-like);
+## piece_shape() flips the design's Y-up polygon so the result is not mirrored.
+##
+## Sheet sizes: 12x12 is the common retail/Etsy "scrap" size and 12x24 / 8x12 / 8x10 are
+## typical small packs, but a single web search did not give a firm size list: the
+## sizes below are common-practice guesses, not confirmed against a vendor catalog.
+const SHEET_SIZES := [Vector2(8, 10), Vector2(8, 12), Vector2(12, 12), Vector2(12, 24)]
+const DEFAULT_SIZE := Vector2(12, 12)
+const KERF := 0.0625
+const GRID := 0.125
+const EPS_AREA := 1e-3
+
+
+## Piece polygon (design inches, Y up) -> sheet-frame polygon: Y flipped, rotated so the
+## grain direction becomes +X, grown by kerf/2 for grinding, then moved so its bbox min is (0,0).
+static func piece_shape(poly: PackedVector2Array, grain_deg: float, kerf := KERF) -> PackedVector2Array:
+	var t := Transform2D(deg_to_rad(grain_deg), Vector2.ZERO)  # grain (cos,-sin) after flip -> +X
+	var pts := PackedVector2Array()
+	for p in poly:
+		pts.append(t * Vector2(p.x, -p.y))
+	if kerf > 0.0:
+		var best := PackedVector2Array()
+		var best_a := -1.0
+		for q in Geometry2D.offset_polygon(pts, kerf * 0.5, Geometry2D.JOIN_MITER):
+			var a := absf(area_of(q))
+			if a > best_a:
+				best = q
+				best_a = a
+		if best.size() >= 3:
+			pts = best
+	var lo := Vector2(INF, INF)
+	for p in pts:
+		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.y))
+	for i in pts.size():
+		pts[i] -= lo
+	return pts
+
+
+static func area_of(poly: PackedVector2Array) -> float:
+	var a := 0.0
+	for i in poly.size():
+		var p := poly[i]
+		var q := poly[(i + 1) % poly.size()]
+		a += p.x * q.y - q.x * p.y
+	return a * 0.5
+
+
+static func bounds_of(poly: PackedVector2Array) -> Rect2:
+	if poly.is_empty():
+		return Rect2()
+	var lo := poly[0]
+	var hi := poly[0]
+	for p in poly:
+		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.y))
+		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.y))
+	return Rect2(lo, hi - lo)
+
+
+## Transform placing a normalized shape (bbox min at 0,0) with its bbox's top-left at `pos`,
+## optionally turned 180 degrees in place.
+static func place_xform(shape: PackedVector2Array, pos: Vector2, rot180 := false) -> Transform2D:
+	if rot180:
+		return Transform2D(PI, pos + bounds_of(shape).size)
+	return Transform2D(0.0, pos)
+
+
+static func is_rot180(xf: Transform2D) -> bool:
+	return xf.x.x < 0.0
+
+
+## Placement record for a normalized `shape` at `pos`.
+static func make_placement(index: int, shape: PackedVector2Array, pos: Vector2, rot180 := false) -> Dictionary:
+	var xf := place_xform(shape, pos, rot180)
+	return {"index": index, "xform": xf, "poly_world": xf * shape}
+
+
+## Input for auto_layout from canvas data: glass_id -> [{index, poly (shaped), area}].
+## Pieces without a glass assignment are skipped.
+static func group_pieces(pieces: Array, assignments: Array, kerf := KERF) -> Dictionary:
+	var by_glass := {}
+	var res := GlassAssign.resolve(pieces, assignments)
+	for i in res:
+		var a: Dictionary = res[i]
+		var gid: String = a.get("glass_id", "")
+		if gid == "":
+			continue
+		var shape := piece_shape(pieces[i].poly, float(a.get("grain_deg", 0.0)), kerf)
+		if not by_glass.has(gid):
+			by_glass[gid] = []
+		by_glass[gid].append({"index": i, "poly": shape})
+	return by_glass
+
+
+static func _overlap_area(a: PackedVector2Array, b: PackedVector2Array) -> float:
+	var s := 0.0
+	for r in Geometry2D.intersect_polygons(a, b):
+		s += absf(area_of(r))
+	return s
+
+
+static func _fits(poly: PackedVector2Array, ra: Rect2, placed: Array) -> bool:
+	for pl in placed:
+		if ra.intersects(pl.rect) and _overlap_area(poly, pl.poly) > EPS_AREA:
+			return false
+	return true
+
+
+## Greedy bottom-left fill. pieces_by_glass: glass_id -> [{index, poly}] (poly shaped, see
+## piece_shape/group_pieces). sheet_size is a Vector2 or a Dictionary glass_id -> Vector2.
+## Returns glass_id -> [{size, placements: [{index, xform, poly_world}]}].
+static func auto_layout(pieces_by_glass: Dictionary, sheet_size: Variant = DEFAULT_SIZE, allow_rotate_180 := true, margin := 0.25) -> Dictionary:
+	var out := {}
+	for gid in pieces_by_glass:
+		var size: Vector2 = sheet_size.get(gid, DEFAULT_SIZE) if sheet_size is Dictionary else sheet_size
+		out[gid] = _layout_one(pieces_by_glass[gid], size, allow_rotate_180, margin)
+	return out
+
+
+static func _layout_one(items: Array, size: Vector2, rot: bool, margin: float) -> Array:
+	var list := items.duplicate()
+	list.sort_custom(func(a, b) -> bool: return absf(area_of(a.poly)) > absf(area_of(b.poly)))
+	var sheets: Array = []
+	var states: Array = []  # per sheet: {placed: [{rect, poly}], free: float}
+	var usable := (size.x - 2 * margin) * (size.y - 2 * margin)
+	for it in list:
+		var shape: PackedVector2Array = it.poly
+		var area := absf(area_of(shape))
+		var done := false
+		for si in sheets.size():
+			if area > states[si].free:
+				continue
+			var pl: Variant = _find_spot(it.index, shape, size, margin, rot, states[si].placed)
+			if pl != null:
+				sheets[si].placements.append(pl)
+				states[si].free -= area
+				done = true
+				break
+		if not done:
+			var sheet := {"size": size, "placements": []}
+			var st := {"placed": [], "free": usable}
+			sheets.append(sheet)
+			states.append(st)
+			var pl: Variant = _find_spot(it.index, shape, size, margin, rot, st.placed)
+			if pl == null:  # larger than the sheet: park it at the margin so it shows as out of bounds
+				pl = make_placement(it.index, shape, Vector2(margin, margin))
+				st.placed.append({"rect": bounds_of(pl.poly_world), "poly": pl.poly_world})
+			sheet.placements.append(pl)
+			st.free -= area
+	return sheets
+
+
+static func _find_spot(index: int, shape: PackedVector2Array, size: Vector2, margin: float, rot: bool, placed: Array) -> Variant:
+	var variants: Array = [false]
+	if rot:
+		variants.append(true)
+	var best: Variant = null
+	var best_key := Vector2(INF, INF)
+	for r180 in variants:
+		var xf0 := place_xform(shape, Vector2.ZERO, r180)
+		var base: PackedVector2Array = xf0 * shape
+		var bb := bounds_of(base)  # at origin either way
+		var max_x := size.x - margin - bb.size.x
+		var max_y := size.y - margin - bb.size.y
+		if max_x < margin - 1e-6 or max_y < margin - 1e-6:
+			continue
+		# Scan rows top to bottom, left to right; stop at the first fit (a later row cannot
+		# beat it for this orientation).
+		var y := margin
+		var found := false
+		while y <= max_y + 1e-6 and not found:
+			if Vector2(0, y).y > best_key.y:
+				break
+			var x := margin
+			while x <= max_x + 1e-6:
+				var ra := Rect2(Vector2(x, y), bb.size)
+				var poly := PackedVector2Array()
+				poly.resize(base.size())
+				for i in base.size():
+					poly[i] = base[i] + Vector2(x, y)
+				if _fits(poly, ra, placed):
+					var key := Vector2(y, x)
+					if key < best_key:
+						best_key = key
+						best = make_placement(index, shape, Vector2(x, y), r180)
+					found = true
+					break
+				x += GRID
+			y += GRID
+	if best != null:
+		placed.append({"rect": bounds_of(best.poly_world), "poly": best.poly_world})
+	return best
+
+
+## layout: glass_id -> sheets. library: GlassLibrary.load_all() entries.
+## Returns glass_id -> {sheets, used_area, sheet_area, waste_pct, cost}.
+static func stats(layout: Dictionary, library: Array) -> Dictionary:
+	var out := {}
+	for gid in layout:
+		var sheets: Array = layout[gid]
+		var used := 0.0
+		var total := 0.0
+		for s in sheets:
+			total += s.size.x * s.size.y
+			for pl in s.placements:
+				used += absf(area_of(pl.poly_world))
+		var price := 0.0
+		for g in library:
+			if g.get("id", "") == gid:
+				price = float(g.get("price_from_usd", 0.0))
+		out[gid] = {
+			"sheets": sheets.size(),
+			"used_area": used,
+			"sheet_area": total,
+			"waste_pct": clampf(100.0 * (1.0 - used / total), 0.0, 100.0) if total > 0.0 else 0.0,
+			"cost": price * sheets.size(),
+		}
+	return out
+
+
+## Problems on one sheet: {overlaps: [[index_a, index_b]], out_of_bounds: [index]}.
+static func validate(sheet: Dictionary, margin := 0.0) -> Dictionary:
+	var overlaps: Array = []
+	var oob: Array = []
+	var pls: Array = sheet.placements
+	var inner := Rect2(Vector2(margin, margin), sheet.size - Vector2(2, 2) * margin).grow(1e-4)
+	var rects: Array[Rect2] = []
+	for pl in pls:
+		var r := bounds_of(pl.poly_world)
+		rects.append(r)
+		if not inner.encloses(r):
+			oob.append(pl.index)
+	for i in pls.size():
+		for j in range(i + 1, pls.size()):
+			if rects[i].intersects(rects[j]) and _overlap_area(pls[i].poly_world, pls[j].poly_world) > EPS_AREA:
+				overlaps.append([pls[i].index, pls[j].index])
+	return {"overlaps": overlaps, "out_of_bounds": oob}

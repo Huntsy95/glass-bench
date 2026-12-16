@@ -1,0 +1,21 @@
+{
+ "format": 1,
+ "note": "Prices and effect numbers are game-balance estimates.",
+ "tools": [
+  {"id": "hand_cutter", "name": "Hand Glass Cutter", "price": 0, "owned_at_start": true, "desc": "A plain steel-wheel cutter. Gets the job done.", "effects": {"accuracy": 0.0, "cut_speed": 1.0, "waste_mult": 1.0}},
+  {"id": "grinder", "name": "Glass Grinder", "price": 220, "desc": "Smooths edges so pieces fit tight and foil lays flat.", "effects": {"accuracy": 0.10, "cut_speed": 1.0, "waste_mult": 0.95}},
+  {"id": "ring_saw", "name": "Ring Saw", "price": 480, "desc": "Cuts tight curves and notches a hand cutter can't.", "effects": {"accuracy": 0.10, "cut_speed": 1.2, "waste_mult": 0.85, "blowout_mult": 0.7}},
+  {"id": "circle_cutter", "name": "Circle Cutter", "price": 150, "desc": "Clean circles and arcs in one pass.", "effects": {"enables_circles": true, "accuracy": 0.05, "blowout_mult": 0.8}},
+  {"id": "layout_system", "name": "Layout System", "price": 320, "desc": "Rulers, light table and pattern jigs. Faster, more accurate setups.", "effects": {"accuracy": 0.15, "cut_speed": 1.3, "waste_mult": 0.9}}
+ ],
+ "cosmetics": [
+  {"id": "theme_dusk", "kind": "theme", "name": "Dusk Workshop", "unlock": {"type": "default"}},
+  {"id": "theme_lead", "kind": "theme", "name": "Lead Came Grey", "unlock": {"type": "contracts_completed", "count": 3}},
+  {"id": "theme_cathedral", "kind": "theme", "name": "Cathedral Blue", "unlock": {"type": "perfect_grades", "count": 2}},
+  {"id": "pet_cat", "kind": "pet", "name": "Shop Cat", "unlock": {"type": "contracts_completed", "count": 5}},
+  {"id": "pet_moth", "kind": "pet", "name": "Lamp Moth", "unlock": {"type": "reputation", "count": 8}},
+  {"id": "sticker_star", "kind": "sticker", "name": "Gold Star", "unlock": {"type": "perfect_grades", "count": 1}},
+  {"id": "sticker_foil", "kind": "sticker", "name": "Copper Foil Roll", "unlock": {"type": "contracts_completed", "count": 1}},
+  {"id": "sticker_zero", "kind": "sticker", "name": "Zero Waste", "unlock": {"type": "low_waste_jobs", "count": 3}}
+ ]
+}

@@ -1,0 +1,616 @@
+class_name LayoutView
+extends Control
+## "Layout on sheets": numbered pieces placed on store-size sheets of their assigned glass,
+## grain along +X. Auto-layout (Designer) plus manual drag / R (180 turn) / right-click to
+## the tray (Artisan base). Mount full-rect over main; listen for layout_changed and
+## close_requested. Theme: type variations only (Card, DimLabel, SmallButton).
+
+signal layout_changed
+signal close_requested
+
+const TRAY_H := 112.0
+const PAD := 18.0
+
+var canvas: Node
+var library: Array = []
+var gid := ""  ## current glass tab
+var sheet_i := 0
+var pieces: Array = []
+var numbers: Array = []
+var _by_glass := {}  ## glass_id -> [{index, poly}]
+var _shape := {}  ## piece index -> normalized shaped poly
+var _glass_of := {}  ## piece index -> glass_id
+var _rot := {}  ## piece index -> bool, 180 turn while in the tray
+var _state := {}  ## glass_id -> {size: Vector2, sheets: Array}
+var _tab_box: HBoxContainer
+var _tabs := {}
+var _size_opt: OptionButton
+var _sheet_label: Label
+var _board: Board
+var _info: Label
+
+
+## Drawing and mouse handling for the sheet and the tray strip.
+class Board extends Control:
+	var view
+	var drag := {}  ## {index, from_sheet, grab: Vector2 (inches), pos: Vector2 (inches), pos_px}
+	var hover := -1
+	var tray_scroll := 0.0
+	var _bad := {}  ## piece index -> true when overlapping / out of bounds
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		focus_mode = Control.FOCUS_CLICK
+		clip_contents = true
+
+	func sheet() -> Variant:
+		var s: Array = view.sheets()
+		return s[view.sheet_i] if view.sheet_i < s.size() else null
+
+	func sheet_rect() -> Rect2:
+		var sh: Variant = sheet()
+		var size: Vector2 = sh.size if sh != null else view.cur_size()
+		var avail := Rect2(Vector2(PAD, PAD + 18), Vector2(self.size.x - 2 * PAD, self.size.y - TRAY_H - 2 * PAD - 18))
+		var sc := maxf(minf(avail.size.x / size.x, avail.size.y / size.y), 1.0)
+		var sz := size * sc
+		return Rect2(avail.position + (avail.size - sz) * 0.5, sz)
+
+	func scale_px() -> float:
+		var sh: Variant = sheet()
+		var size: Vector2 = sh.size if sh != null else view.cur_size()
+		return sheet_rect().size.x / size.x
+
+	func tray_rect() -> Rect2:
+		return Rect2(Vector2(PAD, size.y - TRAY_H), Vector2(size.x - 2 * PAD, TRAY_H - 8))
+
+	func tray_items() -> Array:
+		var out: Array = []
+		for it in view.tray():
+			if not drag.is_empty() and drag.index == it.index:
+				continue
+			out.append(it.index)
+		return out
+
+	func tray_scale() -> float:
+		var m := 1.0
+		for i in view.tray_all():
+			var b := SheetLayout.bounds_of(view._shape[i])
+			m = maxf(m, maxf(b.size.x, b.size.y))
+		return minf((TRAY_H - 36.0) / m, scale_px())
+
+	## [{index, rect(px), poly(px)}] for the tray, left to right.
+	func tray_layout() -> Array:
+		var out: Array = []
+		var ts := tray_scale()
+		var x := tray_rect().position.x + 10.0 - tray_scroll
+		for i in tray_items():
+			var shape: PackedVector2Array = view._shape[i]
+			var xf := SheetLayout.place_xform(shape, Vector2.ZERO, view._rot.get(i, false))
+			var pts := xf * shape
+			var b := SheetLayout.bounds_of(pts)
+			var origin := Vector2(x, tray_rect().position.y + 22.0 + (TRAY_H - 36.0 - b.size.y * ts) * 0.5)
+			var px := PackedVector2Array()
+			for p in pts:
+				px.append(origin + p * ts)
+			out.append({"index": i, "rect": Rect2(origin, b.size * ts), "poly": px})
+			x += b.size.x * ts + 14.0
+		return out
+
+	func to_px(p: Vector2) -> Vector2:
+		return sheet_rect().position + p * scale_px()
+
+	func to_in(p: Vector2) -> Vector2:
+		return (p - sheet_rect().position) / scale_px()
+
+	func _poly_px(poly: PackedVector2Array) -> PackedVector2Array:
+		var out := PackedVector2Array()
+		var r := sheet_rect().position
+		var s := scale_px()
+		for p in poly:
+			out.append(r + p * s)
+		return out
+
+	func _hit_sheet(pos: Vector2) -> int:
+		var sh: Variant = sheet()
+		if sh == null:
+			return -1
+		var p := to_in(pos)
+		for k in range(sh.placements.size() - 1, -1, -1):
+			if Geometry2D.is_point_in_polygon(p, sh.placements[k].poly_world):
+				return k
+		return -1
+
+	func _hit_tray(pos: Vector2) -> int:
+		for t in tray_layout():
+			if t.rect.grow(4).has_point(pos):
+				return t.index
+		return -1
+
+	func refresh_bad() -> void:
+		_bad.clear()
+		var sh: Variant = sheet()
+		if sh == null:
+			return
+		var tmp := {"size": sh.size, "placements": sh.placements.duplicate()}
+		if not drag.is_empty():
+			tmp.placements = tmp.placements.filter(func(p): return p.index != drag.index)
+			tmp.placements.append(drag_placement())
+		var v := SheetLayout.validate(tmp, view.MARGIN)
+		for pr in v.overlaps:
+			_bad[pr[0]] = true
+			_bad[pr[1]] = true
+		for i in v.out_of_bounds:
+			_bad[i] = true
+		queue_redraw()
+
+	func drag_placement() -> Dictionary:
+		return SheetLayout.make_placement(drag.index, view._shape[drag.index], drag.pos, view._rot.get(drag.index, false))
+
+	func _gui_input(ev: InputEvent) -> void:
+		if ev is InputEventMouseMotion:
+			if not drag.is_empty():
+				drag.pos_px = ev.position
+				drag.pos = (to_in(ev.position) - drag.grab).snappedf(SheetLayout.GRID)
+				refresh_bad()
+			else:
+				var h := -1
+				var k := _hit_sheet(ev.position)
+				if k >= 0:
+					h = sheet().placements[k].index
+				else:
+					h = _hit_tray(ev.position)
+				if h != hover:
+					hover = h
+					queue_redraw()
+		elif ev is InputEventMouseButton:
+			if ev.button_index == MOUSE_BUTTON_LEFT and ev.pressed:
+				grab_focus()
+				var k := _hit_sheet(ev.position)
+				if k >= 0:
+					var pl: Dictionary = sheet().placements[k]
+					var origin := SheetLayout.bounds_of(pl.poly_world).position
+					drag = {"index": pl.index, "from_sheet": true, "grab": to_in(ev.position) - origin, "pos": origin, "pos_px": ev.position}
+					view._rot[pl.index] = SheetLayout.is_rot180(pl.xform)
+				else:
+					var i := _hit_tray(ev.position)
+					if i >= 0:
+						var b := SheetLayout.bounds_of(view._shape[i])
+						drag = {"index": i, "from_sheet": false, "grab": b.size * 0.5, "pos": to_in(ev.position) - b.size * 0.5, "pos_px": ev.position}
+				refresh_bad()
+			elif ev.button_index == MOUSE_BUTTON_LEFT and not ev.pressed and not drag.is_empty():
+				_drop()
+			elif ev.button_index == MOUSE_BUTTON_RIGHT and ev.pressed:
+				var k := _hit_sheet(ev.position)
+				if k >= 0:
+					view.unplace(sheet().placements[k].index)
+			elif ev.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and tray_rect().has_point(ev.position):
+				tray_scroll = maxf(0.0, tray_scroll + (60.0 if ev.button_index == MOUSE_BUTTON_WHEEL_DOWN else -60.0))
+				queue_redraw()
+
+	func _drop() -> void:
+		var d := drag
+		drag = {}
+		var b := SheetLayout.bounds_of(view._shape[d.index])
+		var center: Vector2 = d.pos + b.size * 0.5
+		var sh: Variant = sheet()
+		if sh != null and Rect2(Vector2.ZERO, sh.size).has_point(center):
+			view.place(d.index, d.pos, view._rot.get(d.index, false))
+		elif d.from_sheet:
+			view.unplace(d.index)
+		refresh_bad()
+
+	func rotate_at_cursor() -> void:
+		var i: int = drag.index if not drag.is_empty() else hover
+		if i < 0:
+			return
+		view._rot[i] = not view._rot.get(i, false)
+		if drag.is_empty():
+			var sh: Variant = sheet()
+			for pl in sh.placements if sh != null else []:
+				if pl.index == i:
+					view.place(i, SheetLayout.bounds_of(pl.poly_world).position, view._rot[i])
+					return
+		refresh_bad()
+
+	func _draw_piece(poly: PackedVector2Array, i: int, bad: bool, lifted: bool) -> void:
+		var base: Color = view.glass_color(view._glass_of[i])
+		var ink: Color = view.ink()
+		var fill := base.lerp(Color("f4f1e6"), 0.38)
+		fill.a = 1.0
+		if bad:
+			fill = fill.lerp(Color("e0443c"), 0.65)
+		if lifted:
+			var sh := PackedVector2Array()
+			for p in poly:
+				sh.append(p + Vector2(4, 4))
+			_fill(sh, Color(0, 0, 0, 0.35))
+		_fill(poly, fill)
+		# cel highlight: lighter band along the top edge
+		var closed := poly.duplicate()
+		closed.append(poly[0])
+		draw_polyline(closed, Color("e0443c") if bad else ink, 2.0, true)
+		var c := GlassAssign.interior_point(poly)
+		var font := get_theme_default_font()
+		var fs := int(clampf(scale_px() * 0.55, 11.0, 20.0))
+		var txt := str(view.numbers[i]) if i < view.numbers.size() else str(i)
+		var lum := fill.get_luminance()
+		var tc := ink if lum > 0.45 else Color("f4f1e6")
+		var oc := Color("f4f1e6") if lum > 0.45 else ink
+		var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var at := c + Vector2(-w * 0.5, fs * 0.35)
+		draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(oc, 0.8))
+		draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
+
+	func _fill(poly: PackedVector2Array, col: Color) -> void:
+		if poly.size() >= 3 and not Geometry2D.triangulate_polygon(poly).is_empty():
+			draw_colored_polygon(poly, col)
+
+	func _draw() -> void:
+		if view == null or view.gid == "":
+			var f := get_theme_default_font()
+			draw_string(f, Vector2(PAD, 60), "Assign glass to pieces first, then lay them out on sheets.", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, view.ink().lightened(0.5) if view else Color.WHITE)
+			return
+		var ink: Color = view.ink()
+		var font := get_theme_default_font()
+		var r := sheet_rect()
+		var gcol: Color = view.glass_color(view.gid)
+		var sh: Variant = sheet()
+		# sheet: hard shadow, glass, grain streaks, sheen, ink edge
+		draw_rect(Rect2(r.position + Vector2(6, 6), r.size), Color(0, 0, 0, 0.4))
+		draw_rect(r, gcol)
+		var streak := gcol.lightened(0.18) if gcol.get_luminance() < 0.6 else gcol.darkened(0.12)
+		streak.a = 0.35
+		var y := r.position.y + 7.0
+		var k := 0
+		while y < r.end.y - 3.0:
+			var x0 := r.position.x + float((k * 53) % 40)
+			var len := 60.0 + float((k * 97) % 140)
+			draw_line(Vector2(x0, y), Vector2(minf(x0 + len, r.end.x), y), streak, 1.0 + float(k % 2))
+			y += 9.0 + float((k * 7) % 11)
+			k += 1
+		draw_colored_polygon(PackedVector2Array([r.position, r.position + Vector2(r.size.x * 0.35, 0), r.position + Vector2(0, r.size.y * 0.5)]), Color(1, 1, 1, 0.10))
+		var m: float = view.MARGIN * scale_px()
+		draw_rect(Rect2(r.position + Vector2(m, m), r.size - Vector2(m, m) * 2), Color(0, 0, 0, 0.25), false, 1.0)
+		draw_rect(r, ink, false, 3.0)
+		# header line: grain arrow + size
+		var ay := r.position.y - 11.0
+		var a0 := Vector2(r.position.x, ay)
+		var a1 := a0 + Vector2(64, 0)
+		var dim: Color = view.dim_color()
+		draw_line(a0, a1, dim, 2.0)
+		draw_colored_polygon(PackedVector2Array([a1 + Vector2(7, 0), a1 + Vector2(-1, -5), a1 + Vector2(-1, 5)]), dim)
+		draw_string(font, a1 + Vector2(14, 5), "grain", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dim)
+		var size: Vector2 = sh.size if sh != null else view.cur_size()
+		var st := "%s x %s in  (sheet %d of %d)" % [_n(size.x), _n(size.y), view.sheet_i + 1, maxi(1, view.sheets().size())]
+		draw_string(font, Vector2(r.end.x - font.get_string_size(st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x, ay + 5), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dim)
+		if sh != null:
+			for pl in sh.placements:
+				if not drag.is_empty() and drag.index == pl.index:
+					continue
+				_draw_piece(_poly_px(pl.poly_world), pl.index, _bad.has(pl.index), false)
+		# tray
+		var tr := tray_rect()
+		draw_rect(tr, Color(0, 0, 0, 0.22))
+		draw_rect(tr, ink.lightened(0.15), false, 2.0)
+		var left: int = view.tray_all().size()
+		draw_string(font, tr.position + Vector2(8, 15), "Tray: %d unplaced (wheel scrolls)" % left, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dim)
+		var clip := tr.grow(-2)
+		for t in tray_layout():
+			if t.rect.end.x < clip.position.x or t.rect.position.x > clip.end.x:
+				continue
+			_draw_piece(t.poly, t.index, false, t.index == hover)
+		if not drag.is_empty():
+			var xf := SheetLayout.place_xform(view._shape[drag.index], drag.pos, view._rot.get(drag.index, false))
+			_draw_piece(_poly_px(xf * view._shape[drag.index]), drag.index, _bad.has(drag.index), true)
+
+	static func _n(v: float) -> String:
+		return str(int(v)) if is_equal_approx(v, roundf(v)) else "%.1f" % v
+
+
+const MARGIN := 0.25
+const _PE = preload("res://scripts/export/pattern_export.gd")
+
+
+func _init() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+
+
+func setup(p_canvas: Node, p_library: Array) -> void:
+	canvas = p_canvas
+	library = p_library
+	if _board == null:
+		_build_ui()
+	refresh(true)
+
+
+## Re-read pieces and glass from the canvas. keep=false (or first call) runs auto-layout.
+func refresh(auto := false) -> void:
+	if canvas == null:
+		return
+	pieces = canvas.pieces
+	numbers = _PE.piece_info(pieces).number if pieces.size() > 0 else []
+	var asg: Array = canvas.project.glass_assignments
+	_by_glass = SheetLayout.group_pieces(pieces, asg)
+	_shape.clear()
+	_glass_of.clear()
+	for g in _by_glass:
+		for it in _by_glass[g]:
+			_shape[it.index] = it.poly
+			_glass_of[it.index] = g
+	for g in _by_glass:
+		if not _state.has(g):
+			_state[g] = {"size": SheetLayout.DEFAULT_SIZE, "sheets": []}
+	for g in _state.keys():
+		if not _by_glass.has(g):
+			_state.erase(g)
+	if auto:
+		auto_layout()
+	else:
+		_drop_stale()
+		_rebuild_tabs()
+		_board.refresh_bad()
+
+
+func ink() -> Color:
+	return canvas.C_INK if canvas != null and "C_INK" in canvas else Color("0e1117")
+
+
+func dim_color() -> Color:
+	return get_theme_color("font_color", "DimLabel") if has_theme_color("font_color", "DimLabel") else Color(0.7, 0.7, 0.7)
+
+
+func glass_color(id: String) -> Color:
+	for g in library:
+		if g.get("id", "") == id:
+			return Color.from_string(str(g.get("color", "#888888")), Color.GRAY)
+	return Color.GRAY
+
+
+func glass_name(id: String) -> String:
+	for g in library:
+		if g.get("id", "") == id:
+			return str(g.get("name", id))
+	return id
+
+
+func cur_size() -> Vector2:
+	return _state[gid].size if _state.has(gid) else SheetLayout.DEFAULT_SIZE
+
+
+func sheets() -> Array:
+	return _state[gid].sheets if _state.has(gid) else []
+
+
+## Pieces of the current glass not on any sheet: [{index, poly}].
+func tray() -> Array:
+	var placed := {}
+	for s in sheets():
+		for pl in s.placements:
+			placed[pl.index] = true
+	return _by_glass.get(gid, []).filter(func(it): return not placed.has(it.index))
+
+
+func tray_all() -> Array:
+	return tray().map(func(it): return it.index)
+
+
+func layout() -> Dictionary:
+	var out := {}
+	for g in _state:
+		out[g] = _state[g].sheets
+	return out
+
+
+func stats() -> Dictionary:
+	return SheetLayout.stats(layout(), library)
+
+
+func auto_layout() -> void:
+	var sizes := {}
+	for g in _state:
+		sizes[g] = _state[g].size
+	var res := SheetLayout.auto_layout(_by_glass, sizes)
+	for g in _state:
+		_state[g].sheets = res.get(g, [])
+	for i in _shape:
+		_rot[i] = false
+	if not _by_glass.has(gid):
+		gid = _by_glass.keys()[0] if not _by_glass.is_empty() else ""
+	sheet_i = 0
+	_after_change()
+
+
+func _drop_stale() -> void:
+	for g in _state:
+		for s in _state[g].sheets:
+			s.placements = s.placements.filter(func(p): return _shape.has(p.index) and _glass_of[p.index] == g)
+	if not _by_glass.has(gid):
+		gid = _by_glass.keys()[0] if not _by_glass.is_empty() else ""
+
+
+func place(index: int, pos: Vector2, rot180: bool) -> void:
+	for g in _state:
+		for s in _state[g].sheets:
+			s.placements = s.placements.filter(func(p): return p.index != index)
+	var s: Array = sheets()
+	if sheet_i < s.size():
+		var pl := SheetLayout.make_placement(index, _shape[index], pos, rot180)
+		s[sheet_i].placements.append(pl)
+	_after_change()
+
+
+func unplace(index: int) -> void:
+	for s in sheets():
+		s.placements = s.placements.filter(func(p): return p.index != index)
+	_after_change()
+
+
+func _after_change() -> void:
+	var s := sheets()
+	var keep: Array = []
+	for k in s.size():
+		if not s[k].placements.is_empty() or k == sheet_i:
+			keep.append(s[k])
+	if _state.has(gid):
+		_state[gid].sheets = keep
+	sheet_i = clampi(sheet_i, 0, maxi(0, keep.size() - 1))
+	_rebuild_tabs()
+	_board.refresh_bad()
+	layout_changed.emit()
+
+
+func _build_ui() -> void:
+	var bg := Panel.new()  # opaque backdrop so the design underneath does not show through
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	var card := get_theme_stylebox("panel", "Card")
+	sb.bg_color = (card.bg_color if card is StyleBoxFlat else Color("1b1e27")).darkened(0.3)
+	bg.add_theme_stylebox_override("panel", sb)
+	add_child(bg)
+	var root := VBoxContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.offset_left = 12
+	root.offset_top = 10
+	root.offset_right = -12
+	root.offset_bottom = -10
+	add_child(root)
+	var head := HBoxContainer.new()
+	root.add_child(head)
+	var title := Label.new()
+	title.text = "Layout on sheets"
+	head.add_child(title)
+	_info = Label.new()
+	_info.theme_type_variation = "DimLabel"
+	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	head.add_child(_info)
+	var auto := _btn("Auto-layout", "Pack every piece on sheets (Designer)")
+	auto.pressed.connect(auto_layout)
+	head.add_child(auto)
+	_size_opt = OptionButton.new()
+	_size_opt.theme_type_variation = "SmallButton"
+	for sz in SheetLayout.SHEET_SIZES:
+		_size_opt.add_item("%s x %s in" % [Board._n(sz.x), Board._n(sz.y)])
+	_size_opt.select(SheetLayout.SHEET_SIZES.find(SheetLayout.DEFAULT_SIZE))
+	_size_opt.item_selected.connect(_on_size)
+	head.add_child(_size_opt)
+	var prev := _btn("<", "Previous sheet")
+	prev.pressed.connect(func() -> void: _go(-1))
+	head.add_child(prev)
+	_sheet_label = Label.new()
+	_sheet_label.theme_type_variation = "DimLabel"
+	head.add_child(_sheet_label)
+	var nxt := _btn(">", "Next sheet")
+	nxt.pressed.connect(func() -> void: _go(1))
+	head.add_child(nxt)
+	var add := _btn("+ Sheet", "Add an empty sheet")
+	add.pressed.connect(_add_sheet)
+	head.add_child(add)
+	var close := _btn("Close", "Back to the design (Esc)")
+	close.pressed.connect(func() -> void: close_requested.emit())
+	head.add_child(close)
+	var tabs_card := PanelContainer.new()
+	tabs_card.theme_type_variation = "Card"
+	root.add_child(tabs_card)
+	_tab_box = HBoxContainer.new()
+	tabs_card.add_child(_tab_box)
+	_board = Board.new()
+	_board.view = self
+	_board.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(_board)
+	var hint := Label.new()
+	hint.theme_type_variation = "DimLabel"
+	hint.text = "Drag pieces to move  |  R turns 180 degrees (grain stays along the arrow)  |  right-click returns a piece to the tray  |  red = overlap or off the sheet"
+	root.add_child(hint)
+
+
+func _btn(text: String, tip := "") -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.theme_type_variation = "SmallButton"
+	return b
+
+
+func _swatch(c: Color) -> ImageTexture:
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	img.fill(ink())
+	img.fill_rect(Rect2i(2, 2, 12, 12), c)
+	return ImageTexture.create_from_image(img)
+
+
+func _rebuild_tabs() -> void:
+	for c in _tab_box.get_children():
+		c.queue_free()
+	_tabs.clear()
+	var st := stats()
+	var total_cost := 0.0
+	var total_sheets := 0
+	for g in _by_glass:
+		var s: Dictionary = st.get(g, {"sheets": 0, "waste_pct": 0.0, "cost": 0.0})
+		total_cost += s.cost
+		total_sheets += s.sheets
+		var b := Button.new()
+		b.theme_type_variation = "SmallButton"
+		b.toggle_mode = true
+		b.button_pressed = g == gid
+		b.icon = _swatch(glass_color(g))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var left: int = _by_glass[g].size()
+		b.text = "%s\n%d sheet%s · %d%% waste · $%d" % [glass_name(g), s.sheets, "" if s.sheets == 1 else "s", roundi(s.waste_pct), roundi(s.cost)]
+		b.pressed.connect(_select.bind(g))
+		_tab_box.add_child(b)
+		_tabs[g] = b
+	if _by_glass.is_empty():
+		var l := Label.new()
+		l.theme_type_variation = "DimLabel"
+		l.text = "No glass assigned yet."
+		_tab_box.add_child(l)
+	_info.text = "%d sheets · about $%d" % [total_sheets, roundi(total_cost)] if not _by_glass.is_empty() else ""
+	_sheet_label.text = "%d / %d" % [sheet_i + 1, maxi(1, sheets().size())]
+	if _state.has(gid):
+		_size_opt.select(maxi(0, SheetLayout.SHEET_SIZES.find(_state[gid].size)))
+
+
+func _select(g: String) -> void:
+	gid = g
+	sheet_i = 0
+	_rebuild_tabs()
+	_board.refresh_bad()
+
+
+func _go(d: int) -> void:
+	sheet_i = clampi(sheet_i + d, 0, maxi(0, sheets().size() - 1))
+	_rebuild_tabs()
+	_board.refresh_bad()
+
+
+func _add_sheet() -> void:
+	if not _state.has(gid):
+		return
+	_state[gid].sheets.append({"size": _state[gid].size, "placements": []})
+	sheet_i = _state[gid].sheets.size() - 1
+	_after_change()
+
+
+func _on_size(idx: int) -> void:
+	if not _state.has(gid):
+		return
+	_state[gid].size = SheetLayout.SHEET_SIZES[idx]
+	var res := SheetLayout.auto_layout({gid: _by_glass[gid]}, _state[gid].size)
+	_state[gid].sheets = res[gid]
+	sheet_i = 0
+	_after_change()
+
+
+func _unhandled_key_input(ev: InputEvent) -> void:
+	if not is_visible_in_tree() or not ev is InputEventKey or not ev.pressed:
+		return
+	if ev.keycode == KEY_R and not ev.ctrl_pressed:
+		_board.rotate_at_cursor()
+		get_viewport().set_input_as_handled()
+	elif ev.keycode == KEY_ESCAPE:
+		close_requested.emit()
+		get_viewport().set_input_as_handled()

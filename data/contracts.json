@@ -1,0 +1,578 @@
+{
+ "format": 1,
+ "note": "Budgets/deadlines are game-balance estimates.",
+ "templates": [
+  {
+   "id": "hall_transom",
+   "client_type": "homeowner",
+   "client": "A homeowner with a dark hallway",
+   "title": "Hallway transom",
+   "description": "The hall gets no light past noon. Something bright over the door, nothing fussy, and I need it before the in-laws visit.",
+   "width_in": [
+    18,
+    26
+   ],
+   "height_in": [
+    8,
+    12
+   ],
+   "pieces": [
+    8,
+    20
+   ],
+   "required_glass_types": [],
+   "must_include_circle": false,
+   "symmetric": false,
+   "budget_usd": [
+    90,
+    140
+   ],
+   "deadline_days": [
+    6,
+    10
+   ],
+   "reputation_required": 0,
+   "bonus": {
+    "max_waste_pct": 25
+   },
+   "bonus_pct": 0.15,
+   "reputation_reward": 1
+  },
+  {
+   "id": "kitchen_sidelight",
+   "client_type": "homeowner",
+   "client": "A couple renovating a kitchen",
+   "title": "Kitchen sidelight",
+   "description": "We kept the old frame and lost the glass. Amber and cream would match the tile, please.",
+   "width_in": [
+    8,
+    12
+   ],
+   "height_in": [
+    24,
+    32
+   ],
+   "pieces": [
+    12,
+    28
+   ],
+   "required_glass_types": [
+    "opalescent"
+   ],
+   "must_include_circle": false,
+   "symmetric": false,
+   "budget_usd": [
+    110,
+    170
+   ],
+   "deadline_days": [
+    8,
+    12
+   ],
+   "reputation_required": 0,
+   "bonus": {
+    "max_waste_pct": 20
+   },
+   "bonus_pct": 0.15,
+   "reputation_reward": 1
+  },
+  {
+   "id": "cat_window",
+   "client_type": "homeowner",
+   "client": "A retiree with too many cats",
+   "title": "Cat-watching panel",
+   "description": "The big tabby sits in this window all day. Give her something round and sunny to stare at.",
+   "width_in": [
+    12,
+    16
+   ],
+   "height_in": [
+    12,
+    16
+   ],
+   "pieces": [
+    10,
+    24
+   ],
+   "required_glass_types": [],
+   "must_include_circle": true,
+   "symmetric": false,
+   "budget_usd": [
+    100,
+    160
+   ],
+   "deadline_days": [
+    7,
+    12
+   ],
+   "reputation_required": 0,
+   "bonus": {
+    "max_waste_pct": 20
+   },
+   "bonus_pct": 0.2,
+   "reputation_reward": 1
+  },
+  {
+   "id": "birthday_suncatcher",
+   "client_type": "artist friend",
+   "client": "A painter who owes you a favor",
+   "title": "Studio suncatcher",
+   "description": "Nothing to do with my paintings, just something loud and colorful for my studio window. Break the rules a little.",
+   "width_in": [
+    8,
+    10
+   ],
+   "height_in": [
+    8,
+    10
+   ],
+   "pieces": [
+    6,
+    18
+   ],
+   "required_glass_types": [],
+   "must_include_circle": false,
+   "symmetric": false,
+   "budget_usd": [
+    50,
+    90
+   ],
+   "deadline_days": [
+    5,
+    9
+   ],
+   "reputation_required": 0,
+   "bonus": {
+    "max_waste_pct": 30
+   },
+   "bonus_pct": 0.2,
+   "reputation_reward": 1
+  },
+  {
+   "id": "zine_cover",
+   "client_type": "artist friend",
+   "client": "A zine maker with a deadline",
+   "title": "Convention table sign",
+   "description": "Needs to catch the eye across a crowded room. Bold shapes, high contrast, hang it from a chain.",
+   "width_in": [
+    10,
+    14
+   ],
+   "height_in": [
+    10,
+    14
+   ],
+   "pieces": [
+    8,
+    20
+   ],
+   "required_glass_types": [
+    "transparent"
+   ],
+   "must_include_circle": false,
+   "symmetric": false,
+   "budget_usd": [
+    70,
+    120
+   ],
+   "deadline_days": [
+    4,
+    7
+   ],
+   "reputation_required": 0,
+   "bonus": {
+    "max_waste_pct": 25
+   },
+   "bonus_pct": 0.2,
+   "reputation_reward": 1
+  },
+  {
+   "id": "cafe_door",
+   "client_type": "cafe",
+   "client": "A corner cafe owner",
+   "title": "Cafe door panel",
+   "description": "Our door glass is plain and the morning crowd walks right by. A circle or two would echo the sign.",
+   "width_in": [
+    14,
+    18
+   ],
+   "height_in": [
+    20,
+    28
+   ],
+   "pieces": [
+    14,
+    32
+   ],
+   "required_glass_types": [],
+   "must_include_circle": true,
+   "symmetric": false,
+   "budget_usd": [
+    220,
+    340
+   ],
+   "deadline_days": [
+    10,
+    16
+   ],
+   "reputation_required": 2,
+   "bonus": {
+    "max_waste_pct": 20,
+    "no_blowouts": true
+   },
+   "bonus_pct": 0.2,
+   "reputation_reward": 1
+  },
+  {
+   "id": "cafe_menu_board",
+   "client_type": "cafe",
+   "client": "A bakery's new owner",
+   "title": "Bakery window medallion",
+   "description": "We want a round piece with something wheat-like. Warm colors only, and it has to survive steam.",
+   "width_in": [
+    16,
+    20
+   ],
+   "height_in": [
+    16,
+    20
+   ],
+   "pieces": [
+    18,
+    40
+   ],
+   "required_glass_types": [
+    "opalescent"
+   ],
+   "must_include_circle": true,
+   "symmetric": true,
+   "budget_usd": [
+    260,
+    380
+   ],
+   "deadline_days": [
+    12,
+    18
+   ],
+   "reputation_required": 2,
+   "bonus": {
+    "max_waste_pct": 18,
+    "no_blowouts": true
+   },
+   "bonus_pct": 0.25,
+   "reputation_reward": 2
+  },
+  {
+   "id": "chapel_roundel",
+   "client_type": "church",
+   "client": "A small village chapel committee",
+   "title": "Chapel roundel",
+   "description": "A storm took the old roundel from the north wall. Plain geometry will do; the congregation will tell you if they dislike it.",
+   "width_in": [
+    18,
+    22
+   ],
+   "height_in": [
+    18,
+    22
+   ],
+   "pieces": [
+    24,
+    48
+   ],
+   "required_glass_types": [],
+   "must_include_circle": true,
+   "symmetric": true,
+   "budget_usd": [
+    380,
+    560
+   ],
+   "deadline_days": [
+    14,
+    22
+   ],
+   "reputation_required": 3,
+   "bonus": {
+    "max_waste_pct": 18,
+    "no_blowouts": true
+   },
+   "bonus_pct": 0.2,
+   "reputation_reward": 2
+  },
+  {
+   "id": "chapel_lancet",
+   "client_type": "church",
+   "client": "A parish treasurer with a tight fund",
+   "title": "Lancet window",
+   "description": "Tall and narrow, the way the old ones were. We can pay promptly but not extravagantly. Symmetry is expected.",
+   "width_in": [
+    10,
+    14
+   ],
+   "height_in": [
+    36,
+    48
+   ],
+   "pieces": [
+    30,
+    60
+   ],
+   "required_glass_types": [],
+   "must_include_circle": false,
+   "symmetric": true,
+   "budget_usd": [
+    420,
+    620
+   ],
+   "deadline_days": [
+    16,
+    24
+   ],
+   "reputation_required": 3,
+   "bonus": {
+    "max_waste_pct": 15,
+    "no_blowouts": true,
+    "min_grade": "B"
+   },
+   "bonus_pct": 0.2,
+   "reputation_reward": 2
+  },
+  {
+   "id": "cathedral_rose",
+   "client_type": "church",
+   "client": "A cathedral's works manager",
+   "title": "Rose window panel",
+   "description": "A section of rose window for a side chapel. Rich color, a clear circle at the center, and no shortcuts on the cutting.",
+   "width_in": [
+    24,
+    30
+   ],
+   "height_in": [
+    24,
+    30
+   ],
+   "pieces": [
+    60,
+    110
+   ],
+   "required_glass_types": [
+    "transparent"
+   ],
+   "must_include_circle": true,
+   "symmetric": true,
+   "budget_usd": [
+    900,
+    1400
+   ],
+   "deadline_days": [
+    24,
+    36
+   ],
+   "reputation_required": 6,
+   "bonus": {
+    "max_waste_pct": 12,
+    "no_blowouts": true,
+    "min_grade": "A"
+   },
+   "bonus_pct": 0.25,
+   "reputation_reward": 3
+  },
+  {
+   "id": "church_hymn_board",
+   "client_type": "church",
+   "client": "A choir director",
+   "title": "Hymn board inset",
+   "description": "A little inset beside the choir stalls. Cool blues, a few streaky pieces for movement.",
+   "width_in": [
+    12,
+    16
+   ],
+   "height_in": [
+    16,
+    20
+   ],
+   "pieces": [
+    16,
+    36
+   ],
+   "required_glass_types": [
+    "streaky"
+   ],
+   "must_include_circle": false,
+   "symmetric": false,
+   "budget_usd": [
+    300,
+    450
+   ],
+   "deadline_days": [
+    12,
+    18
+   ],
+   "reputation_required": 3,
+   "bonus": {
+    "max_waste_pct": 18
+   },
+   "bonus_pct": 0.15,
+   "reputation_reward": 1
+  },
+  {
+   "id": "manor_repair",
+   "client_type": "restoration",
+   "client": "A caretaker of an old manor",
+   "title": "Manor staircase repair",
+   "description": "One lost quarter of a staircase window. Match the surviving glass, and keep the pattern balanced across the center line.",
+   "width_in": [
+    16,
+    22
+   ],
+   "height_in": [
+    28,
+    36
+   ],
+   "pieces": [
+    36,
+    70
+   ],
+   "required_glass_types": [
+    "wispy"
+   ],
+   "must_include_circle": false,
+   "symmetric": true,
+   "budget_usd": [
+    650,
+    950
+   ],
+   "deadline_days": [
+    18,
+    28
+   ],
+   "reputation_required": 5,
+   "bonus": {
+    "max_waste_pct": 12,
+    "no_blowouts": true,
+    "min_grade": "B"
+   },
+   "bonus_pct": 0.2,
+   "reputation_reward": 2
+  },
+  {
+   "id": "hotel_reglaze",
+   "client_type": "restoration",
+   "client": "A heritage hotel manager",
+   "title": "Lobby fanlight restore",
+   "description": "The fanlight over our front door has seen better decades. Semicircle motif, textured clear glass where light needs to pass through.",
+   "width_in": [
+    30,
+    36
+   ],
+   "height_in": [
+    14,
+    18
+   ],
+   "pieces": [
+    40,
+    80
+   ],
+   "required_glass_types": [
+    "clear textured"
+   ],
+   "must_include_circle": true,
+   "symmetric": true,
+   "budget_usd": [
+    800,
+    1200
+   ],
+   "deadline_days": [
+    20,
+    30
+   ],
+   "reputation_required": 6,
+   "bonus": {
+    "max_waste_pct": 10,
+    "no_blowouts": true,
+    "min_grade": "A"
+   },
+   "bonus_pct": 0.25,
+   "reputation_reward": 3
+  },
+  {
+   "id": "library_dome_tile",
+   "client_type": "restoration",
+   "client": "A library archivist",
+   "title": "Reading room tile",
+   "description": "We are replacing one tile from a larger window. The glass must be hand-cut to the old template, so waste is a pity but accuracy is required.",
+   "width_in": [
+    14,
+    18
+   ],
+   "height_in": [
+    14,
+    18
+   ],
+   "pieces": [
+    28,
+    56
+   ],
+   "required_glass_types": [
+    "english muffle"
+   ],
+   "must_include_circle": false,
+   "symmetric": true,
+   "budget_usd": [
+    550,
+    800
+   ],
+   "deadline_days": [
+    16,
+    24
+   ],
+   "reputation_required": 5,
+   "bonus": {
+    "max_waste_pct": 14,
+    "no_blowouts": true,
+    "min_grade": "B"
+   },
+   "bonus_pct": 0.2,
+   "reputation_reward": 2
+  },
+  {
+   "id": "garden_gate_lantern",
+   "client_type": "homeowner",
+   "client": "A gardener with a stone wall",
+   "title": "Garden lantern face",
+   "description": "A lantern panel for the garden wall. Anything leafy or moon-like is fine, and I like green.",
+   "width_in": [
+    10,
+    12
+   ],
+   "height_in": [
+    14,
+    18
+   ],
+   "pieces": [
+    16,
+    36
+   ],
+   "required_glass_types": [
+    "transparent",
+    "opalescent"
+   ],
+   "must_include_circle": true,
+   "symmetric": false,
+   "budget_usd": [
+    180,
+    280
+   ],
+   "deadline_days": [
+    10,
+    16
+   ],
+   "reputation_required": 1,
+   "bonus": {
+    "max_waste_pct": 20
+   },
+   "bonus_pct": 0.15,
+   "reputation_reward": 1
+  }
+ ]
+}

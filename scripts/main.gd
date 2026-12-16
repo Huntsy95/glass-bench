@@ -553,6 +553,8 @@ func _build_ui() -> void:
 	root.add_child(body)
 	var left_holder := VBoxContainer.new()
 	body.add_child(left_holder)
+	var right_holder := VBoxContainer.new()
+	var bottom_holder := VBoxContainer.new()
 
 	var canvas_frame := PanelContainer.new()
 	canvas_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -591,13 +593,11 @@ func _build_ui() -> void:
 	side_scroll.add_child(side)
 	side_scroll.custom_minimum_size.x = 304
 	body.add_child(side_scroll)
+	body.add_child(right_holder)
+	root.add_child(bottom_holder)
 
-	var float_layer := Control.new()
-	float_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	float_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(float_layer)
 	ribbon = Ribbon.new()
-	ribbon.setup(self, top_holder, left_holder, float_layer)
+	ribbon.setup(self, {"top": top_holder, "bottom": bottom_holder, "left": left_holder, "right": right_holder})
 	tool_buttons = ribbon.tool_buttons
 	controls_dialog = AcceptDialog.new()
 	controls_dialog.title = "Controls"
@@ -1642,6 +1642,17 @@ func run_command(text: String) -> bool:
 			canvas.set_hud(not canvas.show_hud)
 			_sync_status_bar()
 			_cmd_log("Cursor readout %s." % ("on" if canvas.show_hud else "off"))
+		"numbers":
+			canvas.set_show_numbers(not canvas.show_numbers)
+			_cmd_log("Piece numbers %s." % ("on" if canvas.show_numbers else "off"))
+		"ribbon":
+			var rp := String(args[0]) if not args.is_empty() else ""
+			if Ribbon.POSITIONS.has(rp):
+				ribbon.set_position_mode(rp)
+				_cmd_log("Ribbon position: %s." % rp)
+			else:
+				_cmd_log("RIBBON TOP, BOTTOM, LEFT or RIGHT (now %s)." % ribbon.pos)
+				return rp == ""
 		"extend":
 			_pick_tool("trim")
 			canvas.extend_mode = canvas.tool == "trim"
