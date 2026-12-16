@@ -150,9 +150,12 @@ static func ribbon_card(earned: Array) -> Control:
 			row.add_child(tr)
 		var l := Label.new()
 		l.text = String(a.get("name", id))
-		l.add_theme_color_override("font_color", Color.WHITE)
-		l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-		l.add_theme_constant_override("outline_size", 3)
+		# Dark ink on light ribbons (lime, gold), white on the rest: no outlined white-on-yellow.
+		var light_chip := sb.bg_color.get_luminance() > 0.5
+		l.add_theme_color_override("font_color", Color("14161c") if light_chip else Color.WHITE)
+		if not light_chip:
+			l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+			l.add_theme_constant_override("outline_size", 2)
 		row.add_child(l)
 		flow.add_child(chip)
 	return card

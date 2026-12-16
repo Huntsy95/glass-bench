@@ -19,6 +19,7 @@ const STEP_FINISH := 8  ## ...except Finish, which Designer mode opens for hardw
 const MODES := ["designer", "artisan"]
 const CUT_SCENE := "res://scenes/game/cut_minigame.tscn"
 const GALLERY_SCENE := "res://scenes/gallery/gallery_view.tscn"
+const BENCH3D_SCENE := "res://scenes/workspace3d/workspace_3d.tscn"
 ## Grind / Foil / Solder / Finish placeholders: [icon glyph, what the minigame will be].
 const STEP_SOON := {
 	5: ["◎", "Grind every edge smooth on the grinder: keep the piece on the pattern line, don't over-grind, watch the water."],
@@ -153,6 +154,7 @@ var name_edit: LineEdit
 var tool_buttons := {}
 var ribbon: Ribbon
 var clock_label: Label
+var now_playing: NowPlaying
 var clock_timer: Timer
 var layers_nodes: Array[Control] = []
 var current_path := ""
@@ -198,6 +200,7 @@ var cut_list: VBoxContainer
 var cut_progress: Label
 var cut_game: CutMinigame
 var gallery: GalleryView  ## full-window preview render, null when closed
+var bench3d: Control  ## 3D bench overlay on the canvas (Workspace3D), null when closed
 var cut_piece := -1
 var cut_done_box: VBoxContainer  ## "Job complete" card contents (Cut step)
 var cut_summary := {}  ## last JobSummary + Accolades.evaluate shown on the Job complete card
@@ -401,6 +404,23 @@ func _box(bg: Color, border := INK, width := 3, shadow := 0, margin := 8) -> Sty
 	return sb
 
 
+## 14 px round slider grabber: ink ring, theme fill, accent dot.
+func _grabber_icon(fill: Color, dot: Color) -> ImageTexture:
+	var img := Image.create(14, 14, false, Image.FORMAT_RGBA8)
+	for y in 14:
+		for x in 14:
+			var d := Vector2(x + 0.5, y + 0.5).distance_to(Vector2(7, 7))
+			var c := Color(0, 0, 0, 0)
+			if d <= 7.0:
+				c = INK
+			if d <= 5.4:
+				c = fill
+			if d <= 2.4:
+				c = dot
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
+
+
 func _build_theme() -> Theme:
 	var t := Theme.new()
 	t.default_font_size = font_size
@@ -438,6 +458,29 @@ func _build_theme() -> Theme:
 			if type == "OptionButton" or c == "font_color":
 				t.set_color(c, type, TEXT)
 	t.set_color("caret_color", "LineEdit", TEXT)
+	t.set_color("font_placeholder_color", "LineEdit", Color(TEXT_DIM, 0.8))
+	# Sliders: themed track, accent fill and a ringed grabber instead of Godot's grey default.
+	var track := _box(PANEL_DARK, INK, 2, 0, 0)
+	track.content_margin_top = 3
+	track.content_margin_bottom = 3
+	track.set_corner_radius_all(3)
+	for type in ["HSlider", "VSlider"]:
+		t.set_stylebox("slider", type, track)
+		var fill := track.duplicate() as StyleBoxFlat
+		fill.bg_color = ACCENT
+		t.set_stylebox("grabber_area", type, fill)
+		var fill_hi := fill.duplicate() as StyleBoxFlat
+		fill_hi.bg_color = ACCENT.lightened(0.15)
+		t.set_stylebox("grabber_area_highlight", type, fill_hi)
+		t.set_icon("grabber", type, _grabber_icon(BUTTON, ACCENT))
+		t.set_icon("grabber_highlight", type, _grabber_icon(BUTTON_HOVER, ACCENT.lightened(0.15)))
+	# FlatCheck: a CheckBox with no accent fill (settings lists), so pressed text keeps TEXT, not on-accent ink.
+	t.set_type_variation("FlatCheck", "CheckBox")
+	for st in ["normal", "pressed", "hover", "hover_pressed", "focus", "disabled"]:
+		t.set_stylebox(st, "FlatCheck", StyleBoxEmpty.new())
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		t.set_color(c, "FlatCheck", TEXT)
+	t.set_color("font_disabled_color", "FlatCheck", TEXT_DISABLED)
 	t.set_color("font_selected_color", "LineEdit", TEXT_ON_ACCENT)
 	t.set_color("selection_color", "LineEdit", ACCENT)
 	t.set_type_variation("DimLabel", "Label")
@@ -1177,6 +1220,11 @@ func _status_bar() -> Control:
 	layer_label.clip_text = true
 	layer_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(layer_label)
+	now_playing = NowPlaying.new()
+	row.add_child(now_playing)
+	now_playing.minimum_size_changed.connect(_layout_hud)
+	now_playing.visibility_changed.connect(_layout_hud)
+	now_playing.set_enabled(_load_setting("now_playing", "false") == "true")
 	clock_label = _hud_label("Local time")
 	clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	clock_label.visible = _load_setting("show_clock", "true") == "true"
@@ -1241,6 +1289,13 @@ func _update_clock() -> void:
 	clock_label.text = "%d:%02d" % [int(t["hour"]), int(t["minute"])] if clock_24h else clock_text(t)
 
 
+## Public: turn the "Now playing" pill on or off (saved). No effect off Windows.
+func set_now_playing(on: bool) -> void:
+	_save_setting("now_playing", "true" if on else "false")
+	if now_playing:
+		now_playing.set_enabled(on)
+
+
 ## Public: show or hide the clock in the canvas status cluster (saved).
 func set_clock(on: bool) -> void:
 	clock_label.visible = on
@@ -1277,6 +1332,7 @@ func ribbon_action(id: String) -> void:
 		"zoom_fit": canvas.reset_view()
 		"photo_insert": _on_photo_insert()
 		"gallery": open_gallery()
+		"bench3d": toggle_bench3d()
 		"grid": _set_grid(last_grid if canvas.grid_mode == "off" else "off")
 		"axes":
 			canvas.show_axes = not canvas.show_axes
@@ -1745,6 +1801,7 @@ func run_command(text: String) -> bool:
 			_cmd_log("Cursor readout %s." % ("on" if canvas.show_hud else "off"))
 		"photo": _on_photo_insert()
 		"gallery": open_gallery()
+		"bench3d": toggle_bench3d()
 		"safety":
 			canvas.set_show_safety(not canvas.show_safety)
 			_cmd_log("Cut safety markers %s." % ("on" if canvas.show_safety else "off"))
@@ -2304,12 +2361,13 @@ func _cut_card() -> Control:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.text = "Click a piece to score and break it out of its sheet."
 	box.add_child(hint)
-	cut_list = VBoxContainer.new()
-	cut_list.add_theme_constant_override("separation", 3)
-	box.add_child(cut_list)
+	# Job complete card sits above the queue so it is visible without scrolling a long list.
 	cut_done_box = VBoxContainer.new()
 	cut_done_box.add_theme_constant_override("separation", 6)
 	box.add_child(cut_done_box)
+	cut_list = VBoxContainer.new()
+	cut_list.add_theme_constant_override("separation", 3)
+	box.add_child(cut_list)
 	return card
 
 
@@ -2698,3 +2756,21 @@ func open_gallery() -> GalleryView:
 		overlay_active = cut_game != null)
 	_cmd_log("Gallery: drag the time of day, toggle god rays, Snapshot saves a PNG. Esc closes.")
 	return gallery
+
+
+## 3D bench (Homasote board or cutting mat, pinned pattern, cut glass) over the canvas.
+## Toggles: a second call (or Esc inside it) returns to the 2D canvas.
+func toggle_bench3d() -> Control:
+	if bench3d != null:
+		bench3d.close()
+		return null
+	canvas.refresh_pieces()
+	bench3d = (load(BENCH3D_SCENE) as PackedScene).instantiate() as Control
+	bench3d.setup(canvas)
+	canvas.add_child(bench3d)
+	overlay_active = true
+	bench3d.closed.connect(func() -> void:
+		bench3d = null
+		overlay_active = cut_game != null or gallery != null)
+	_cmd_log("3D bench: RMB/MMB orbit, Shift+drag pan, wheel zoom, X axes, click the nav ball to snap. Esc returns to 2D.")
+	return bench3d

@@ -107,6 +107,9 @@ func _build() -> void:
 	_check(card, "hud", "Cursor readout (HUD)", func(on: bool) -> void: canvas.set_hud(on))
 	_check(card, "cmd", "Command line", _set_cmdline)
 	_check(card, "clock", "Clock", _set_clock)
+	var np_ok := NowPlaying.is_supported()
+	var npc := _check(card, "now_playing", "Now playing" if np_ok else "Now playing (Windows only)", _set_now_playing)
+	npc.disabled = not np_ok
 	_check(card, "clock24", "24-hour clock", func(on: bool) -> void: _save("clock_24h", "true" if on else "false"))
 
 	card = _card(root, "Snapping")
@@ -190,6 +193,7 @@ func _check(parent: Control, key: String, text: String, cb: Callable) -> CheckBo
 func _flat_check(text: String) -> CheckBox:
 	var c := CheckBox.new()
 	c.text = text
+	c.theme_type_variation = "FlatCheck"
 	for st in ["normal", "pressed", "hover", "hover_pressed", "focus", "disabled"]:
 		c.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	return c
@@ -319,6 +323,13 @@ func _set_cmdline(on: bool) -> void:
 		main.call("_set_cmdline", on)
 
 
+func _set_now_playing(on: bool) -> void:
+	if main.has_method("set_now_playing"):
+		main.call("set_now_playing", on)
+	else:
+		_save("now_playing", "true" if on else "false")
+
+
 func _set_clock(on: bool) -> void:
 	if main.has_method("set_clock"):
 		main.call("set_clock", on)
@@ -380,6 +391,7 @@ func refresh() -> void:
 		(mode_btns[md] as Button).set_pressed_no_signal(true)
 	checks["cmd"].set_pressed_no_signal(_cmdline_on())
 	checks["clock"].set_pressed_no_signal(_clock_on())
+	checks["now_playing"].set_pressed_no_signal(_read("now_playing", "false") == "true")
 	checks["clock24"].set_pressed_no_signal(_read("clock_24h", "false") == "true")
 	checks["osnap"].set_pressed_no_signal(canvas.snap_enabled)
 	for k in SNAP_KINDS:
@@ -441,6 +453,7 @@ func reset_settings() -> void:
 		canvas.snaps[k] = true
 	_set_cmdline(true)
 	_set_clock(true)
+	_set_now_playing(false)
 	main.set("clock_24h", false)
 	main.set("last_grid", "square")
 	canvas.show_safety = true

@@ -342,10 +342,10 @@ class Board extends Control:
 				_draw_piece(_poly_px(pl.poly_world), pl.index, _bad.has(pl.index), false)
 		# tray
 		var tr := tray_rect()
-		draw_rect(tr, Color(0, 0, 0, 0.22))
+		draw_rect(tr, Color(0, 0, 0, 0.22 if view == null or view._bench.get_luminance() < 0.5 else 0.06))
 		draw_rect(tr, ink.lightened(0.15), false, 2.0)
 		var left: int = view.tray_all().size()
-		draw_string(font, tr.position + Vector2(8, 15), "Tray: %d unplaced (wheel scrolls)" % left, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dim)
+		draw_string(font, tr.position + Vector2(8, 15), ("Tray: %d unplaced (wheel scrolls)" % left) if left > 0 else "Tray empty: every piece is on a sheet", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dim)
 		var clip := tr.grow(-2)
 		for t in tray_layout():
 			if t.rect.end.x < clip.position.x or t.rect.position.x > clip.end.x:
@@ -373,7 +373,7 @@ func _restyle() -> void:
 	if _bg_sb == null:
 		return
 	var card := get_theme_stylebox("panel", "Card")
-	_bg_sb.bg_color = (card.bg_color if card is StyleBoxFlat else Color("1b1e27")).darkened(0.3)
+	_bg_sb.bg_color = _bench_of(card.bg_color if card is StyleBoxFlat else Color("1b1e27"))
 	_bench = _bg_sb.bg_color
 	if _board != null:
 		_board.queue_redraw()
@@ -442,6 +442,11 @@ func refresh(auto := false) -> void:
 		_drop_stale()
 		_rebuild_tabs()
 		_board.refresh_bad()
+
+
+## Backdrop behind the sheets: a darker card tone, gentler on light themes so it stays airy.
+static func _bench_of(c: Color) -> Color:
+	return c.darkened(0.3 if c.get_luminance() < 0.5 else 0.1)
 
 
 func ink() -> Color:
@@ -643,7 +648,7 @@ func _build_ui() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
 	var card := get_theme_stylebox("panel", "Card")
-	sb.bg_color = (card.bg_color if card is StyleBoxFlat else Color("1b1e27")).darkened(0.3)
+	sb.bg_color = _bench_of(card.bg_color if card is StyleBoxFlat else Color("1b1e27"))
 	_bench = sb.bg_color
 	_bg_sb = sb
 	bg.add_theme_stylebox_override("panel", sb)
@@ -664,6 +669,8 @@ func _build_ui() -> void:
 	_info.theme_type_variation = "DimLabel"
 	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_info.clip_text = true  # narrow windows: shrink the summary, never push Close off-screen
+	_info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(_info)
 	var auto := _btn("Auto-layout", "Pack every piece on sheets (Designer)")
 	auto.pressed.connect(auto_layout)
@@ -714,6 +721,7 @@ func _build_ui() -> void:
 	var hint := Label.new()
 	hint.theme_type_variation = "DimLabel"
 	hint.text = "Drag pieces to move  |  R turns 180 degrees (grain stays along the arrow)  |  right-click returns a piece to the tray  |  red = overlap or off the sheet"
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(hint)
 
 

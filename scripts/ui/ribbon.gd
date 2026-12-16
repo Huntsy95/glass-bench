@@ -78,6 +78,7 @@ const TABS := [
 			{"id": "fill", "name": "Piece fill", "key": "F6", "kind": "view", "glyph": "■"},
 			{"id": "photo_insert", "name": "Insert photo", "tip": "Insert a photo to trace over (PHOTO). Hide or show it with H", "kind": "action", "icon": "photo", "glyph": "▨"},
 			{"id": "gallery", "name": "Gallery", "tip": "Preview the finished panel in light: time of day, god rays, patina (GALLERY)", "kind": "action", "icon": "gallery", "glyph": "▩"},
+			{"id": "bench3d", "name": "3D bench", "tip": "See the pattern and cut glass on a 3D Homasote board or cutting mat; Esc returns (BENCH3D)", "kind": "action", "icon": "bench3d", "glyph": "◰"},
 		]},
 	]},
 	{"id": "glass", "name": "Glass", "panels": [
