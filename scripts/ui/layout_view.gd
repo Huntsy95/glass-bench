@@ -159,12 +159,34 @@ class Board extends Control:
 	func drag_placement() -> Dictionary:
 		return SheetLayout.make_placement(drag.index, view._shape[drag.index], drag.pos, view._rot.get(drag.index, false))
 
+	func _drag_to(pos: Vector2) -> void:
+		drag.pos_px = pos
+		drag.pos = (to_in(pos) - drag.grab).snappedf(SheetLayout.GRID)
+		refresh_bad()
+
+	## While a piece is lifted, follow the mouse and drop it from _input, not _gui_input: the
+	## viewport forgets which control has the mouse when the OS window focus flickers (the
+	## first click into the window on Windows, X11 without a WM...). The release then reaches
+	## no control and the piece stayed stuck on the cursor, so dragging "did nothing".
+	func _input(ev: InputEvent) -> void:
+		if drag.is_empty() or not is_visible_in_tree():
+			return
+		if ev is InputEventMouseMotion:
+			var local := make_input_local(ev) as InputEventMouseMotion
+			if not (ev.button_mask & MOUSE_BUTTON_MASK_LEFT):
+				_drop()  # the release was lost: drop where the piece is now
+			else:
+				_drag_to(local.position)
+			get_viewport().set_input_as_handled()
+		elif ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT and not ev.pressed:
+			_drag_to((make_input_local(ev) as InputEventMouseButton).position)
+			_drop()
+			get_viewport().set_input_as_handled()
+
 	func _gui_input(ev: InputEvent) -> void:
 		if ev is InputEventMouseMotion:
 			if not drag.is_empty():
-				drag.pos_px = ev.position
-				drag.pos = (to_in(ev.position) - drag.grab).snappedf(SheetLayout.GRID)
-				refresh_bad()
+				_drag_to(ev.position)
 			else:
 				var h := -1
 				var k := _hit_sheet(ev.position)

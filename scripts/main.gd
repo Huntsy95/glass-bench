@@ -228,6 +228,8 @@ var overlay_active := false  ## true while a full-window minigame owns the keybo
 
 
 func _ready() -> void:
+	Sfx.install(self)  # game-feel: click / toggle / popup sounds and minigame cues (scripts/audio/sfx.gd)
+	Juice.install(self)  # hover lift, press squash, step pill, popup pop (scripts/ui/juice.gd)
 	theme_id = _load_theme_id()
 	custom_color = Color.from_string(_load_setting("custom_color", Themes.CUSTOM_DEFAULT.to_html(false)), Themes.CUSTOM_DEFAULT)
 	custom_dark = _load_setting("custom_dark", "true") == "true"
@@ -2756,7 +2758,12 @@ func _pattern_card() -> Control:
 	pat["orient"] = _pat_option(g, "Orientation", ["Auto", "Portrait", "Landscape"])
 	pat["margin"] = _pat_spin(g, "Margin (in)", 0.25, 0.0, 2.0)
 	pat["overlap"] = _pat_spin(g, "Overlap (in)", 0.5, 0.0, 3.0)
-	for k in [["numbers", "Numbers", true], ["names", "Glass names", false], ["cal", "Calibration square", true]]:
+	# Ink-saving glass colour: index matches PE.FILL_MODES.
+	pat["fill"] = _pat_option(g, "Color fill", ["None", "Light tint", "Hatch", "Outline"])
+	(pat["fill"] as OptionButton).select(maxi(0, PE.FILL_MODES.find(_load_setting("pattern_fill", "tint"))))
+	(pat["fill"] as OptionButton).tooltip_text = "How glass colour prints: none, a ~14% tint, thin hatch lines or a thick inner band"
+	(pat["fill"] as OptionButton).item_selected.connect(func(i: int) -> void: _save_setting("pattern_fill", PE.FILL_MODES[i]))
+	for k in [["numbers", "Numbers", true], ["names", "Glass key (codes on pieces, names in a key)", false], ["cal", "Calibration square", true]]:
 		var cb := CheckBox.new()
 		cb.text = k[1]
 		cb.button_pressed = k[2]
@@ -2824,6 +2831,8 @@ func _pat_refresh() -> void:
 	var lay := _pat_layout()
 	var n: int = lay.tiles.size()
 	(pat["pages"] as Label).text = "1 page" if n == 1 else "%d pages (%d x %d, tiled with overlap)" % [n, lay.cols, lay.rows]
+	if (pat["names"] as CheckBox).button_pressed and n > 1:
+		(pat["pages"] as Label).text += " + glass key page"
 
 
 func _pat_pieces() -> Array:
@@ -2831,6 +2840,16 @@ func _pat_pieces() -> Array:
 		return canvas.pieces
 	var pr := canvas.project
 	return PiecesLib.find_pieces(pr.cut_shapes(), Rect2(0, 0, pr.width_in, pr.height_in))
+
+
+func _pat_glass_colors(pieces: Array) -> Dictionary:
+	var cols := {}
+	var res := GlassAssign.resolve(pieces, canvas.project.glass_assignments)
+	for i in res:
+		var gi: Dictionary = canvas.glass_info(str(res[i].glass_id))
+		if gi.has("color"):
+			cols[i] = Color.from_string(str(gi.color), Color.GRAY)
+	return cols
 
 
 func _pat_glass_names(pieces: Array) -> Dictionary:
@@ -2848,6 +2867,7 @@ func _pat_opts(pieces: Array) -> Dictionary:
 	var date := Time.get_date_dict_from_system()
 	return {"numbers": (pat["numbers"] as CheckBox).button_pressed, "labels": (pat["names"] as CheckBox).button_pressed,
 		"calibration": (pat["cal"] as CheckBox).button_pressed, "glass_names": names,
+		"glass_colors": _pat_glass_colors(pieces), "fill": PE.FILL_MODES[maxi(0, (pat["fill"] as OptionButton).selected)],
 		"margin": (pat["margin"] as SpinBox).value, "overlap": (pat["overlap"] as SpinBox).value,
 		"landscape": (pat["orient"] as OptionButton).selected - 1,
 		"date": "%04d-%02d-%02d" % [date.year, date.month, date.day]}
@@ -2875,12 +2895,14 @@ func export_pattern(path: String, fmt: String) -> int:
 		if f:
 			f.store_buffer(PE.to_pdf(pr, pieces, _pat_paper(), opts))
 			f.close()
-			count = lay.tiles.size()
+			count = PE.page_count(pr, pieces, _pat_paper(), opts)
 	else:
 		var base := path.get_basename()
 		var svgs := PE.to_svg_pages(pr, pieces, _pat_paper(), opts)
 		for i in svgs.size():
 			var p := base + ".svg" if svgs.size() == 1 else "%s_%s%d.svg" % [base, char(65 + i / lay.cols), i % lay.cols + 1]
+			if i >= lay.tiles.size():
+				p = "%s_key%s.svg" % [base, "" if svgs.size() - lay.tiles.size() == 1 else str(i - lay.tiles.size() + 1)]
 			var f := FileAccess.open(p, FileAccess.WRITE)
 			if f:
 				f.store_string(svgs[i])

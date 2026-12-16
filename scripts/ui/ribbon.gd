@@ -251,6 +251,19 @@ func _build() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_THEME_CHANGED:
 		_style_toggles.call_deferred()
+		_sync_row_height.call_deferred()
+
+
+## Every tab's tool row gets the height of the tallest one (Home's layer combo is a couple of
+## pixels taller than the square buttons), so switching tabs or steps never moves the canvas.
+func _sync_row_height() -> void:
+	if body == null:
+		return
+	var h := 0.0
+	if not is_vertical():
+		for k in tab_boxes:
+			h = maxf(h, (tab_boxes[k] as Control).get_combined_minimum_size().y)
+	body.custom_minimum_size.y = h
 
 
 ## View toggles use the status "on" blue (SB_ON), so a lit toggle never looks like the
@@ -550,6 +563,7 @@ func set_position_mode(mode: String, save := true) -> void:
 	size_flags_vertical = Control.SIZE_EXPAND_FILL if v else Control.SIZE_FILL
 	for k in POSITIONS:
 		(holders[k] as Control).visible = k == mode and not minimized
+	_sync_row_height()
 	_update_body()
 	if save:
 		host._save_setting("ribbon_pos", mode)

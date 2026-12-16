@@ -3,12 +3,23 @@ extends RefCounted
 ## All geometry is in inches; the project uses Y up, output uses Y down (flipped here).
 ##
 ## opts (all optional): numbers (true), labels (false), calibration (true), title (true),
-## date (""), glass_names ({piece_index: name}); pages also take margin, overlap, landscape (-1 auto, 0, 1).
+## date (""), glass_names ({piece_index: name}), glass_colors ({piece_index: Color}),
+## fill ("none" | "tint" | "hatch" | "outline", default "none"); pages also take margin, overlap, landscape (-1 auto, 0, 1).
+## labels = glass key: pieces carry their number plus a short code ("A"); names live in a fixed-size key
+## (below the design on a single sheet, or on its own final page when the print is tiled or it does not fit).
 
 const HAIRLINE := 0.01
 const DEFAULT_MARGIN := 0.25  ## most printers cannot print closer to the edge; 8x8 then fits one Letter page
 const PAPERS := {"letter": Vector2(8.5, 11.0), "ledger": Vector2(11.0, 17.0)}
 const FONT_FAMILY := "Helvetica, Arial, sans-serif"
+const FILL_MODES := ["none", "tint", "hatch", "outline"]
+const TINT_ALPHA := 0.14      ## light tint: ~14% of the glass colour
+const OUTLINE_ALPHA := 0.65   ## inner colour band
+const OUTLINE_BAND := 0.08    ## inches, just inside the cut line
+const HATCH_W := 0.5 / 72.0   ## 0.5 pt
+const HATCH_GAP := 0.14       ## inches between hatch lines
+const KEY_PT := 8.5           ## key text size in points, never scaled with the design
+const KEY_HEAD_PT := 10.0
 
 
 # ---------------------------------------------------------------- numbering
@@ -202,7 +213,7 @@ static func _rect_segs(r: Rect2) -> Array:
 
 ## Shapes and piece text for the region `view` (project inches; empty = everything).
 static func _content_ops(project, pieces: Array, opts: Dictionary, ctx: Dictionary, view: Rect2, info: Dictionary) -> Array:
-	var ops: Array = []
+	var ops: Array = _fill_ops(pieces, opts, ctx, view)
 	for s in project.shapes:
 		if not project.shape_visible(s):
 			continue
@@ -218,7 +229,7 @@ static func _content_ops(project, pieces: Array, opts: Dictionary, ctx: Dictiona
 		if not segs.is_empty():
 			ops.append(_path_op(segs, w, col, _dash_for(lt), 1 if lt == "dotted" else 0))
 	if opts.get("numbers", true):
-		var names: Dictionary = opts.get("glass_names", {})
+		var codes := key_codes(pieces, opts, info) if opts.get("labels", false) else {}
 		for i in pieces.size():
 			var p: Vector2 = info.points[i]
 			var size := clampf(0.3 * sqrt(float(pieces[i].area)), 0.12, 0.5)
@@ -226,10 +237,182 @@ static func _content_ops(project, pieces: Array, opts: Dictionary, ctx: Dictiona
 				continue
 			var o := _pt(ctx, p)
 			ops.append(_text_op(o + Vector2(0, size * 0.35), str(info.number[i]), size, "num"))
-			if opts.get("labels", false) and names.has(i):
-				var ls := maxf(0.08, size * 0.55)
-				ops.append(_text_op(o + Vector2(0, size * 0.35 + ls * 1.3), str(names[i]), ls, "lbl", "middle", Color(0.25, 0.25, 0.25)))
+			if codes.has(i):
+				var cs := clampf(size * 0.5, 0.08, 0.16)
+				ops.append(_text_op(o + Vector2(0, size * 0.35 + cs * 1.25), str(codes[i]), cs, "code", "middle", Color(0.2, 0.2, 0.2)))
 	return ops
+
+
+## Ink-saving colour under the cut lines, one op per piece with a known glass colour.
+static func _fill_ops(pieces: Array, opts: Dictionary, ctx: Dictionary, view: Rect2) -> Array:
+	var mode := str(opts.get("fill", "none"))
+	var cols: Dictionary = opts.get("glass_colors", {})
+	var ops: Array = []
+	if mode == "none" or cols.is_empty():
+		return ops
+	for i in pieces.size():
+		if not cols.has(i) or not (cols[i] is Color):
+			continue
+		var pc: Dictionary = pieces[i]
+		var poly: PackedVector2Array = pc.poly
+		if poly.size() < 3:
+			continue
+		var r := Rect2(poly[0], Vector2.ZERO)
+		for q in poly:
+			r = r.expand(q)
+		if view.has_area() and not view.grow(0.05).intersects(r):
+			continue
+		var rings: Array = []
+		for ring in [poly] + Array(pc.get("holes", [])):
+			var out := PackedVector2Array()
+			for q in ring:
+				out.append(_pt(ctx, q))
+			rings.append(out)
+		ops.append(_fill_op(rings, cols[i], mode, "pc%d" % i, ctx.ox + ctx.oy))
+	return ops
+
+
+static func _fill_op(rings: Array, c: Color, mode: String, id: String, phase := 0.0, clip := true) -> Dictionary:
+	var lo: Vector2 = rings[0][0]
+	var hi: Vector2 = lo
+	for q in rings[0]:
+		lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
+		hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+	var op := {"t": "fill", "rings": rings, "color": _ink(c), "mode": mode, "id": id, "clip": clip, "hatch": []}
+	if mode == "hatch":
+		op.hatch = _hatch_segs(lo, hi, phase)
+	return op
+
+
+## Very pale glass (clear, white) gets a little darker so it still shows on white paper.
+static func _ink(c: Color) -> Color:
+	var col := Color(c.r, c.g, c.b, 1.0)
+	return col.darkened(0.35) if col.get_luminance() > 0.8 else col
+
+
+## 45-degree lines (x + y = phase + k * step) clipped to the box lo..hi (output inches).
+static func _hatch_segs(lo: Vector2, hi: Vector2, phase: float) -> Array:
+	var step := HATCH_GAP * sqrt(2.0)
+	var segs: Array = []
+	var k0 := int(floor((lo.x + lo.y - phase) / step))
+	var k1 := int(ceil((hi.x + hi.y - phase) / step))
+	for k in range(k0, k1 + 1):
+		var c := phase + k * step
+		var x0 := maxf(lo.x, c - hi.y)
+		var x1 := minf(hi.x, c - lo.y)
+		if x1 - x0 > 1e-4:
+			segs.append([Vector2(x0, c - x0), Vector2(x1, c - x1)])
+	return segs
+
+
+# ---------------------------------------------------------------- glass key
+
+## One entry per distinct glass, in order of its lowest piece number:
+## [{"code": "A", "name", "color" (Color or null), "numbers": Array[int] (sorted), "pieces": Array[int] (indices)}].
+static func key_entries(pieces: Array, opts: Dictionary, info := {}) -> Array:
+	if info.is_empty():
+		info = piece_info(pieces)
+	var names: Dictionary = opts.get("glass_names", {})
+	var cols: Dictionary = opts.get("glass_colors", {})
+	var by_name := {}
+	var entries: Array = []
+	for i in pieces.size():
+		if not names.has(i):
+			continue
+		var nm := str(names[i])
+		if not by_name.has(nm):
+			by_name[nm] = {"name": nm, "color": cols.get(i), "numbers": [], "pieces": []}
+			entries.append(by_name[nm])
+		by_name[nm].numbers.append(int(info.number[i]))
+		by_name[nm].pieces.append(i)
+	for e in entries:
+		e.numbers.sort()
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.numbers[0] < b.numbers[0])
+	for k in entries.size():
+		entries[k]["code"] = _code(k)
+	return entries
+
+
+## {piece_index: code} for the pieces that appear in the key.
+static func key_codes(pieces: Array, opts: Dictionary, info := {}) -> Dictionary:
+	var out := {}
+	for e in key_entries(pieces, opts, info):
+		for i in e.pieces:
+			out[i] = e.code
+	return out
+
+
+static func _code(k: int) -> String:
+	var s := ""
+	k += 1
+	while k > 0:
+		k -= 1
+		s = char(65 + k % 26) + s
+		k /= 26
+	return s
+
+
+static func _wrap(t: String, size: float, width: float) -> Array[String]:
+	var lines: Array[String] = []
+	var cur := ""
+	for w in t.split(" ", false):
+		var trial := w if cur == "" else cur + " " + w
+		if cur != "" and _text_width(trial) * size > width:
+			lines.append(cur)
+			cur = w
+		else:
+			cur = trial
+	if cur != "":
+		lines.append(cur)
+	return lines
+
+
+## Each entry as {"entry", "lines": Array[String], "h"} for a key column `width` inches wide.
+static func _key_rows(entries: Array, width: float) -> Array:
+	var size := KEY_PT / 72.0
+	var rows: Array = []
+	for e in entries:
+		var nums := PackedStringArray()
+		for n in e.numbers:
+			nums.append(str(n))
+		var t := "%s  -  piece%s %s" % [e.name, "" if nums.size() == 1 else "s", ", ".join(nums)]
+		var lines := _wrap(t, size, maxf(1.0, width - 0.75))
+		rows.append({"entry": e, "lines": lines, "h": maxf(0.26, lines.size() * size * 1.3 + 0.08)})
+	return rows
+
+
+static func _key_head_h() -> float:
+	return KEY_HEAD_PT / 72.0 * 1.6
+
+
+## Draws `rows` from (x, y) down. Returns ops.
+static func _key_ops(rows: Array, x: float, y: float, mode: String, title := "Glass key") -> Array:
+	var size := KEY_PT / 72.0
+	var ops: Array = []
+	if title != "":
+		ops.append(_text_op(Vector2(x, y + KEY_HEAD_PT / 72.0), title, KEY_HEAD_PT / 72.0, "keyhead", "start", Color.BLACK, false))
+		y += _key_head_h()
+	var sw_mode := "tint" if mode == "none" else mode
+	for r in rows:
+		var e: Dictionary = r.entry
+		var sw := Rect2(x, y, 0.32, 0.2)
+		if e.color is Color:
+			var ring := PackedVector2Array([sw.position, Vector2(sw.end.x, sw.position.y), sw.end, Vector2(sw.position.x, sw.end.y)])
+			ops.append(_fill_op([ring], e.color, sw_mode, "sw" + str(e.code), 0.0, false))
+		ops.append(_path_op(_rect_segs(sw), HAIRLINE, Color.BLACK, [], 0, false))
+		ops.append(_text_op(Vector2(x + 0.42, y + 0.1 + size * 0.36), str(e.code), size, "keycode", "start", Color.BLACK, false))
+		var lines: Array = r.lines
+		for li in lines.size():
+			ops.append(_text_op(Vector2(x + 0.72, y + 0.1 + size * 0.36 + li * size * 1.3), lines[li], size, "key", "start", Color.BLACK, false))
+		y += r.h
+	return ops
+
+
+static func _rows_h(rows: Array) -> float:
+	var h := _key_head_h()
+	for r in rows:
+		h += r.h
+	return h
 
 
 static func _cal_ops(x: float, y: float) -> Array:
@@ -258,6 +441,14 @@ static func single_scene(project, pieces: Array, opts: Dictionary) -> Dictionary
 	var ctx := {"ox": pad, "oy": pad + H}
 	var info := piece_info(pieces)
 	var ops := _content_ops(project, pieces, opts, ctx, Rect2(), info)
+	var entries := key_entries(pieces, opts, info) if opts.get("labels", false) else []
+	if not entries.is_empty():
+		cw = maxf(cw, 4.5)
+		var kx := maxf(pad, 0.25)
+		var rows := _key_rows(entries, cw - 2.0 * kx)
+		var ky := pad + H + (foot if extras else 0.3)
+		ops.append_array(_key_ops(rows, kx, ky, str(opts.get("fill", "none"))))
+		ch = ky + _rows_h(rows) + 0.3
 	if extras:
 		ops.append(_path_op(_rect_segs(Rect2(pad, pad, W, H)), HAIRLINE, Color(0.55, 0.55, 0.55), [0.05, 0.05], 0, false))
 	if opts.get("title", true):
@@ -289,7 +480,8 @@ static func _page_scene(project, pieces: Array, opts: Dictionary, lay: Dictionar
 	# Page label.
 	var cols: int = lay.cols
 	var label := "%s%d" % [char(65 + idx / cols), idx % cols + 1]
-	ops.append(_text_op(Vector2(m, m * 0.7), "%s  -  page %d of %d  -  %s" % [label, idx + 1, tiles_a.size(), project.name], minf(0.15, m * 0.55), "meta", "start", Color.BLACK, false))
+	var total: int = opts.get("_total", tiles_a.size())
+	ops.append(_text_op(Vector2(m, m * 0.7), "%s  -  page %d of %d  -  %s" % [label, idx + 1, total, project.name], minf(0.15, m * 0.55), "meta", "start", Color.BLACK, false))
 	# Alignment crosses at overlap centres (identical panel coordinates on neighbouring pages).
 	var ov: float = opts.get("overlap", 0.5)
 	var xs: Array[float] = []
@@ -333,10 +525,62 @@ static func _all_page_scenes(project, pieces: Array, paper: String, opts: Dictio
 	o["overlap"] = float(opts.get("overlap", 0.5))
 	var lay := page_layout(project.width_in, project.height_in, paper, o.margin, o.overlap, int(opts.get("landscape", -1)))
 	var info := piece_info(pieces)
+	var entries := key_entries(pieces, o, info) if o.get("labels", false) else []
+	var paper_v: Vector2 = lay.paper
+	var mode := str(o.get("fill", "none"))
+	var m: float = o.margin
+	# Single sheet: key below the design when it fits beside the calibration square; otherwise own page(s).
+	var inline_ops: Array = []
+	var key_pages: Array = []
+	if not entries.is_empty():
+		if lay.tiles.size() == 1:
+			var tile: Rect2 = lay.tiles[0]
+			var kx := maxf(m, 0.25)
+			var ky := m + tile.size.y + 0.3
+			var kw := paper_v.x - 2.0 * kx - (1.25 if o.get("calibration", true) else 0.0)
+			var rows := _key_rows(entries, kw)
+			if kw >= 3.0 and ky + _rows_h(rows) <= paper_v.y - maxf(m, 0.25):
+				inline_ops = _key_ops(rows, kx, ky, mode)
+		if inline_ops.is_empty():
+			key_pages = _key_page_chunks(entries, paper_v, m)
+	o["_total"] = lay.tiles.size() + key_pages.size()
 	var out: Array = []
 	for i in lay.tiles.size():
-		out.append(_page_scene(project, pieces, o, lay, i, info))
+		var sc := _page_scene(project, pieces, o, lay, i, info)
+		if i == 0:
+			sc.ops.append_array(inline_ops)
+		out.append(sc)
+	for k in key_pages.size():
+		var km := maxf(m, 0.5)
+		var ops: Array = [_text_op(Vector2(km, km * 0.7), "Glass key  -  page %d of %d  -  %s" % [lay.tiles.size() + k + 1, o._total, project.name], 0.15, "meta", "start", Color.BLACK, false)]
+		ops.append_array(_key_ops(key_pages[k], km, km + 0.2, mode, "Glass key" if k == 0 else "Glass key (continued)"))
+		out.append({"w": paper_v.x, "h": paper_v.y, "ops": ops, "clip": Rect2()})
 	return out
+
+
+## Splits the key into page-sized row chunks (a separate final page, or several for a long key).
+static func _key_page_chunks(entries: Array, paper: Vector2, margin: float) -> Array:
+	var km := maxf(margin, 0.5)
+	var rows := _key_rows(entries, paper.x - 2.0 * km)
+	var avail := paper.y - 2.0 * km - 0.2 - _key_head_h()
+	var pages: Array = []
+	var cur: Array = []
+	var h := 0.0
+	for r in rows:
+		if not cur.is_empty() and h + r.h > avail:
+			pages.append(cur)
+			cur = []
+			h = 0.0
+		cur.append(r)
+		h += r.h
+	if not cur.is_empty():
+		pages.append(cur)
+	return pages
+
+
+## Pages a tiled export writes (design tiles plus any glass key pages).
+static func page_count(project, pieces: Array, paper := "letter", opts := {}) -> int:
+	return _all_page_scenes(project, pieces, paper, opts).size()
 
 
 # ---------------------------------------------------------------- SVG
@@ -370,8 +614,33 @@ static func _scene_to_svg(sc: Dictionary) -> String:
 	return s + '</svg>\n'
 
 
+static func _svg_ring_d(rings: Array) -> String:
+	var d := PackedStringArray()
+	for ring in rings:
+		for k in ring.size():
+			d.append("%s %s %s" % ["M" if k == 0 else "L", _f(ring[k].x), _f(ring[k].y)])
+		d.append("Z")
+	return " ".join(d)
+
+
 static func _svg_op(op: Dictionary) -> String:
 	var col := "#" + (op.color as Color).to_html(false)
+	if op.t == "fill":
+		var rd := _svg_ring_d(op.rings)
+		match op.mode:
+			"tint":
+				return '<path class="fill-tint" d="%s" fill="%s" fill-opacity="%s" fill-rule="evenodd" stroke="none"/>\n' % [rd, col, _f(TINT_ALPHA)]
+			"hatch", "outline":
+				var s := '<clipPath id="%s"><path d="%s" clip-rule="evenodd"/></clipPath>\n' % [op.id, rd]
+				if op.mode == "hatch":
+					var hd := PackedStringArray()
+					for sg in op.hatch:
+						hd.append("M %s %s L %s %s" % [_f(sg[0].x), _f(sg[0].y), _f(sg[1].x), _f(sg[1].y)])
+					s += '<path class="fill-hatch" clip-path="url(#%s)" d="%s" fill="none" stroke="%s" stroke-width="%s"/>\n' % [op.id, " ".join(hd), col, _f(HATCH_W)]
+				else:
+					s += '<path class="fill-outline" clip-path="url(#%s)" d="%s" fill="none" stroke="%s" stroke-opacity="%s" stroke-width="%s" stroke-linejoin="round"/>\n' % [op.id, rd, col, _f(OUTLINE_ALPHA), _f(OUTLINE_BAND * 2.0)]
+				return s
+		return ""
 	if op.t == "path":
 		var d := PackedStringArray()
 		for sg in op.segs:
@@ -391,7 +660,7 @@ static func _svg_op(op: Dictionary) -> String:
 		if op.cap == 1:
 			extra += ' stroke-linecap="round"'
 		return '<path d="%s" fill="none" stroke="%s" stroke-width="%s"%s/>\n' % [" ".join(d), col, _f(op.w), extra]
-	var weight := ' font-weight="bold"' if op.cls == "num" else ""
+	var weight := ' font-weight="bold"' if op.cls in ["num", "keycode", "keyhead"] else ""
 	return '<text class="%s" x="%s" y="%s" font-size="%s" font-family="%s" text-anchor="%s" fill="%s"%s>%s</text>\n' % [
 		op.cls, _f(op.p.x), _f(op.p.y), _f(op.size), FONT_FAMILY, op.anchor, col, weight, _esc(op.s)]
 
@@ -467,8 +736,37 @@ static func _n(v: float) -> String:
 	return _f(v)
 
 
+static func _pdf_rings(rings: Array, H: float) -> String:
+	var s := ""
+	for ring in rings:
+		for k in ring.size():
+			s += "%s %s %s\n" % [_n(ring[k].x * 72.0), _n((H - ring[k].y) * 72.0), "m" if k == 0 else "l"]
+		s += "h\n"
+	return s
+
+
+## Opacity pre-blended with white paper (same ink as a transparent fill, no ExtGState needed).
+static func _on_paper(c: Color, a: float) -> Color:
+	return Color.WHITE.lerp(Color(c.r, c.g, c.b), a)
+
+
 static func _pdf_op(op: Dictionary, H: float) -> String:
 	var c: Color = op.color
+	if op.t == "fill":
+		var path := _pdf_rings(op.rings, H)
+		match op.mode:
+			"tint":
+				var t := _on_paper(c, TINT_ALPHA)
+				return "%s %s %s rg\n%sf*\n" % [_n(t.r), _n(t.g), _n(t.b), path]
+			"hatch":
+				var s := "q\n%sW* n\n%s %s %s RG %s w 0 J [] 0 d\n" % [path, _n(c.r), _n(c.g), _n(c.b), _n(HATCH_W * 72.0)]
+				for sg in op.hatch:
+					s += "%s %s m %s %s l\n" % [_n(sg[0].x * 72.0), _n((H - sg[0].y) * 72.0), _n(sg[1].x * 72.0), _n((H - sg[1].y) * 72.0)]
+				return s + "S\nQ\n"
+			"outline":
+				var o := _on_paper(c, OUTLINE_ALPHA)
+				return "q\n%sW* n\n%s %s %s RG %s w 0 J 1 j [] 0 d\n%sS\nQ\n" % [path, _n(o.r), _n(o.g), _n(o.b), _n(OUTLINE_BAND * 2.0 * 72.0), path]
+		return ""
 	if op.t == "path":
 		var s := "%s %s %s RG %s w %d J " % [_n(c.r), _n(c.g), _n(c.b), _n(op.w * 72.0), op.cap]
 		var ds := PackedStringArray()
