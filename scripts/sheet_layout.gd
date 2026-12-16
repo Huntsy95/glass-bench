@@ -111,35 +111,79 @@ static func _fits(poly: PackedVector2Array, ra: Rect2, placed: Array) -> bool:
 ## Greedy bottom-left fill. pieces_by_glass: glass_id -> [{index, poly}] (poly shaped, see
 ## piece_shape/group_pieces). sheet_size is a Vector2 or a Dictionary glass_id -> Vector2.
 ## Returns glass_id -> [{size, placements: [{index, xform, poly_world}]}].
-static func auto_layout(pieces_by_glass: Dictionary, sheet_size: Variant = DEFAULT_SIZE, allow_rotate_180 := true, margin := 0.25) -> Dictionary:
+## stock: glass_id -> [GlassStock items] to fill first (smallest that fits, then new sheets).
+## Offcut sheets also carry {stock_id, outline, holes, factory_edges, area}; new sheets carry
+## factory_edges (the rectangle). Offcuts ignore `margin` so pieces can sit against factory edges.
+static func auto_layout(pieces_by_glass: Dictionary, sheet_size: Variant = DEFAULT_SIZE, allow_rotate_180 := true, margin := 0.25, stock := {}) -> Dictionary:
 	var out := {}
 	for gid in pieces_by_glass:
 		var size: Vector2 = sheet_size.get(gid, DEFAULT_SIZE) if sheet_size is Dictionary else sheet_size
-		out[gid] = _layout_one(pieces_by_glass[gid], size, allow_rotate_180, margin)
+		out[gid] = _layout_one(pieces_by_glass[gid], size, allow_rotate_180, margin, stock.get(gid, []))
 	return out
 
 
-static func _layout_one(items: Array, size: Vector2, rot: bool, margin: float) -> Array:
+static func offcut_sheet(item: Dictionary) -> Dictionary:
+	return {"size": GlassStock.bounds(item).size, "placements": [], "stock_id": item.id, "outline": item.outline,
+		"holes": item.holes, "factory_edges": item.factory_edges, "area": GlassStock.usable_area(item)}
+
+
+## Edge length of a placement lying against the sheet's factory edges (easy-cut bonus).
+static func factory_edge_length_used(placement: Dictionary, sheet: Dictionary) -> float:
+	var fe: Array = sheet.get("factory_edges", GlassStock.rect_edges(sheet.size))
+	return GlassStock.factory_edge_length(placement.poly_world, fe)
+
+
+static func _region(sheet: Dictionary) -> Dictionary:
+	return {"outline": sheet.outline, "holes": sheet.holes} if sheet.has("outline") else {}
+
+
+static func _layout_one(items: Array, size: Vector2, rot: bool, margin: float, offcuts: Array = []) -> Array:
 	var list := items.duplicate()
 	list.sort_custom(func(a, b) -> bool: return absf(area_of(a.poly)) > absf(area_of(b.poly)))
 	var sheets: Array = []
 	var states: Array = []  # per sheet: {placed: [{rect, poly}], free: float}
 	var usable := (size.x - 2 * margin) * (size.y - 2 * margin)
+	var unopened := offcuts.duplicate()
+	unopened.sort_custom(func(a, b) -> bool: return GlassStock.usable_area(a) < GlassStock.usable_area(b))
 	for it in list:
 		var shape: PackedVector2Array = it.poly
 		var area := absf(area_of(shape))
 		var done := false
+		# order: opened offcuts, unopened offcuts (smallest first), opened new sheets
+		var order: Array = []
 		for si in sheets.size():
+			if sheets[si].has("stock_id"):
+				order.append(si)
+		for oi in unopened.size():
+			if GlassStock.usable_area(unopened[oi]) >= area:
+				order.append(-1 - oi)
+		for si in sheets.size():
+			if not sheets[si].has("stock_id"):
+				order.append(si)
+		for si in order:
+			if si < 0:
+				var sh := offcut_sheet(unopened[-1 - si])
+				var st := {"placed": [], "free": sh.area}
+				var pl: Variant = _find_spot(it.index, shape, sh.size, 0.0, rot, st.placed, _region(sh))
+				if pl != null:
+					unopened.remove_at(-1 - si)
+					sh.placements.append(pl)
+					st.free -= area
+					sheets.append(sh)
+					states.append(st)
+					done = true
+					break
+				continue
 			if area > states[si].free:
 				continue
-			var pl: Variant = _find_spot(it.index, shape, size, margin, rot, states[si].placed)
+			var pl: Variant = _find_spot(it.index, shape, sheets[si].size, 0.0 if sheets[si].has("stock_id") else margin, rot, states[si].placed, _region(sheets[si]))
 			if pl != null:
 				sheets[si].placements.append(pl)
 				states[si].free -= area
 				done = true
 				break
 		if not done:
-			var sheet := {"size": size, "placements": []}
+			var sheet := {"size": size, "placements": [], "factory_edges": GlassStock.rect_edges(size)}
 			var st := {"placed": [], "free": usable}
 			sheets.append(sheet)
 			states.append(st)
@@ -152,7 +196,7 @@ static func _layout_one(items: Array, size: Vector2, rot: bool, margin: float) -
 	return sheets
 
 
-static func _find_spot(index: int, shape: PackedVector2Array, size: Vector2, margin: float, rot: bool, placed: Array) -> Variant:
+static func _find_spot(index: int, shape: PackedVector2Array, size: Vector2, margin: float, rot: bool, placed: Array, region := {}) -> Variant:
 	var variants: Array = [false]
 	if rot:
 		variants.append(true)
@@ -180,7 +224,7 @@ static func _find_spot(index: int, shape: PackedVector2Array, size: Vector2, mar
 				poly.resize(base.size())
 				for i in base.size():
 					poly[i] = base[i] + Vector2(x, y)
-				if _fits(poly, ra, placed):
+				if _fits(poly, ra, placed) and (region.is_empty() or GlassStock.fits(region, poly)):
 					var key := Vector2(y, x)
 					if key < best_key:
 						best_key = key
@@ -202,8 +246,11 @@ static func stats(layout: Dictionary, library: Array) -> Dictionary:
 		var sheets: Array = layout[gid]
 		var used := 0.0
 		var total := 0.0
+		var new_sheets := 0
 		for s in sheets:
-			total += s.size.x * s.size.y
+			if not s.has("stock_id"):
+				new_sheets += 1
+			total += s.get("area", s.size.x * s.size.y)
 			for pl in s.placements:
 				used += absf(area_of(pl.poly_world))
 		var price := 0.0
@@ -215,7 +262,8 @@ static func stats(layout: Dictionary, library: Array) -> Dictionary:
 			"used_area": used,
 			"sheet_area": total,
 			"waste_pct": clampf(100.0 * (1.0 - used / total), 0.0, 100.0) if total > 0.0 else 0.0,
-			"cost": price * sheets.size(),
+			"cost": price * new_sheets,
+			"offcuts_used": sheets.size() - new_sheets,
 		}
 	return out
 
@@ -225,12 +273,15 @@ static func validate(sheet: Dictionary, margin := 0.0) -> Dictionary:
 	var overlaps: Array = []
 	var oob: Array = []
 	var pls: Array = sheet.placements
+	if sheet.has("outline"):
+		margin = 0.0  # offcuts are checked against their real outline
 	var inner := Rect2(Vector2(margin, margin), sheet.size - Vector2(2, 2) * margin).grow(1e-4)
+	var region := _region(sheet)
 	var rects: Array[Rect2] = []
 	for pl in pls:
 		var r := bounds_of(pl.poly_world)
 		rects.append(r)
-		if not inner.encloses(r):
+		if not inner.encloses(r) or (not region.is_empty() and not GlassStock.fits(region, pl.poly_world)):
 			oob.append(pl.index)
 	for i in pls.size():
 		for j in range(i + 1, pls.size()):

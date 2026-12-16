@@ -1,0 +1,46 @@
+{
+ "format": 1,
+ "note": "All prices/effect numbers are game-balance ESTIMATES loosely modelled on hobby-retail ballparks (not quotes; no web lookup performed).",
+ "aliases": {"hand_cutter": "cutter_basic", "grinder": "grinder_hobby", "layout_system": "layout_jig"},
+ "draw_tools": ["line", "box", "circle", "arc", "spline", "arc_sce", "arc_cse", "circle_d", "circle_2p", "circle_3p", "circle_ttr", "box_center", "box_3p"],
+ "items": [
+  {"id": "cutter_basic", "category": "cutter", "tier": 0, "name": "Pencil Cutter", "price": 0, "start": true, "desc": "Steel wheel, pencil grip. You freehand every cut.", "effects": {"accuracy": 0.0, "fatigue_mult": 1.0}},
+  {"id": "cutter_pistol", "category": "cutter", "tier": 1, "name": "Pistol-Grip Cutter", "price": 35, "desc": "Palm-fitting grip; steadier pressure.", "effects": {"accuracy": 0.06, "fatigue_mult": 0.85}},
+  {"id": "cutter_ergo", "category": "cutter", "tier": 2, "name": "Ergonomic Cutter", "price": 90, "desc": "Wider accuracy band, wrists last longer.", "effects": {"accuracy": 0.12, "fatigue_mult": 0.65}},
+  {"id": "cutter_oil", "category": "cutter", "tier": 3, "name": "Oil-Fed Cutter", "price": 160, "desc": "Self-oiling wheel scores clean and runs true.", "effects": {"accuracy": 0.16, "fatigue_mult": 0.55, "blowout_mult": 0.9}},
+
+  {"id": "grinder_none", "category": "grinder", "tier": 0, "name": "Grozing Pliers & File", "price": 0, "start": true, "desc": "Nibble and file by hand.", "effects": {"grind_speed": 0.0, "wobble_mult": 1.0, "bit_sizes": []}},
+  {"id": "grinder_hobby", "category": "grinder", "tier": 1, "name": "Hobby Grinder", "price": 130, "desc": "One bit, a bit wobbly, but it's a grinder.", "effects": {"grind_speed": 1.0, "wobble_mult": 0.7, "bit_sizes": [0.75], "fit_bonus": 0.04}},
+  {"id": "grinder_mid", "category": "grinder", "tier": 2, "name": "Mid-Range Grinder", "price": 330, "desc": "Faster, balanced head, two bit sizes.", "effects": {"grind_speed": 1.5, "wobble_mult": 0.4, "bit_sizes": [0.75, 0.25], "fit_bonus": 0.08}},
+  {"id": "grinder_pro", "category": "grinder", "tier": 3, "name": "Pro Grinder", "price": 650, "desc": "Fast, rock steady, full bit set, assists tiny pieces.", "effects": {"grind_speed": 2.0, "wobble_mult": 0.15, "bit_sizes": [1.0, 0.75, 0.25], "fit_bonus": 0.12}},
+
+  {"id": "board_12", "category": "board", "tier": 0, "name": "12x12 Lap Board", "price": 0, "start": true, "max_panel_in": [12, 12], "desc": "A board on your knees.", "effects": {}},
+  {"id": "board_18x24", "category": "board", "tier": 1, "name": "18x24 Workbench", "price": 180, "max_panel_in": [18, 24], "desc": "A proper small bench.", "effects": {}},
+  {"id": "board_24x36", "category": "board", "tier": 2, "name": "24x36 Workbench", "price": 480, "max_panel_in": [24, 36], "desc": "Room for transoms and door panels.", "effects": {}},
+  {"id": "board_table", "category": "board", "tier": 3, "name": "Big Table", "price": 1100, "max_panel_in": [48, 60], "desc": "Window-sized commissions.", "effects": {}},
+
+  {"id": "circle_cutter", "category": "circle", "tier": 1, "name": "Circle Cutter", "price": 85, "desc": "Beam-compass cutter. Unlocks circle tools in Artisan mode.", "unlocks": ["circle", "circle_d", "circle_2p", "circle_3p", "circle_ttr"], "effects": {"accuracy": 0.03}},
+
+  {"id": "ring_saw", "category": "saw", "tier": 1, "name": "Strip/Ring Saw", "price": 260, "desc": "Tight inside curves, far less blowout.", "effects": {"blowout_mult": 0.6, "tight_curves": true}},
+
+  {"id": "layout_jig", "category": "layout", "tier": 1, "name": "Layout Jig", "price": 70, "desc": "Corner jig and steel rule.", "effects": {"straight_bonus": 0.05, "accuracy": 0.02}},
+  {"id": "layout_table", "category": "layout", "tier": 2, "name": "Light Table & Rail", "price": 180, "desc": "Straight-edge rail plus light table.", "effects": {"straight_bonus": 0.12, "accuracy": 0.05}},
+
+  {"id": "iron_basic", "category": "iron", "tier": 0, "name": "Hardware-Store Iron", "price": 0, "start": true, "desc": "Fixed temperature. Beads are... character.", "effects": {"bead_quality": 0.0}},
+  {"id": "iron_temp", "category": "iron", "tier": 1, "name": "Temperature-Control Iron", "price": 75, "desc": "Steadier beads.", "effects": {"bead_quality": 0.15}},
+  {"id": "iron_station", "category": "iron", "tier": 2, "name": "Soldering Station", "price": 190, "desc": "Fast heat recovery, pretty beads.", "effects": {"bead_quality": 0.3}},
+
+  {"id": "sheet_rack", "category": "storage", "tier": 1, "name": "Sheet Rack", "price": 60, "desc": "Vertical rack. Cats cannot push over what is held up.", "effects": {"protects_sheets": true}},
+
+  {"id": "flux", "category": "supply", "supply": true, "name": "Flux (per job)", "price": 2.5, "desc": "Optional. Skimping lowers solder quality.", "use": {"quality_bonus": 0.05}, "skimp": {"quality_mult": 0.85}},
+  {"id": "foil_3_16", "category": "supply", "supply": true, "name": "Copper Foil 3/16\" roll", "price": 8, "foil_width_in": 0.1875, "use": {}},
+  {"id": "foil_1_4", "category": "supply", "supply": true, "name": "Copper Foil 1/4\" roll", "price": 9, "foil_width_in": 0.25, "use": {}},
+  {"id": "foil_5_16", "category": "supply", "supply": true, "name": "Copper Foil 5/16\" roll", "price": 10, "foil_width_in": 0.3125, "use": {}},
+  {"id": "solder_lb", "category": "supply", "supply": true, "name": "Solder (1 lb)", "price": 18, "use": {}},
+  {"id": "patina_black", "category": "supply", "supply": true, "name": "Black Patina", "price": 7, "use": {"finish": "black"}},
+  {"id": "patina_cold_blue", "category": "supply", "supply": true, "name": "Cold Blue Patina", "price": 12, "use": {"finish": "blue", "payout_bonus": 0.03}},
+  {"id": "glass_paint", "category": "supply", "supply": true, "name": "Glass Paint Kit", "price": 28, "desc": "Eyes, whiskers, tiny details.", "use": {"embellish": "detail", "payout_bonus": 0.05}},
+  {"id": "spray_paint", "category": "supply", "supply": true, "name": "Glass Spray Paint", "price": 9, "use": {"embellish": "spray", "payout_bonus": 0.03}},
+  {"id": "gold_foil", "category": "supply", "supply": true, "name": "Gold Foil Leaf Book", "price": 24, "use": {"embellish": "gold", "payout_bonus": 0.08}}
+ ]
+}

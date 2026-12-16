@@ -26,6 +26,7 @@ var grid_step: OptionButton
 var paper: OptionButton
 var foil: OptionButton
 var ribbon_btns := {}  ## position -> Button (segmented Top / Bottom / Left / Right)
+var mode_btns := {}  ## "designer" / "artisan" -> Button (segmented)
 var checks := {}  ## key -> CheckBox
 var _reset_btn: Button
 var _confirm: ConfirmationDialog
@@ -67,6 +68,7 @@ func _build() -> void:
 		c.queue_free()
 	checks.clear()
 	ribbon_btns.clear()
+	mode_btns.clear()
 	_swatches.clear()
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -95,6 +97,7 @@ func _build() -> void:
 	_swatch_box.add_child(_custom_btn)
 
 	card = _card(root, "Workspace")
+	_mode_row(card)
 	_ribbon_row(card)
 	grid_style = _option(card, "Grid style", ["Square", "Hex", "Polar", "Off"], _on_grid_style)
 	grid_step = _option(card, "Grid step", GRID_STEP_NAMES, _on_grid_step)
@@ -220,6 +223,41 @@ func _ribbon_row(parent: Control) -> void:
 	parent.add_child(row)
 
 
+## Designer (plan and buy) / Artisan (bench steps: cut, grind, foil, solder).
+func _mode_row(parent: Control) -> void:
+	var row := HBoxContainer.new()
+	var l := Label.new()
+	l.text = "Mode"
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var grp := ButtonGroup.new()
+	var box := HBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	row.add_child(box)
+	for m in [["designer", "Designer", "Design, glass, pattern and a buying layout"], ["artisan", "Artisan", "Also cut, grind, foil and solder at the bench"]]:
+		var id: String = m[0]
+		var b := Button.new()
+		b.theme_type_variation = "SmallButton"
+		b.text = m[1]
+		b.custom_minimum_size = Vector2(80, 24)
+		b.toggle_mode = true
+		b.button_group = grp
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = m[2]
+		b.pressed.connect(func() -> void:
+			if _syncing: return
+			pick_mode(id))
+		box.add_child(b)
+		mode_btns[id] = b
+	parent.add_child(row)
+
+
+func pick_mode(id: String) -> void:
+	if main.has_method("set_mode"):
+		main.call("set_mode", id)
+	_after()
+
+
 func _option(parent: Control, label: String, items: Array, cb: Callable) -> OptionButton:
 	var row := HBoxContainer.new()
 	var l := Label.new()
@@ -335,6 +373,9 @@ func refresh() -> void:
 	checks["numbers"].set_pressed_no_signal(canvas.show_numbers)
 	if main.get("ribbon") != null and ribbon_btns.has(main.ribbon.pos):
 		(ribbon_btns[main.ribbon.pos] as Button).set_pressed_no_signal(true)
+	var md := String(main.get("mode")) if main.get("mode") != null else "designer"
+	if mode_btns.has(md):
+		(mode_btns[md] as Button).set_pressed_no_signal(true)
 	checks["cmd"].set_pressed_no_signal(_cmdline_on())
 	checks["clock"].set_pressed_no_signal(_clock_on())
 	checks["clock24"].set_pressed_no_signal(_read("clock_24h", "false") == "true")
@@ -398,6 +439,8 @@ func reset_settings() -> void:
 		canvas.snaps[k] = true
 	_set_cmdline(true)
 	_set_clock(true)
+	if main.has_method("set_mode"):
+		main.call("set_mode", "designer", false)
 	# main's setters write the file again; remove it so it is truly defaults.
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SETTINGS_PATH))
 	_after()

@@ -129,7 +129,7 @@ func _test_shop() -> void:
 	s.add_scrap("os-black", 80.0)
 	check(not s.add_scrap("os-black", 1.0), "tiny scrap discarded")
 	var t := s.take_scrap("os-black", 25.0)
-	check(t.area == 30.0 and s.scrap.size() == 1, "scrap reuse takes smallest fit")
+	check(is_equal_approx(GlassStock.usable_area(t), 30.0) and s.stock.size() == 1, "scrap reuse takes smallest fit")
 	check(s.take_scrap("os-black", 200.0).is_empty(), "no scrap big enough")
 	check(not s.buy_tool("ring_saw"), "tool too expensive")
 	s.money = 1000.0
@@ -152,4 +152,16 @@ func _test_shop() -> void:
 	var d := JSON.parse_string(JSON.stringify(s.to_dict())) as Dictionary
 	var s2 := ShopState.from_dict(d)
 	check(JSON.stringify(s2.to_dict(), "", true) == JSON.stringify(s.to_dict(), "", true), "save/load roundtrip via JSON")
+	var shaped: Dictionary = GlassStock.cut(GlassStock.new_sheet("os-black", Vector2(12, 12)), [PackedVector2Array([Vector2(4, 4), Vector2(8, 4), Vector2(6, 8)])]).remaining[0]
+	s.add_stock(shaped)
+	check(s.remove_stock(shaped.id) and not s.remove_stock(shaped.id), "remove_stock once")
+	s.add_stock(shaped)
+	var s3 := ShopState.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	var got: Dictionary = s3.stock_for("os-black").filter(func(i): return i.id == shaped.id)[0]
+	check(got.holes.size() == 1 and got.holes[0].size() == 3 and is_equal_approx(GlassStock.area_of(got.holes[0]), 8.0), "stock hole geometry survives save/load")
+	var old := ShopState.from_dict({"scrap": [{"glass_id": "os-black", "area": 36.0}]})
+	check(old.stock.size() == 1 and is_equal_approx(GlassStock.usable_area(old.stock[0]), 36.0) and old.stock[0].origin == "offcut", "old area-only scrap migrates to square offcut")
+	check(is_equal_approx(GlassStock.bounds(old.stock[0]).size.x, 6.0), "migrated offcut is 6x6")
+	var sorted := s3.stock_for("os-black")
+	check(GlassStock.usable_area(sorted[0]) <= GlassStock.usable_area(sorted[sorted.size() - 1]), "stock_for sorted by usable area")
 	check(s2.sheet_count("os-black", "12x12") == 1 and s2.scrap.size() == 1 and s2.day == s.day, "roundtrip fields")

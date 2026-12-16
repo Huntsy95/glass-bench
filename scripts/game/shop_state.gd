@@ -12,8 +12,10 @@ var reputation := 0
 var day := 1
 ## glass_id -> {size_key: count}
 var sheets: Dictionary = {}
-## Array of {glass_id, area}
-var scrap: Array = []
+## Array of GlassStock items (offcuts remember their exact shape and holes).
+var stock: Array = []
+var scrap: Array:  ## legacy alias for stock
+	get: return stock
 var tools: Array = ["hand_cutter"]
 var cosmetics: Array = []
 var active_contracts: Array = []
@@ -92,32 +94,47 @@ func use_sheet(glass_id: String, size: String) -> bool:
 	return true
 
 
-func add_scrap(glass_id: String, area_sq_in: float) -> bool:
-	if area_sq_in < MIN_SCRAP_AREA:
+## Add a stock item (see GlassStock). Returns false if it is too small / thin to keep.
+func add_stock(item: Dictionary) -> bool:
+	if GlassStock.usable_area(item) < MIN_SCRAP_AREA:
 		return false
-	scrap.append({"glass_id": glass_id, "area": area_sq_in})
+	stock.append(item)
 	return true
 
 
-## Remove and return the smallest scrap of `glass_id` with area >= min_area, or {}.
-func take_scrap(glass_id: String, min_area: float) -> Dictionary:
-	var best := -1
-	for i in scrap.size():
-		var s: Dictionary = scrap[i]
-		if s.glass_id == glass_id and s.area >= min_area and (best < 0 or s.area < scrap[best].area):
-			best = i
-	if best < 0:
-		return {}
-	var out: Dictionary = scrap[best]
-	scrap.remove_at(best)
+## Stock items of `glass_id`, smallest usable area first.
+func stock_for(glass_id: String) -> Array:
+	var out := stock.filter(func(it): return it.glass_id == glass_id)
+	out.sort_custom(func(a, b) -> bool: return GlassStock.usable_area(a) < GlassStock.usable_area(b))
 	return out
+
+
+func remove_stock(id: String) -> bool:
+	for i in stock.size():
+		if stock[i].id == id:
+			stock.remove_at(i)
+			return true
+	return false
+
+
+## Area-only scrap -> square offcut.
+func add_scrap(glass_id: String, area_sq_in: float) -> bool:
+	return add_stock(GlassStock.square_offcut(glass_id, area_sq_in, day))
+
+
+## Remove and return the smallest stock item of `glass_id` with usable area >= min_area, or {}.
+func take_scrap(glass_id: String, min_area: float) -> Dictionary:
+	for it in stock_for(glass_id):
+		if GlassStock.usable_area(it) >= min_area:
+			remove_stock(it.id)
+			return it
+	return {}
 
 
 func scrap_area(glass_id: String) -> float:
 	var a := 0.0
-	for s in scrap:
-		if s.glass_id == glass_id:
-			a += float(s.area)
+	for s in stock_for(glass_id):
+		a += GlassStock.usable_area(s)
 	return a
 
 
@@ -204,7 +221,7 @@ func check_unlocks() -> Array:
 
 func to_dict() -> Dictionary:
 	return {"money": money, "reputation": reputation, "day": day, "sheets": sheets.duplicate(true),
-		"scrap": scrap.duplicate(true), "tools": tools.duplicate(), "cosmetics": cosmetics.duplicate(),
+		"stock": stock.map(GlassStock.to_dict), "tools": tools.duplicate(), "cosmetics": cosmetics.duplicate(),
 		"active_contracts": active_contracts.duplicate(true), "offers": offers.duplicate(true),
 		"stats": stats.duplicate()}
 
@@ -218,7 +235,10 @@ static func from_dict(d: Dictionary) -> ShopState:
 	for k in s.sheets:
 		for sz in s.sheets[k]:
 			s.sheets[k][sz] = int(s.sheets[k][sz])
-	s.scrap = (d.get("scrap", []) as Array).duplicate(true)
+	for it in d.get("stock", []):
+		s.stock.append(GlassStock.from_dict(it))
+	for it in d.get("scrap", []):  # old saves: {glass_id, area}
+		s.add_scrap(str(it.glass_id), float(it.area))
 	s.tools = (d.get("tools", ["hand_cutter"]) as Array).duplicate()
 	s.cosmetics = (d.get("cosmetics", []) as Array).duplicate()
 	s.active_contracts = (d.get("active_contracts", []) as Array).duplicate(true)

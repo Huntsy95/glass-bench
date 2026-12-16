@@ -7,6 +7,8 @@ extends Control
 
 signal layout_changed
 signal close_requested
+## Emitted by cut_pieces(): every stock item left after the cuts (offcuts of used sheets).
+signal stock_changed(remaining: Array)
 
 const TRAY_H := 112.0
 const PAD := 18.0
@@ -28,6 +30,11 @@ var _size_opt: OptionButton
 var _sheet_label: Label
 var _board: Board
 var _info: Label
+var use_offcuts := true  ## auto_layout fills stock offcuts before new sheets
+var _stock: Array = []  ## GlassStock items available to lay out on
+var consumed_ids: Array = []  ## stock ids used up by the last cut_pieces()
+var _bench := Color("1b1e27")
+var _cut_btn: Button
 
 
 ## Drawing and mouse handling for the sheet and the tray strip.
@@ -131,7 +138,8 @@ class Board extends Control:
 		var sh: Variant = sheet()
 		if sh == null:
 			return
-		var tmp := {"size": sh.size, "placements": sh.placements.duplicate()}
+		var tmp: Dictionary = sh.duplicate()
+		tmp.placements = sh.placements.duplicate()
 		if not drag.is_empty():
 			tmp.placements = tmp.placements.filter(func(p): return p.index != drag.index)
 			tmp.placements.append(drag_placement())
@@ -241,6 +249,20 @@ class Board extends Control:
 		draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(oc, 0.8))
 		draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
 
+	## Parallel hatch lines (pixels) clipped to `poly`.
+	func _hatch(poly: PackedVector2Array, angle: float, gap: float, col: Color, w: float) -> void:
+		var b := SheetLayout.bounds_of(poly).grow(4.0)
+		var dir := Vector2.from_angle(angle)
+		var nrm := dir.orthogonal()
+		var c := b.get_center()
+		var half := b.size.length() * 0.5
+		var t := -half
+		while t <= half:
+			var a := c + nrm * t - dir * half
+			for seg in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([a, a + dir * half * 2.0]), poly):
+				draw_polyline(seg, col, w)
+			t += gap
+
 	func _fill(poly: PackedVector2Array, col: Color) -> void:
 		if poly.size() >= 3 and not Geometry2D.triangulate_polygon(poly).is_empty():
 			draw_colored_polygon(poly, col)
@@ -256,8 +278,17 @@ class Board extends Control:
 		var gcol: Color = view.glass_color(view.gid)
 		var sh: Variant = sheet()
 		# sheet: hard shadow, glass, grain streaks, sheen, ink edge
-		draw_rect(Rect2(r.position + Vector2(6, 6), r.size), Color(0, 0, 0, 0.4))
-		draw_rect(r, gcol)
+		var irregular: bool = sh != null and sh.has("outline")
+		var outline_px := _poly_px(sh.outline) if irregular else PackedVector2Array()
+		if irregular:
+			var shadow := PackedVector2Array()
+			for p in outline_px:
+				shadow.append(p + Vector2(6, 6))
+			_fill(shadow, Color(0, 0, 0, 0.4))
+			_fill(outline_px, gcol)
+		else:
+			draw_rect(Rect2(r.position + Vector2(6, 6), r.size), Color(0, 0, 0, 0.4))
+			draw_rect(r, gcol)
 		var streak := gcol.lightened(0.18) if gcol.get_luminance() < 0.6 else gcol.darkened(0.12)
 		streak.a = 0.35
 		var y := r.position.y + 7.0
@@ -265,13 +296,31 @@ class Board extends Control:
 		while y < r.end.y - 3.0:
 			var x0 := r.position.x + float((k * 53) % 40)
 			var len := 60.0 + float((k * 97) % 140)
-			draw_line(Vector2(x0, y), Vector2(minf(x0 + len, r.end.x), y), streak, 1.0 + float(k % 2))
+			if not irregular:
+				draw_line(Vector2(x0, y), Vector2(minf(x0 + len, r.end.x), y), streak, 1.0 + float(k % 2))
 			y += 9.0 + float((k * 7) % 11)
 			k += 1
-		draw_colored_polygon(PackedVector2Array([r.position, r.position + Vector2(r.size.x * 0.35, 0), r.position + Vector2(0, r.size.y * 0.5)]), Color(1, 1, 1, 0.10))
-		var m: float = view.MARGIN * scale_px()
-		draw_rect(Rect2(r.position + Vector2(m, m), r.size - Vector2(m, m) * 2), Color(0, 0, 0, 0.25), false, 1.0)
-		draw_rect(r, ink, false, 3.0)
+		if irregular:
+			streak.a = 0.3
+			_hatch(outline_px, 0.0, 11.0, streak, 1.0)
+			# previous cuts: bench shows through, ink edge, faint hatch
+			for h in sh.holes:
+				var hp := _poly_px(h)
+				_fill(hp, view._bench)
+				_hatch(hp, -PI / 4.0, 7.0, Color(ink, 0.35), 1.0)
+				var hc := hp.duplicate()
+				hc.append(hp[0])
+				draw_polyline(hc, ink, 2.0, true)
+			var oc := outline_px.duplicate()
+			oc.append(outline_px[0])
+			draw_polyline(oc, ink, 3.0, true)
+			for f in sh.get("factory_edges", []):  # intact factory edges: bright rim
+				draw_line(to_px(f[0]), to_px(f[1]), Color("f4f1e6", 0.85), 3.0)
+		else:
+			draw_colored_polygon(PackedVector2Array([r.position, r.position + Vector2(r.size.x * 0.35, 0), r.position + Vector2(0, r.size.y * 0.5)]), Color(1, 1, 1, 0.10))
+			var m: float = view.MARGIN * scale_px()
+			draw_rect(Rect2(r.position + Vector2(m, m), r.size - Vector2(m, m) * 2), Color(0, 0, 0, 0.25), false, 1.0)
+			draw_rect(r, ink, false, 3.0)
 		# header line: grain arrow + size
 		var ay := r.position.y - 11.0
 		var a0 := Vector2(r.position.x, ay)
@@ -281,7 +330,7 @@ class Board extends Control:
 		draw_colored_polygon(PackedVector2Array([a1 + Vector2(7, 0), a1 + Vector2(-1, -5), a1 + Vector2(-1, 5)]), dim)
 		draw_string(font, a1 + Vector2(14, 5), "grain", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dim)
 		var size: Vector2 = sh.size if sh != null else view.cur_size()
-		var st := "%s x %s in  (sheet %d of %d)" % [_n(size.x), _n(size.y), view.sheet_i + 1, maxi(1, view.sheets().size())]
+		var st := "%s x %s in  (%s %d of %d)" % [_n(size.x), _n(size.y), "offcut" if irregular else "sheet", view.sheet_i + 1, maxi(1, view.sheets().size())]
 		draw_string(font, Vector2(r.end.x - font.get_string_size(st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x, ay + 5), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dim)
 		if sh != null:
 			for pl in sh.placements:
@@ -410,7 +459,7 @@ func auto_layout() -> void:
 	var sizes := {}
 	for g in _state:
 		sizes[g] = _state[g].size
-	var res := SheetLayout.auto_layout(_by_glass, sizes)
+	var res := SheetLayout.auto_layout(_by_glass, sizes, true, MARGIN, _stock_map())
 	for g in _state:
 		_state[g].sheets = res.get(g, [])
 	for i in _shape:
@@ -419,6 +468,60 @@ func auto_layout() -> void:
 		gid = _by_glass.keys()[0] if not _by_glass.is_empty() else ""
 	sheet_i = 0
 	_after_change()
+
+
+func _stock_map() -> Dictionary:
+	var m := {}
+	if use_offcuts:
+		for it in _stock:
+			if not m.has(it.glass_id):
+				m[it.glass_id] = []
+			m[it.glass_id].append(it)
+	return m
+
+
+## Inventory to lay out on (GlassStock items). Re-runs auto-layout.
+func set_stock(items: Array) -> void:
+	_stock = items
+	if canvas != null and _board != null:
+		auto_layout()
+
+
+func set_use_offcuts(on: bool) -> void:
+	use_offcuts = on
+	auto_layout()
+
+
+## Factory-edge length (inches) a placement lies against on the current sheet.
+func factory_edge_length_used(placement: Dictionary) -> float:
+	var s := sheets()
+	return SheetLayout.factory_edge_length_used(placement, s[sheet_i]) if sheet_i < s.size() else 0.0
+
+
+## Commit: cut every placed piece out of its sheet/offcut with GlassStock.cut. Returns (and
+## emits stock_changed with) the remaining stock items. consumed_ids lists the offcuts used up.
+func cut_pieces() -> Array:
+	var remaining: Array = []
+	consumed_ids = []
+	for g in _state:
+		for sh in _state[g].sheets:
+			if sh.placements.is_empty():
+				continue
+			var item: Dictionary = {}
+			if sh.has("stock_id"):
+				consumed_ids.append(sh.stock_id)
+				for it in _stock:
+					if it.id == sh.stock_id:
+						item = it
+			else:
+				item = GlassStock.new_sheet(g, sh.size)
+			if item.is_empty():
+				continue
+			var polys: Array = sh.placements.map(func(p): return p.poly_world)
+			remaining.append_array(GlassStock.cut(item, polys, 0.0).remaining)  # shapes already include kerf
+	_cut_btn.disabled = true
+	stock_changed.emit(remaining)
+	return remaining
 
 
 func _drop_stale() -> void:
@@ -457,6 +560,8 @@ func _after_change() -> void:
 	sheet_i = clampi(sheet_i, 0, maxi(0, keep.size() - 1))
 	_rebuild_tabs()
 	_board.refresh_bad()
+	if _cut_btn != null:
+		_cut_btn.disabled = false
 	layout_changed.emit()
 
 
@@ -467,6 +572,7 @@ func _build_ui() -> void:
 	var sb := StyleBoxFlat.new()
 	var card := get_theme_stylebox("panel", "Card")
 	sb.bg_color = (card.bg_color if card is StyleBoxFlat else Color("1b1e27")).darkened(0.3)
+	_bench = sb.bg_color
 	bg.add_theme_stylebox_override("panel", sb)
 	add_child(bg)
 	var root := VBoxContainer.new()
@@ -508,6 +614,15 @@ func _build_ui() -> void:
 	var add := _btn("+ Sheet", "Add an empty sheet")
 	add.pressed.connect(_add_sheet)
 	head.add_child(add)
+	var off := CheckButton.new()
+	off.text = "Use offcuts first"
+	off.theme_type_variation = "SmallButton"
+	off.button_pressed = use_offcuts
+	off.toggled.connect(set_use_offcuts)
+	head.add_child(off)
+	_cut_btn = _btn("Cut these pieces", "Commit: cut the placed pieces and keep the leftover glass")
+	_cut_btn.pressed.connect(cut_pieces)
+	head.add_child(_cut_btn)
 	var close := _btn("Close", "Back to the design (Esc)")
 	close.pressed.connect(func() -> void: close_requested.emit())
 	head.add_child(close)
@@ -590,7 +705,7 @@ func _go(d: int) -> void:
 func _add_sheet() -> void:
 	if not _state.has(gid):
 		return
-	_state[gid].sheets.append({"size": _state[gid].size, "placements": []})
+	_state[gid].sheets.append({"size": _state[gid].size, "placements": [], "factory_edges": GlassStock.rect_edges(_state[gid].size)})
 	sheet_i = _state[gid].sheets.size() - 1
 	_after_change()
 
@@ -599,7 +714,7 @@ func _on_size(idx: int) -> void:
 	if not _state.has(gid):
 		return
 	_state[gid].size = SheetLayout.SHEET_SIZES[idx]
-	var res := SheetLayout.auto_layout({gid: _by_glass[gid]}, _state[gid].size)
+	var res := SheetLayout.auto_layout({gid: _by_glass[gid]}, _state[gid].size, true, MARGIN, _stock_map())
 	_state[gid].sheets = res[gid]
 	sheet_i = 0
 	_after_change()

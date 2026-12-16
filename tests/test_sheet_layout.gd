@@ -84,5 +84,31 @@ func _init() -> void:
 	var v := SheetLayout.validate(bad)
 	check(v.overlaps.size() == 1 and v.out_of_bounds == [2], "validate finds overlap and out-of-bounds")
 
+	# Offcut-first layout
+	var big := GlassStock.new_sheet("g", Vector2(12, 12))
+	var hole := PackedVector2Array()
+	for i in 32:
+		hole.append(Vector2(6, 6) + Vector2.from_angle(i * TAU / 32) * 2.0)
+	var oc: Dictionary = GlassStock.cut(big, [hole]).remaining[0]
+	var items: Array = [{"index": 0, "poly": SheetLayout.piece_shape(sq(3), 0.0)}]
+	var lo := SheetLayout.auto_layout({"g": items}, Vector2(12, 12), true, 0.25, {"g": [oc]})
+	check(lo.g.size() == 1 and lo.g[0].get("stock_id", "") == oc.id, "auto_layout puts the piece on the offcut")
+	check(SheetLayout.validate(lo.g[0]).out_of_bounds.is_empty(), "offcut placement clear of hole")
+	var wide: Array = [{"index": 0, "poly": SheetLayout.piece_shape(sq(5, 5), 0.0)}, {"index": 1, "poly": SheetLayout.piece_shape(sq(5, 5), 0.0)}]
+	var lw := SheetLayout.auto_layout({"g": wide}, Vector2(12, 12), true, 0.25, {"g": [oc]})
+	var all_ok := true
+	for lsh in lw.g:
+		var vv := SheetLayout.validate(lsh)
+		all_ok = all_ok and vv.overlaps.is_empty() and vv.out_of_bounds.is_empty()
+	check(all_ok, "pieces never overlap the previous cut")
+	var st2 := SheetLayout.stats(lo, [{"id": "g", "price_from_usd": 10.0}])
+	check(st2.g.cost == 0.0 and st2.g.offcuts_used == 1, "offcut costs nothing")
+	var lnone := SheetLayout.auto_layout({"g": items}, Vector2(12, 12))
+	check(not lnone.g[0].has("stock_id"), "no stock: new sheet")
+	var corner := SheetLayout.make_placement(0, SheetLayout.piece_shape(sq(4), 0.0, 0.0), Vector2(0, 0))
+	check(is_equal_approx(SheetLayout.factory_edge_length_used(corner, lnone.g[0]), 8.0), "corner piece factory edge = two edges")
+	var mid := SheetLayout.make_placement(0, SheetLayout.piece_shape(sq(4), 0.0, 0.0), Vector2(4, 4))
+	check(SheetLayout.factory_edge_length_used(mid, lnone.g[0]) == 0.0, "interior piece no factory edge")
+
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)

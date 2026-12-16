@@ -1,0 +1,178 @@
+extends SceneTree
+## Designer / Artisan steps: Layout view, Cut queue, cut minigame launch. Run with:
+##   godot --headless --path . --script res://tests/test_steps.gd
+
+var failures := 0
+
+
+func _init() -> void:
+	root.size = Vector2i(1440, 900)
+	var m: Node = load("res://scenes/main.tscn").instantiate()
+	root.add_child(m)
+	for i in 10:
+		await process_frame
+	root.size = Vector2i(1440, 900)  # the first frames reset it to the headless window size
+	for i in 4:
+		await process_frame
+	await _run(m)
+	# Restore settings defaults.
+	if m.cut_game != null:
+		m.cut_close()
+	m.set_mode("designer")
+	m.apply_theme("workshop")
+	m.ribbon.reset_layout()
+	m.ribbon.set_position_mode("top")
+	if m.ribbon.minimized:
+		m.ribbon.toggle_minimized()
+	print("FAILED: %d" % failures if failures else "All tests passed.")
+	quit(1 if failures else 0)
+
+
+func check(cond: bool, label: String) -> void:
+	if cond:
+		print("  ok  ", label)
+	else:
+		failures += 1
+		printerr("  FAIL ", label)
+
+
+func _key(code: Key) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.pressed = true
+	return e
+
+
+func _settings_cfg_mode() -> String:
+	var cf := ConfigFile.new()
+	cf.load("user://settings.cfg")
+	return String(cf.get_value("ui", "mode", ""))
+
+
+func _run(m: Node) -> void:
+	var c: DesignCanvas = m.canvas
+	m.set_mode("designer")
+	m.show_step(0)
+	check(m.STEPS.size() == 9 and m.step_buttons.size() == 9, "9 steps")
+	check(m.step_buttons[3].text.ends_with("Layout") and not m.step_buttons[3].disabled, "step 4 is Layout, enabled")
+	check(m.mode_pill.text == "Designer", "mode pill says Designer")
+	# A 4-piece design: the 8x8 panel split by a cross.
+	c.project.shapes.append({"type": "line", "a": Vector2(4, 0), "b": Vector2(4, 8), "layer": 0})
+	c.project.shapes.append({"type": "line", "a": Vector2(0, 4), "b": Vector2(8, 4), "layer": 0})
+	c.shapes_changed.emit()
+	c.refresh_pieces()
+	check(c.pieces.size() == 4, "cross gives 4 pieces (got %d)" % c.pieces.size())
+	var lib: Array = m.library
+	var pts := [Vector2(2, 2), Vector2(6, 2), Vector2(2, 6), Vector2(6, 6)]
+	for i in 4:
+		c.assign_glass(pts[i], lib[i % 2].id)
+	check(c.project.glass_assignments.size() == 4, "4 pieces have glass")
+
+	# Designer: Layout step auto-lays out; Cut and later are disabled.
+	m.step_buttons[3].pressed.emit()
+	await process_frame
+	var lv: LayoutView = m.layout_view
+	check(m.step == 3 and lv != null and lv.is_visible_in_tree(), "Layout step shows the LayoutView")
+	var n_sheets := 0
+	var n_pl := 0
+	var lay: Dictionary = lv.layout()
+	for g in lay:
+		n_sheets += lay[g].size()
+		for sh in lay[g]:
+			n_pl += sh.placements.size()
+	check(n_sheets >= 1 and n_pl == 4, "auto layout: %d sheet(s), %d placed" % [n_sheets, n_pl])
+	check(m.layout_card.visible and m.layout_info.text.contains("buy"), "side card shows the buying summary")
+	for i in range(4, 9):
+		check(m.step_buttons[i].disabled and m.step_buttons[i].tooltip_text.contains("Artisan mode"), "step %d disabled in Designer" % (i + 1))
+	check(not m.ribbon.item_buttons["cut"].visible and m.ribbon.item_buttons.has("layout"), "ribbon: Layout button, Cut hidden")
+	m.show_step(4)
+	check(m.step == 3, "show_step(Cut) stays on Layout in Designer")
+	m._unhandled_key_input(_key(KEY_L))
+	check(c.tool == "select", "drawing hotkeys are off while the layout view is up")
+	m.show_step(0)
+	check(not lv.visible, "Design step hides the layout view")
+	m.ribbon_action("layout")
+	check(m.step == 3 and lv.visible, "ribbon Layout opens the Layout step")
+
+	# Switch to Artisan through the settings panel.
+	m.open_settings()
+	await process_frame
+	var sp = m.settings_panel
+	check(sp != null and sp.mode_btns.has("artisan"), "settings has the mode segment")
+	check(sp.mode_btns["designer"].button_pressed, "settings shows Designer")
+	sp.mode_btns["artisan"].pressed.emit()
+	check(m.mode == "artisan" and m.mode_pill.text == "Artisan", "settings switches to Artisan")
+	check(_settings_cfg_mode() == "artisan", "mode persisted")
+	sp.hide()
+	check(not m.step_buttons[4].disabled, "Cut enabled in Artisan")
+	check(m.ribbon.item_buttons["cut"].visible, "ribbon Cut visible in Artisan")
+	check(lv.visible and m.layout_info.text.begins_with("Artisan"), "Layout is manual in Artisan")
+	m.ribbon_action("cut")
+	await process_frame
+	check(m.step == 4 and m.cut_card.is_visible_in_tree(), "Cut step shows the cut queue")
+	check(not lv.visible, "layout view hidden in Cut")
+	var q: Array = m.cut_queue()
+	check(q.size() == 4, "queue lists 4 pieces (got %d)" % q.size())
+	check(m.cut_progress.text == "0 / 4 cut", "progress 0 / 4 (%s)" % m.cut_progress.text)
+	var nums := q.map(func(it): return it.number)
+	check(nums == [1, 2, 3, 4], "numbered 1..4 (%s)" % [nums])
+	var first: Dictionary = q[0]
+	# Launch from the queue row button.
+	var row: Control = m.cut_list.get_child(0)
+	var btn: Button = row.get_child(1)
+	btn.pressed.emit()
+	await process_frame
+	var g: CutMinigame = m.cut_game
+	check(g != null and g.is_inside_tree() and m.overlay_active, "clicking a row opens the minigame")
+	if g == null:
+		return
+	check(g.phase != CutMinigame.Phase.IDLE and g.piece.size() >= 3, "minigame started on the piece")
+	check(String(g.glass["piece_label"]) == str(first.number), "piece label passed")
+	check(g.glass["sheet_rect"] is Rect2, "sheet rect passed")
+	check(int(m.cut_piece) == int(first.index), "cut_piece is the clicked one")
+	# Main must not eat minigame keys.
+	m._unhandled_key_input(_key(KEY_R))
+	check(c.tool == "select", "R does not reach the canvas while the minigame is open")
+	# Fake a finished cut.
+	g.finished.emit({"grade": "A", "total": 91.0, "cracked": false})
+	check(m.cut_results.get(first.index, {}).get("grade", "") == "A", "result stored per piece")
+	check(m.cut_progress.text == "1 / 4 cut", "progress 1 / 4")
+	var tag: Label = (m.cut_list.get_child(0) as Control).get_child(2)
+	check(tag.text == "A", "queue shows the grade")
+	# Esc closes and returns to the queue.
+	root.push_input(_key(KEY_ESCAPE))
+	await process_frame
+	await process_frame
+	check(m.cut_game == null and not m.overlay_active and m.step == 4, "Esc closes the minigame back to the queue")
+	# A cracked piece shows Recut and Kintsugi.
+	var second: Dictionary = q[1]
+	var g2: CutMinigame = m.cut_piece_start(int(second.index))
+	check(g2 != null and m.cut_piece == int(second.index), "second piece opens")
+	g2.blowout.emit({"grade": "C", "total": 20.0, "cracked": true})
+	g2.dismissed.emit({})
+	await process_frame
+	check(m.cut_game == null, "Done closes the minigame")
+	var row2: Control = m.cut_list.get_child(1)
+	check((row2.get_child(1) as Button).text.contains("Recut"), "cracked piece shows Recut")
+	check(row2.get_child_count() == 4 and (row2.get_child(3) as Button).text == "Kintsugi", "cracked piece shows Kintsugi")
+	check(m.cut_progress.text == "1 / 4 cut", "cracked does not count as cut")
+	# Placeholder steps.
+	m.step_buttons[5].pressed.emit()
+	check(m.step == 5 and m.soon_card.visible and m.soon_text.text.contains("Coming soon"), "Grind shows the coming-soon card")
+	m.step_buttons[8].pressed.emit()
+	check(m.soon_text.text.contains("Finish"), "Finish placeholder")
+	# Back to Designer from an Artisan step.
+	m.set_mode("designer")
+	check(m.step == 3 and m.step_buttons[4].disabled and m.mode_pill.text == "Designer", "Designer from Cut lands on Layout")
+	check(_settings_cfg_mode() == "designer", "designer persisted")
+	m.mode_pill.pressed.emit()
+	check(m.mode == "artisan", "mode pill toggles")
+	# Persisted mode loads in a fresh main.
+	var m2: Node = load("res://scenes/main.tscn").instantiate()
+	root.add_child(m2)
+	for i in 3:
+		await process_frame
+	check(m2.mode == "artisan" and not m2.step_buttons[4].disabled, "a new window starts in the saved mode")
+	m2.queue_free()
+	m.set_mode("designer")
+	m.show_step(0)

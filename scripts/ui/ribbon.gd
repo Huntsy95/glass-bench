@@ -82,6 +82,8 @@ const TABS := [
 		{"id": "glass", "name": "Glass", "items": [
 			{"id": "glass", "name": "Assign glass", "tip": "Assign glass (click a piece; Shift+click picks, right-click clears)", "kind": "tool", "glyph": "◈"},
 			{"id": "glass_library", "name": "Library", "tip": "Open the glass library", "kind": "action", "icon": "bench", "glyph": "▤"},
+			{"id": "layout", "name": "Layout", "tip": "Lay the pieces out on glass sheets (step 4)", "kind": "action", "icon": "grid", "glyph": "▦"},
+			{"id": "cut", "name": "Cut", "tip": "Cut queue: score and break each piece (Artisan mode)", "kind": "action", "icon": "trim", "glyph": "✂"},
 		]},
 	]},
 	{"id": "more", "name": "More ▾", "panels": [
@@ -583,6 +585,12 @@ func _pick_tab(tid: String) -> void:
 		host.show_step(1)
 	elif host.step == 1:
 		host.show_step(0)
+
+
+## Designer / Artisan: bench-only buttons (Cut) show in Artisan mode.
+func set_mode(mode: String) -> void:
+	if item_buttons.has("cut"):
+		(item_buttons["cut"] as Control).visible = mode == "artisan"
 
 
 func select_tab(tid: String) -> void:

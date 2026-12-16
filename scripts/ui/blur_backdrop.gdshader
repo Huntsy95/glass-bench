@@ -6,7 +6,7 @@ shader_type canvas_item;
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 uniform float amount : hint_range(0.0, 1.0) = 0.0;  // animated 0 -> 1
 uniform vec4 tint : source_color = vec4(0.0, 0.0, 0.0, 1.0);
-uniform float darken : hint_range(0.0, 1.0) = 0.5;
+uniform float darken : hint_range(0.0, 1.0) = 0.22;
 uniform float max_lod = 3.0;
 uniform float radius_px = 14.0;
 

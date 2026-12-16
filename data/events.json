@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "note": "Amounts are game-balance ESTIMATES. Outcome keys: money, reputation, lose_sheet, supplies{id:n}, mood (pets happiness delta), modifier{kind,value,days}, offer{...contract fields}, open_bill{label,amount,due_in}. A choice may carry if_owned{id,outcome} which replaces outcome when that equipment id is owned.",
+ "cooldown_days": 6,
+ "chance_per_day": 0.35,
+ "events": [
+  {"id": "cat_sheet", "title": "Gravity Test", "text": "Your cat knocked a sheet of glass off the bench. It is now several smaller sheets.", "weight": 10, "conditions": {"min_sheets": 1, "has_pet": "shop_cat"}, "choices": [
+    {"label": "Sigh and sweep", "outcome": {"lose_sheet": 1, "mood": 0}, "if_owned": {"id": "sheet_rack", "outcome": {"mood": 3}}},
+    {"label": "Blame the cat (it does not care)", "outcome": {"lose_sheet": 1, "mood": -5}, "if_owned": {"id": "sheet_rack", "outcome": {"mood": -2}}}]},
+  {"id": "stray_cat_sheet", "title": "Gravity Test II", "text": "A stray cat walked across the bench and chose violence.", "weight": 5, "conditions": {"min_sheets": 1, "lacks_pet": "shop_cat"}, "choices": [
+    {"label": "Chase it out", "outcome": {"lose_sheet": 1}, "if_owned": {"id": "sheet_rack", "outcome": {}}}]},
+  {"id": "kid_suncatcher", "title": "Tiny Client", "text": "A neighbor's kid wants a sun catcher. Due soon. Payment is mostly in cookies.", "weight": 9, "conditions": {}, "choices": [
+    {"label": "Take the job", "outcome": {"offer": {"id": "evt-suncatcher", "template_id": "evt_suncatcher", "title": "Neighbor kid's sun catcher", "client_type": "homeowner", "client": "A very serious 8-year-old", "description": "Small, round-ish, and has to have a smiley face.", "width_in": 6, "height_in": 6, "min_pieces": 3, "max_pieces": 12, "required_glass_types": [], "required_glass_ids": [], "must_include_circle": false, "symmetric": false, "budget": 25, "deadline_days": 3, "bonus": {}, "bonus_amount": 5, "reputation_reward": 1, "reputation_required": 0}}},
+    {"label": "Politely decline", "outcome": {"reputation": -0}}]},
+  {"id": "streaky_sale", "title": "Supplier Sale", "text": "Supplier sale: 20% off streaky glass, this week only.", "weight": 8, "conditions": {}, "choices": [
+    {"label": "Stock up", "outcome": {"modifier": {"kind": "discount_streaky", "value": 0.2, "days": 5}}},
+    {"label": "Ignore the email", "outcome": {}}]},
+  {"id": "flux_out", "title": "Flux Ran Out Mid-Job", "text": "The flux bottle gurgles its last. The solder looks at you expectantly.", "weight": 7, "conditions": {"min_day": 3}, "choices": [
+    {"label": "Run to the store", "outcome": {"money": -6, "supplies": {"flux": 3}}},
+    {"label": "Skimp and hope", "outcome": {"modifier": {"kind": "quality_mult", "value": 0.9, "days": 1}}}]},
+  {"id": "water_bill", "title": "Surprise Water Bill", "text": "The water bill arrives. You did not know the shop had a water bill.", "weight": 9, "conditions": {"min_day": 5}, "choices": [
+    {"label": "Pay it now", "outcome": {"money": -22}},
+    {"label": "Put it on the pile", "outcome": {"open_bill": {"label": "Water bill", "amount": 22, "due_in": 5}}}]},
+  {"id": "pigeon_window", "title": "Pigeon Review", "text": "A pigeon stares at your display window for ten minutes, then leaves. You choose to take it as a good review.", "weight": 6, "conditions": {}, "choices": [
+    {"label": "Frame the moment", "outcome": {"mood": 2}}]},
+  {"id": "glitter_dust", "title": "Glitter Incident", "text": "Someone's craft-fair glitter got into the shop. It will be here forever.", "weight": 5, "conditions": {}, "choices": [
+    {"label": "Sell it as 'artisan sparkle'", "outcome": {"money": 12, "reputation": -1}},
+    {"label": "Vacuum for an hour", "outcome": {"mood": -2}}]},
+  {"id": "inspector", "title": "Surprise Inspection", "text": "A fire inspector admires your fire extinguisher, and also the frayed cord on the iron.", "weight": 6, "conditions": {"min_day": 8}, "choices": [
+    {"label": "Pay the fix-it fee", "outcome": {"money": -30}},
+    {"label": "Argue", "outcome": {"money": -45, "reputation": -1}}]},
+  {"id": "lucky_find", "title": "Estate Sale Box", "text": "A box of vintage glass scraps at a yard sale for almost nothing.", "weight": 7, "conditions": {"min_money": 15}, "choices": [
+    {"label": "Buy the box ($12)", "outcome": {"money": -12, "supplies": {"gold_foil": 1}}},
+    {"label": "Walk away", "outcome": {}}]},
+  {"id": "good_review", "title": "Glowing Review", "text": "A customer posted a very enthusiastic review. Half of it is about the parking.", "weight": 6, "conditions": {"min_rep": 3}, "choices": [
+    {"label": "Thank them", "outcome": {"reputation": 1}}]},
+  {"id": "bad_review", "title": "One Star", "text": "A review reads: 'It was blue. I wanted blue-ish.'", "weight": 5, "conditions": {"min_rep": 3}, "choices": [
+    {"label": "Reply politely", "outcome": {"reputation": 0, "mood": -1}},
+    {"label": "Offer a discount", "outcome": {"money": -15, "reputation": 1}}]},
+  {"id": "power_flicker", "title": "Power Flicker", "text": "The lights blink. The iron cools. You stare into the middle distance.", "weight": 5, "conditions": {}, "choices": [
+    {"label": "Take a tea break", "outcome": {"mood": 2}}]},
+  {"id": "crow_gift", "title": "A Gift", "text": "The crow left something on the sill. It is a bottle cap, a button, and a surprisingly good bit of glass.", "weight": 6, "conditions": {"has_pet": "magpie_crow"}, "choices": [
+    {"label": "Accept graciously", "outcome": {"supplies": {"spray_paint": 1}, "mood": 2}}]},
+  {"id": "gecko_escape", "title": "Gecko on the Lam", "text": "The gecko is missing. It turns up inside the foil box, asleep.", "weight": 5, "conditions": {"has_pet": "bench_gecko"}, "choices": [
+    {"label": "Relocate gently", "outcome": {"mood": 1}}]},
+  {"id": "dog_client", "title": "Dog Charms Client", "text": "A prospective client came for a quote and stayed to pet the studio dog for forty minutes.", "weight": 6, "conditions": {"has_pet": "studio_dog"}, "choices": [
+    {"label": "Close the sale", "outcome": {"reputation": 1, "money": 15}}]},
+  {"id": "vet_bill", "title": "Vet Bill", "text": "One of the pets ate something it should not have. The vet is polite about it.", "weight": 6, "conditions": {"has_any_pet": true}, "choices": [
+    {"label": "Pay up", "outcome": {"money": -40, "mood": 3}},
+    {"label": "Home remedy", "outcome": {"mood": -6}}]},
+  {"id": "rent_hike", "title": "Landlord's Letter", "text": "A letter. 'Dear tenant, thanks to inflation, mostly vibes.'", "weight": 4, "conditions": {"min_day": 14}, "choices": [
+    {"label": "Grumble and sign", "outcome": {"modifier": {"kind": "rent_add", "value": 10, "days": 21}}},
+    {"label": "Offer a window as rent credit", "outcome": {"reputation": 1, "modifier": {"kind": "rent_add", "value": 5, "days": 21}}}]},
+  {"id": "broken_wheel", "title": "Cutter Wheel Seized", "text": "The cutter wheel locked up and refused to score. It has opinions.", "weight": 5, "conditions": {"min_day": 4}, "choices": [
+    {"label": "Replace the wheel", "outcome": {"money": -9}},
+    {"label": "Push through", "outcome": {"modifier": {"kind": "quality_mult", "value": 0.9, "days": 1}}}]},
+  {"id": "open_house", "title": "Craft Fair Invite", "text": "The community center needs a stained-glass demo. You will talk about glass for three hours.", "weight": 5, "conditions": {"min_rep": 2}, "choices": [
+    {"label": "Go and demo", "outcome": {"reputation": 2, "money": -10}},
+    {"label": "Stay in the shop", "outcome": {}}]},
+  {"id": "found_tip", "title": "Overpaid", "text": "A client accidentally overpays. The check is for the right amount, plus one extra zero. You return it. They hug you.", "weight": 4, "conditions": {"min_rep": 4}, "choices": [
+    {"label": "Return it honestly", "outcome": {"reputation": 2}},
+    {"label": "Keep a small finder's fee", "outcome": {"money": 20, "reputation": -1}}]}
+ ]
+}

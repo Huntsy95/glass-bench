@@ -70,6 +70,49 @@ func _test_layout() -> void:
 			check(not outside, "callouts inside the panel, " + tag)
 			if v != "mouse":
 				check(panel.encloses(lay["kb_rect"]), "keyboard fits the panel, " + tag)
+			_check_leaders(lay, tag)
+			var full := Rect2(Vector2.ZERO, sz)
+			check(panel.size.x <= sz.x * 0.88 and panel.size.y <= sz.y * 0.88 and absf(panel.get_center().x - sz.x * 0.5) < 1.0, "card is smaller and centered, " + tag)
+			check(full.encloses(panel), "card inside window, " + tag)
+
+
+## Leaders: no two cross or touch, none pass through another keycap or any label, labels stay apart.
+func _check_leaders(lay: Dictionary, tag: String) -> void:
+	var cs: Array = lay["callouts"]
+	var caps: Dictionary = lay["caps"]
+	var sx := 0
+	var sk := 0
+	var sl := 0
+	var ortho := true
+	var ends := 0
+	for i in cs.size():
+		var pi: Array = cs[i]["path"]
+		for a in range(pi.size() - 1):
+			if not (is_equal_approx(pi[a].x, pi[a + 1].x) or is_equal_approx(pi[a].y, pi[a + 1].y)):
+				ortho = false
+			for j in range(i + 1, cs.size()):
+				var pj: Array = cs[j]["path"]
+				for b in range(pj.size() - 1):
+					if KeyboardOverlay.segs_conflict(pi[a], pi[a + 1], pj[b], pj[b + 1], 0.0):
+						sx += 1
+						printerr("    leaders cross: ", cs[i]["text"], " / ", cs[j]["text"])
+			for k in caps:
+				if k == cs[i]["key"] or (cs[i]["key"] as String).ends_with("+" + k) or k == (cs[i]["key"] as String).get_slice("+", (cs[i]["key"] as String).get_slice_count("+") - 1):
+					continue
+				if KeyboardOverlay.seg_hits_rect(pi[a], pi[a + 1], caps[k], 0.0):
+					sk += 1
+					printerr("    leader of ", cs[i]["text"], " crosses key ", k)
+			for j in cs.size():
+				if j != i and KeyboardOverlay.seg_hits_rect(pi[a], pi[a + 1], cs[j]["rect"], 0.0):
+					sl += 1
+					printerr("    leader of ", cs[i]["text"], " crosses label ", cs[j]["text"])
+		if not (cs[i]["rect"] as Rect2).grow(1.5).has_point(pi[pi.size() - 1]):
+			ends += 1
+	check(ortho, "leaders are orthogonal, " + tag)
+	check(ends == 0, "every leader ends on its label, " + tag)
+	check(sx == 0, "no leader crosses another leader, " + tag)
+	check(sk == 0, "no leader crosses another keycap, " + tag)
+	check(sl == 0, "no leader crosses a label, " + tag)
 
 
 func _test_close() -> void:

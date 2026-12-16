@@ -53,6 +53,8 @@ func _run(m: Node) -> void:
 	m._set_cmdline(true)
 	# Glass step
 	check(m.step_buttons[1].disabled == false and m.step_buttons[2].disabled == false, "steps 2 and 3 enabled")
+	check(m.step_buttons.size() == 9 and not m.step_buttons[3].disabled, "9 steps, Layout always enabled")
+	check(m.mode != "designer" or m.step_buttons[4].disabled, "Cut disabled in Designer mode")
 	m.step_buttons[1].pressed.emit()
 	await process_frame
 	var gp := _find(m, "GlassPicker") as Control

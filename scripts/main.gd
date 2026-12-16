@@ -12,7 +12,18 @@ var TEXT_DIM := Color("a9b3c4")
 ## The one UI font (CAD look). Other fonts were dropped.
 const UI_FONT_PATH := "res://assets/fonts/SpaceGrotesk.ttf"
 
-const STEPS := ["Design", "Glass", "Pattern", "Cut", "Grind", "Foil", "Solder", "Finish"]
+const STEPS := ["Design", "Glass", "Pattern", "Layout", "Cut", "Grind", "Foil", "Solder", "Finish"]
+const STEP_LAYOUT := 3
+const STEP_CUT := 4  ## Cut and every step after it are Artisan-only (bench work).
+const MODES := ["designer", "artisan"]
+const CUT_SCENE := "res://scenes/game/cut_minigame.tscn"
+## Grind / Foil / Solder / Finish placeholders: [icon glyph, what the minigame will be].
+const STEP_SOON := {
+	5: ["◎", "Grind every edge smooth on the grinder: keep the piece on the pattern line, don't over-grind, watch the water."],
+	6: ["▤", "Wrap each piece in copper foil: centre the tape on the edge, crimp and burnish it flat with no gaps."],
+	7: ["♨", "Tack the panel, then run smooth, domed solder beads along every seam at the right iron heat."],
+	8: ["✦", "Clean off the flux, apply patina, polish, and frame the finished panel."],
+}
 var SB_ON := Color("3e8ed0")
 var TEXT_ON_ACCENT := Color("0e1117")
 var TEXT_DISABLED := Color("6b7385")
@@ -172,6 +183,24 @@ var picker: GlassPicker
 var pattern_card: Control
 var pat := {}
 var new_dialog: ConfirmationDialog
+var mode := "designer"  ## "designer" (plan and buy) or "artisan" (bench work: cut, grind, foil, solder)
+var mode_pill: Button
+var canvas_frame: PanelContainer
+var layout_view: LayoutView
+var layout_card: Control
+var layout_info: Label
+var cut_card: Control
+var cut_list: VBoxContainer
+var cut_progress: Label
+var cut_game: CutMinigame
+var cut_piece := -1
+## Cut results per piece index: {grade, total, cracked}. In memory only for now: ProjectData has no
+## free-form field, so they are not saved with the project file.
+var cut_results := {}
+var soon_card: Control
+var soon_icon: Label
+var soon_text: Label
+var overlay_active := false  ## true while a full-window minigame owns the keyboard
 
 
 func _ready() -> void:
@@ -181,6 +210,9 @@ func _ready() -> void:
 	ui_font = load(UI_FONT_PATH) if ResourceLoader.exists(UI_FONT_PATH) else null
 	cmdline_on = _load_setting("cmdline", "true") == "true"
 	clock_24h = _load_setting("clock_24h", "false") == "true"
+	mode = _load_setting("mode", "designer")
+	if not MODES.has(mode):
+		mode = "designer"
 	_read_palette(_theme_dict(theme_id))
 	theme = _build_theme()
 	library = GlassLibrary.load_all()
@@ -200,6 +232,7 @@ func _ready() -> void:
 	_setup_cursors()
 	_refresh_counts()
 	_rebuild_layers_ui()
+	set_mode(mode, false)
 	if DisplayServer.get_name() != "headless":
 		get_window().min_size = Vector2i(1280, 720)
 	await get_tree().process_frame
@@ -556,7 +589,7 @@ func _build_ui() -> void:
 	var right_holder := VBoxContainer.new()
 	var bottom_holder := VBoxContainer.new()
 
-	var canvas_frame := PanelContainer.new()
+	canvas_frame = PanelContainer.new()
 	canvas_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	canvas_frame.theme_type_variation = "CanvasFrame"
 	canvas = DesignCanvas.new()
@@ -632,6 +665,14 @@ func _header() -> Control:
 	title.mouse_filter = Control.MOUSE_FILTER_PASS
 	title.add_theme_font_size_override("font_size", 19)
 	h.add_child(title)
+	mode_pill = Button.new()
+	mode_pill.name = "ModePill"
+	mode_pill.theme_type_variation = "SmallButton"
+	mode_pill.focus_mode = Control.FOCUS_NONE
+	mode_pill.custom_minimum_size = Vector2(74, 24)
+	mode_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mode_pill.pressed.connect(func() -> void: set_mode("artisan" if mode == "designer" else "designer"))
+	h.add_child(mode_pill)
 	var gap := Control.new()
 	gap.custom_minimum_size.x = 4
 	h.add_child(gap)
@@ -713,12 +754,8 @@ func _step_bar() -> Control:
 		b.focus_mode = Control.FOCUS_NONE
 		if i == 0:
 			b.button_pressed = true
-		if i > 2:
-			b.disabled = true
-			b.tooltip_text = "%s: coming in a later build" % STEPS[i]
-		else:
-			b.tooltip_text = "Step %d: %s" % [i + 1, STEPS[i]]
-			b.pressed.connect(show_step.bind(i))
+		b.tooltip_text = "Step %d: %s" % [i + 1, STEPS[i]]
+		b.pressed.connect(show_step.bind(i))
 		step_buttons.append(b)
 		bar.add_child(b)
 	return bar
@@ -823,6 +860,13 @@ func _side_panel() -> Control:
 	pattern_card.visible = false
 	v.add_child(pattern_card)
 	v.move_child(pattern_card, 1)
+	layout_card = _layout_card()
+	cut_card = _cut_card()
+	soon_card = _soon_card()
+	for n in [layout_card, cut_card, soon_card]:
+		n.visible = false
+		v.add_child(n)
+		v.move_child(n, 1)
 	return panel
 
 
@@ -1205,6 +1249,8 @@ func ribbon_note(text: String) -> void:
 func ribbon_action(id: String) -> void:
 	match id:
 		"glass_library": show_step(1)
+		"layout": show_step(STEP_LAYOUT)
+		"cut": show_step(STEP_CUT)
 		"export": show_step(2)
 		"erase": canvas.delete_selected()
 		"zoom_fit": canvas.reset_view()
@@ -1309,6 +1355,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	if k == null or not k.pressed or k.echo:
 		return
+	if overlay_active:  # the cut minigame reads Space / 1 / 2 / R / S / K / Enter / Esc itself
+		return
+	if layout_view != null and layout_view.is_visible_in_tree() and not k.ctrl_pressed:
+		return  # drawing hotkeys would act on the hidden design
 	if get_viewport().gui_get_focus_owner() is LineEdit:
 		return
 	if cmdline_on and _cmdline_key(k):
@@ -1811,11 +1861,15 @@ func _write(path: String) -> void:
 
 # ---------- steps: glass and pattern ----------
 
-const STEP_TITLES := ["Design", "Glass", "Print pattern"]
+const STEP_TITLES := ["Design", "Glass", "Print pattern", "Layout", "Cut", "Grind", "Foil", "Solder", "Finish"]
 
 
 func show_step(i: int) -> void:
-	step = clampi(i, 0, 2)
+	i = clampi(i, 0, STEPS.size() - 1)
+	if i >= STEP_CUT and mode != "artisan":
+		ribbon_note("%s is a bench step: switch to Artisan mode (Settings or the mode pill)." % STEPS[i])
+		i = STEP_LAYOUT
+	step = i
 	for j in step_buttons.size():
 		step_buttons[j].set_pressed_no_signal(j == step)
 	side_title.text = STEP_TITLES[step]
@@ -1827,17 +1881,320 @@ func show_step(i: int) -> void:
 		opt_box.visible = false
 	glass_card.visible = step == 1
 	pattern_card.visible = step == 2
+	layout_card.visible = step == STEP_LAYOUT
+	cut_card.visible = step == STEP_CUT
+	soon_card.visible = STEP_SOON.has(step)
 	if step != 1 and canvas.tool == "glass":
 		_pick_tool("select")
 	if ribbon:
-		if step == 1:
+		if step == 1 or step == STEP_LAYOUT or step == STEP_CUT:
 			ribbon.select_tab("glass")
 		elif ribbon.cur_tab == "glass":
 			ribbon.select_tab("home")
+	if step == STEP_LAYOUT:
+		_ensure_layout_view()
+		layout_view.refresh(mode == "designer")  # designer: auto layout for buying; artisan: manual
+		layout_view.show()
+		_layout_info_refresh()
+	elif layout_view != null:
+		layout_view.hide()
 	if step == 1:
 		picker.refresh_usage()
 	elif step == 2:
 		_pat_refresh()
+	elif step == STEP_CUT:
+		cut_refresh()
+	elif STEP_SOON.has(step):
+		soon_icon.text = STEP_SOON[step][0]
+		soon_text.text = "Coming soon: %s minigame\n\n%s" % [STEPS[step], STEP_SOON[step][1]]
+
+
+# ---------- mode: Designer / Artisan ----------
+
+## Designer plans a panel and what glass to buy; Artisan also works it at the bench (Cut and on).
+func set_mode(m: String, persist := true) -> void:
+	if not MODES.has(m):
+		return
+	mode = m
+	if persist:
+		_save_setting("mode", m)
+	var art := mode == "artisan"
+	for i in range(STEP_CUT, step_buttons.size()):
+		var b := step_buttons[i]
+		b.disabled = not art
+		b.modulate.a = 1.0 if art else 0.55
+		b.tooltip_text = "Step %d: %s" % [i + 1, STEPS[i]] if art else "%s: Artisan mode" % STEPS[i]
+	if mode_pill:
+		mode_pill.text = "Artisan" if art else "Designer"
+		mode_pill.tooltip_text = ("Artisan mode: lay out, cut, grind, foil and solder at the bench. Click for Designer."
+			if art else "Designer mode: design, glass, pattern and a buying layout. Click for Artisan.")
+	if ribbon and ribbon.has_method("set_mode"):
+		ribbon.set_mode(mode)
+	if settings_panel and settings_panel.visible and settings_panel.has_method("refresh"):
+		settings_panel.refresh()
+	if step >= STEP_CUT and not art:
+		show_step(STEP_LAYOUT)
+	elif step == STEP_LAYOUT:
+		show_step(STEP_LAYOUT)
+
+
+func _ensure_layout_view() -> void:
+	if layout_view != null:
+		return
+	layout_view = LayoutView.new()
+	layout_view.name = "LayoutView"
+	# Plain clipping holder: the view's minimum width (glass tabs) must not widen the canvas frame
+	# and push the side panel off screen.
+	var holder := Control.new()
+	holder.name = "LayoutHolder"
+	holder.clip_contents = true
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas_frame.add_child(holder)
+	layout_view.visible = false
+	holder.add_child(layout_view)
+	layout_view.visibility_changed.connect(func() -> void: holder.visible = layout_view.visible)
+	layout_view.setup(canvas, library)
+	layout_view.close_requested.connect(func() -> void: show_step(0))
+	layout_view.layout_changed.connect(_layout_info_refresh)
+
+
+func _layout_card() -> Control:
+	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	card.add_child(box)
+	layout_info = Label.new()
+	layout_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(layout_info)
+	var b := Button.new()
+	b.text = "Back to design"
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(show_step.bind(0))
+	box.add_child(b)
+	return card
+
+
+func _layout_info_refresh() -> void:
+	if layout_info == null or layout_view == null:
+		return
+	var lay := layout_view.layout()
+	var n_sheets := 0
+	var n_pl := 0
+	for g in lay:
+		n_sheets += (lay[g] as Array).size()
+		for sh in lay[g]:
+			n_pl += (sh.placements as Array).size()
+	var t := ("Designer: an automatic layout to plan what to buy. Sheets %d, pieces placed %d."
+		% [n_sheets, n_pl]) if mode == "designer" else ("Artisan: drag pieces from the tray onto the sheets (R rotates). "
+		+ "Sheets %d, pieces placed %d. Then go to Cut." % [n_sheets, n_pl])
+	var st: Dictionary = layout_view.stats()
+	var cost := 0.0
+	var used := 0.0
+	var area := 0.0
+	for g in st:
+		cost += float(st[g].get("cost", 0.0))
+		used += float(st[g].get("used_area", 0.0))
+		area += float(st[g].get("sheet_area", 0.0))
+	if area > 0.0:
+		t += "\nGlass to buy: about $%.2f\nWaste: %d%%" % [cost, roundi(100.0 * (1.0 - used / area))]
+	if canvas.pieces.size() > 0 and canvas.project.glass_assignments.is_empty():
+		t = "No glass assigned yet: pick glass in step 2 first."
+	layout_info.text = t
+
+
+# ---------- Cut step: queue + minigame ----------
+
+func _cut_card() -> Control:
+	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	card.add_child(box)
+	cut_progress = Label.new()
+	cut_progress.add_theme_font_size_override("font_size", 16)
+	box.add_child(cut_progress)
+	var hint := Label.new()
+	hint.theme_type_variation = "DimLabel"
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.text = "Click a piece to score and break it out of its sheet."
+	box.add_child(hint)
+	cut_list = VBoxContainer.new()
+	cut_list.add_theme_constant_override("separation", 3)
+	box.add_child(cut_list)
+	return card
+
+
+## Placed pieces in cut order: [{index, number, glass_id, poly, sheet_rect, sheet}].
+func cut_queue() -> Array:
+	var out: Array = []
+	_ensure_layout_view()
+	layout_view.refresh(false)
+	var lay := layout_view.layout()
+	for g in lay:
+		var sheets: Array = lay[g]
+		for si in sheets.size():
+			var sh = sheets[si]
+			var sz: Vector2 = sh.size if "size" in sh else SheetLayout.DEFAULT_SIZE
+			for pl in sh.placements:
+				var idx := int(pl.index)
+				var num := idx + 1
+				if idx < layout_view.numbers.size():
+					num = int(layout_view.numbers[idx])
+				out.append({"index": idx, "number": num, "glass_id": g, "poly": pl.poly_world,
+					"sheet_rect": Rect2(Vector2.ZERO, sz), "sheet": si})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.number < b.number)
+	return out
+
+
+func cut_refresh() -> void:
+	if cut_list == null:
+		return
+	for c in cut_list.get_children():
+		cut_list.remove_child(c)
+		c.queue_free()
+	var q := cut_queue()
+	var done := 0
+	for it in q:
+		var res: Dictionary = cut_results.get(it.index, {})
+		if not res.is_empty() and not bool(res.get("cracked", false)):
+			done += 1
+		cut_list.add_child(_cut_row(it, res))
+	var unplaced := 0
+	for g in layout_view._by_glass:
+		unplaced += (layout_view._by_glass[g] as Array).size()
+	unplaced -= q.size()
+	cut_progress.text = "%d / %d cut" % [done, q.size()]
+	if q.is_empty():
+		var l := Label.new()
+		l.theme_type_variation = "DimLabel"
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.text = "Nothing to cut yet: assign glass, then place pieces in Layout."
+		cut_list.add_child(l)
+	elif unplaced > 0:
+		var l2 := Label.new()
+		l2.theme_type_variation = "DimLabel"
+		l2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l2.text = "%d more piece(s) are still in the Layout tray." % unplaced
+		cut_list.add_child(l2)
+
+
+func _cut_row(it: Dictionary, res: Dictionary) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var sw := ColorRect.new()
+	sw.custom_minimum_size = Vector2(18, 18)
+	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sw.color = layout_view.glass_color(it.glass_id)
+	sw.tooltip_text = layout_view.glass_name(it.glass_id)
+	sw.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.add_child(sw)
+	var b := Button.new()
+	b.theme_type_variation = "SmallButton"
+	b.focus_mode = Control.FOCUS_NONE
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.clip_text = true
+	var gname := layout_view.glass_name(it.glass_id)
+	b.text = "#%d  %s" % [it.number, gname]
+	b.tooltip_text = "Cut piece %d from %s (sheet %d)" % [it.number, gname, int(it.sheet) + 1]
+	b.pressed.connect(cut_piece_start.bind(int(it.index)))
+	row.add_child(b)
+	var tag := Label.new()
+	tag.custom_minimum_size.x = 34
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row.add_child(tag)
+	if res.is_empty():
+		tag.text = "-"
+		tag.theme_type_variation = "DimLabel"
+	elif bool(res.get("cracked", false)):
+		tag.text = "✗"
+		tag.tooltip_text = "Cracked"
+		tag.add_theme_color_override("font_color", Color("e5484d"))
+		b.text = "#%d  Recut" % it.number
+		b.tooltip_text = "Piece %d cracked: cut it again" % it.number
+		var k := Button.new()
+		k.theme_type_variation = "SmallButton"
+		k.focus_mode = Control.FOCUS_NONE
+		k.text = "Kintsugi"
+		k.tooltip_text = "Repair with gold seams (coming soon)"
+		k.pressed.connect(func() -> void: ribbon_note("Kintsugi repair: coming soon"))
+		row.add_child(k)
+	else:
+		tag.text = String(res.get("grade", "?"))
+		tag.tooltip_text = "Grade %s, score %d / 100" % [tag.text, roundi(float(res.get("total", 0)))]
+		tag.add_theme_color_override("font_color", ACCENT)
+	row.set_meta("piece", int(it.index))
+	return row
+
+
+## Opens the score-and-break minigame for one placed piece.
+func cut_piece_start(index: int) -> CutMinigame:
+	if cut_game != null:
+		return cut_game
+	var it: Dictionary = {}
+	for q in cut_queue():
+		if int(q.index) == index:
+			it = q
+	if it.is_empty():
+		return null
+	var info := canvas.glass_info(it.glass_id) if canvas.has_method("glass_info") else {}
+	var g := (load(CUT_SCENE) as PackedScene).instantiate() as CutMinigame
+	g.autostart_demo = false
+	add_child(g)
+	cut_game = g
+	cut_piece = index
+	overlay_active = true
+	g.start(it.poly, {
+		"name": layout_view.glass_name(it.glass_id),
+		"color": layout_view.glass_color(it.glass_id),
+		"texture": String(info.get("texture", "smooth")),
+		"grain_deg": 0.0,  # pieces sit on the sheet with their grain along +X already
+		"piece_label": str(it.number),
+		"sheet_rect": it.sheet_rect,
+	})
+	g.finished.connect(_on_cut_result)
+	g.blowout.connect(_on_cut_result)
+	g.dismissed.connect(func(_r: Dictionary) -> void: cut_close())
+	g.cancelled.connect(cut_close)
+	g.kintsugi_requested.connect(func(_r: Dictionary) -> void: ribbon_note("Kintsugi repair: coming soon"))
+	return g
+
+
+func _on_cut_result(r: Dictionary) -> void:
+	if cut_piece < 0:
+		return
+	cut_results[cut_piece] = {"grade": String(r.get("grade", "?")), "total": float(r.get("total", 0.0)),
+		"cracked": bool(r.get("cracked", false))}
+	cut_refresh()
+
+
+func cut_close() -> void:
+	if cut_game != null:
+		cut_game.hide()  # freed at frame end: it may still be inside its own input handler
+		cut_game.queue_free()
+	cut_game = null
+	cut_piece = -1
+	overlay_active = false
+	if step == STEP_CUT:
+		cut_refresh()
+
+
+func _soon_card() -> Control:
+	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	card.add_child(box)
+	soon_icon = Label.new()
+	soon_icon.add_theme_font_size_override("font_size", 56)
+	soon_icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	soon_icon.add_theme_color_override("font_color", ACCENT)
+	box.add_child(soon_icon)
+	soon_text = Label.new()
+	soon_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(soon_text)
+	return card
 
 
 func _pattern_card() -> Control:
