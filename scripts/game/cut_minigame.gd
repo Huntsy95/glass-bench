@@ -472,6 +472,7 @@ func _snap() -> void:
 	var sc := current_break_score()
 	var q := tension
 	var prob := ScoreLine.blowout_probability(break_factors(sc, q))
+	prob = clampf(prob * (1.0 + float(glass.get("risk", 0.0))), 0.0, 1.0)  # CutSafety risk from the job
 	var blew := ScoreLine.roll_blowout(prob, rng)
 	breaks.append({"score": break_queue[bi], "q": q, "prob": prob, "clean": not blew, "tool": tool})
 	sc["broken"] = true

@@ -77,6 +77,7 @@ const TABS := [
 			{"id": "axes", "name": "Origin and axes", "key": "X", "kind": "view", "glyph": "+"},
 			{"id": "fill", "name": "Piece fill", "key": "F6", "kind": "view", "glyph": "■"},
 			{"id": "photo_insert", "name": "Insert photo", "tip": "Insert a photo to trace over (PHOTO). Hide or show it with H", "kind": "action", "icon": "photo", "glyph": "▨"},
+			{"id": "gallery", "name": "Gallery", "tip": "Preview the finished panel in light: time of day, god rays, patina (GALLERY)", "kind": "action", "icon": "gallery", "glyph": "▩"},
 		]},
 	]},
 	{"id": "glass", "name": "Glass", "panels": [

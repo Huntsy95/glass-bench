@@ -18,6 +18,7 @@ const STEP_CUT := 4  ## Cut and every step after it are Artisan-only (bench work
 const STEP_FINISH := 8  ## ...except Finish, which Designer mode opens for hardware design only.
 const MODES := ["designer", "artisan"]
 const CUT_SCENE := "res://scenes/game/cut_minigame.tscn"
+const GALLERY_SCENE := "res://scenes/gallery/gallery_view.tscn"
 ## Grind / Foil / Solder / Finish placeholders: [icon glyph, what the minigame will be].
 const STEP_SOON := {
 	5: ["◎", "Grind every edge smooth on the grinder: keep the piece on the pattern line, don't over-grind, watch the water."],
@@ -196,7 +197,10 @@ var cut_card: Control
 var cut_list: VBoxContainer
 var cut_progress: Label
 var cut_game: CutMinigame
+var gallery: GalleryView  ## full-window preview render, null when closed
 var cut_piece := -1
+var cut_done_box: VBoxContainer  ## "Job complete" card contents (Cut step)
+var cut_summary := {}  ## last JobSummary + Accolades.evaluate shown on the Job complete card
 ## Cut results per piece index: {grade, total, cracked}. In memory only for now: ProjectData has no
 ## free-form field, so they are not saved with the project file.
 var cut_results := {}
@@ -696,6 +700,10 @@ func _header() -> Control:
 		file_buttons[item[0]] = b
 		h.add_child(b)
 	h.add_child(VSeparator.new())
+	var gal_b := icon_button("gallery", "\u25a9", "Gallery: see the finished panel in light, time of day, god rays (GALLERY)")
+	gal_b.name = "HeaderGallery"
+	gal_b.pressed.connect(open_gallery)
+	h.add_child(gal_b)
 	var help_b := icon_button("keyboard", "F1", "Keyboard controls (F1)")
 	help_b.name = "HeaderHelp"
 	help_b.pressed.connect(open_controls)
@@ -1268,6 +1276,7 @@ func ribbon_action(id: String) -> void:
 		"erase": canvas.delete_selected()
 		"zoom_fit": canvas.reset_view()
 		"photo_insert": _on_photo_insert()
+		"gallery": open_gallery()
 		"grid": _set_grid(last_grid if canvas.grid_mode == "off" else "off")
 		"axes":
 			canvas.show_axes = not canvas.show_axes
@@ -1708,6 +1717,7 @@ func run_command(text: String) -> bool:
 			_sync_status_bar()
 			_cmd_log("Cursor readout %s." % ("on" if canvas.show_hud else "off"))
 		"photo": _on_photo_insert()
+		"gallery": open_gallery()
 		"safety":
 			canvas.set_show_safety(not canvas.show_safety)
 			_cmd_log("Cut safety markers %s." % ("on" if canvas.show_safety else "off"))
@@ -2212,6 +2222,18 @@ func _layout_info_refresh() -> void:
 		area += float(st[g].get("sheet_area", 0.0))
 	if area > 0.0:
 		t += "\nGlass to buy: about $%.2f\nWaste: %d%%" % [cost, roundi(100.0 * (1.0 - used / area))]
+	if mode == "artisan":
+		var risky: Array = []
+		for i in canvas.pieces.size():
+			var rk := CutSafety.risk(canvas.safety_issues, i)
+			if rk > 0.0:
+				var num := int(layout_view.numbers[i]) if i < layout_view.numbers.size() else i + 1
+				risky.append([rk, num])
+		risky.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+		if not risky.is_empty():
+			t += "\nRiskiest cuts:"
+			for k in mini(3, risky.size()):
+				t += "\n  #%d  risk %d%%" % [risky[k][1], roundi(100.0 * risky[k][0])]
 	if canvas.pieces.size() > 0 and canvas.project.glass_assignments.is_empty():
 		t = "No glass assigned yet: pick glass in step 2 first."
 	layout_info.text = t
@@ -2236,6 +2258,9 @@ func _cut_card() -> Control:
 	cut_list = VBoxContainer.new()
 	cut_list.add_theme_constant_override("separation", 3)
 	box.add_child(cut_list)
+	cut_done_box = VBoxContainer.new()
+	cut_done_box.add_theme_constant_override("separation", 6)
+	box.add_child(cut_done_box)
 	return card
 
 
@@ -2274,6 +2299,7 @@ func cut_refresh() -> void:
 		if not res.is_empty() and not bool(res.get("cracked", false)):
 			done += 1
 		cut_list.add_child(_cut_row(it, res))
+	_cut_done_refresh(q, done)
 	var unplaced := 0
 	for g in layout_view._by_glass:
 		unplaced += (layout_view._by_glass[g] as Array).size()
@@ -2359,7 +2385,11 @@ func cut_piece_start(index: int) -> CutMinigame:
 	cut_game = g
 	cut_piece = index
 	overlay_active = true
+	var risk := 0.0
+	if mode == "artisan":
+		risk = CutSafety.risk(canvas.safety_issues, index)
 	g.start(it.poly, {
+		"risk": risk,
 		"name": layout_view.glass_name(it.glass_id),
 		"color": layout_view.glass_color(it.glass_id),
 		"texture": String(info.get("texture", "smooth")),
@@ -2378,9 +2408,49 @@ func cut_piece_start(index: int) -> CutMinigame:
 func _on_cut_result(r: Dictionary) -> void:
 	if cut_piece < 0:
 		return
+	var prev: Dictionary = cut_results.get(cut_piece, {})
+	var recuts := int(prev.get("recuts", 0)) + (1 if bool(prev.get("cracked", false)) else 0)
 	cut_results[cut_piece] = {"grade": String(r.get("grade", "?")), "total": float(r.get("total", 0.0)),
-		"cracked": bool(r.get("cracked", false))}
+		"accuracy": float(r.get("accuracy", 0.0)), "perfect": bool(r.get("perfect", false)),
+		"cracked": bool(r.get("cracked", false)), "time": float(r.get("time", 0.0)),
+		"relief_missed": 1 if bool(r.get("relief_needed", false)) and not bool(r.get("relief_ok", true)) else 0,
+		"recuts": recuts}
 	cut_refresh()
+
+
+## Job complete card: shown once every placed piece has a finished (uncracked) result.
+func _cut_done_refresh(q: Array, done: int) -> void:
+	for c in cut_done_box.get_children():
+		cut_done_box.remove_child(c)
+		c.queue_free()
+	cut_summary = {}
+	if q.is_empty() or done < q.size():
+		return
+	var js := JobSummary.build(layout_view.layout(), layout_view.stats(), cut_results, canvas.safety_issues)
+	var ev := Accolades.evaluate(js)
+	cut_summary = {"summary": js, "eval": ev}
+	var t := Label.new()
+	t.text = "Job complete"
+	t.add_theme_font_size_override("font_size", 16)
+	cut_done_box.add_child(t)
+	var counts := {}
+	for p in js.pieces:
+		counts[p.grade] = int(counts.get(p.grade, 0)) + 1
+	var parts: Array = []
+	for gr in ["S", "A", "B", "C"]:
+		if counts.has(gr):
+			parts.append("%d x %s" % [counts[gr], gr])
+	var l := Label.new()
+	l.theme_type_variation = "DimLabel"
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.text = "Grades: %s\nTime %ds, recuts %d, ribbon multiplier x%.2f" % [", ".join(parts), roundi(js.total_time), js.recuts, ev.multiplier]
+	cut_done_box.add_child(l)
+	cut_done_box.add_child(Accolades.ribbon_card(ev.earned))
+	var b := Button.new()
+	b.text = "Finish"
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(show_step.bind(STEP_FINISH))
+	cut_done_box.add_child(b)
 
 
 func cut_close() -> void:
@@ -2557,3 +2627,19 @@ func export_pattern(path: String, fmt: String) -> int:
 		_set_status("Saved %d page%s to %s" % [count, "" if count == 1 else "s", path.get_base_dir() if fmt == "svg" and count > 1 else path])
 		_cmd_log(status.text)
 	return count
+
+
+## Full-window Gallery preview of the finished panel (time of day, god rays, patina). Esc closes.
+func open_gallery() -> GalleryView:
+	if gallery != null:
+		return gallery
+	canvas.refresh_pieces()
+	gallery = (load(GALLERY_SCENE) as PackedScene).instantiate() as GalleryView
+	gallery.setup(canvas)
+	add_child(gallery)
+	overlay_active = true
+	gallery.closed.connect(func() -> void:
+		gallery = null
+		overlay_active = cut_game != null)
+	_cmd_log("Gallery: drag the time of day, toggle god rays, Snapshot saves a PNG. Esc closes.")
+	return gallery
