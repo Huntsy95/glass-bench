@@ -8,11 +8,14 @@ extends Control
 signal status_changed(text: String)
 signal shapes_changed
 signal tool_changed(tool: String)
+signal cursor_moved(p_in: Vector2, from_pt: Variant)
+signal option_changed(key: String, value: float)  ## typed offset distance / polar count
 
 const Trim := preload("res://scripts/modify/trim.gd")
 const Transform := preload("res://scripts/modify/transform.gd")
 const Pieces := preload("res://scripts/pieces.gd")
 const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset"]
+const Coord := preload("res://scripts/coord_input.gd")
 const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar"]
 
 const PX_PER_IN := 48.0
@@ -81,6 +84,7 @@ var _mod_shape := -1  # offset tool: shape waiting for its side click
 var _undo: Array = []
 var _redo: Array = []
 var _font: Font
+var _buf := ""  # typed-input buffer
 
 
 func _init() -> void:
@@ -221,6 +225,7 @@ func _snap_polar(p: Vector2) -> Vector2:
 
 func set_tool(t: String) -> void:
 	tool = t
+	_buf = ""
 	_clicks.clear()
 	_press = {}
 	_mod_shape = -1
@@ -303,6 +308,7 @@ func redo() -> void:
 
 ## Esc: drop the half-drawn shape and go back to the glass cutter.
 func cancel() -> void:
+	_buf = ""
 	_clicks.clear()
 	_press = {}
 	_mod_shape = -1
@@ -432,14 +438,15 @@ func _selected_shapes() -> Array[Dictionary]:
 
 
 ## One canvas click in inches (what _gui_input does for non-select tools). Snaps itself.
-func click_at(p_in: Vector2, shift := false) -> void:
+## With exact = true (typed input) the point is used as is: no snap, no ortho.
+func click_at(p_in: Vector2, shift := false, exact := false) -> void:
 	if tool == "select":
 		return
 	if tool in MODIFY_TOOLS:
-		_modify_click(p_in, shift)
+		_modify_click(p_in, shift, exact)
 	else:
-		var p := snap(p_in)
-		if tool == "line" and _clicks.size() == 1:
+		var p := p_in if exact else snap(p_in)
+		if tool == "line" and _clicks.size() == 1 and not exact:
 			p = _ortho_point(p)
 		_draw_click(p)
 
@@ -452,7 +459,7 @@ func _append_shapes(list: Array[Dictionary]) -> Array[int]:
 	return idx
 
 
-func _modify_click(raw: Vector2, shift: bool) -> void:
+func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
 	match tool:
 		"trim":
 			var i := pick(raw)
@@ -473,22 +480,22 @@ func _modify_click(raw: Vector2, shift: bool) -> void:
 			if _mod_shape < 0:
 				_mod_shape = pick(raw)
 			else:
-				var res := Transform.offset(project.shapes[_mod_shape], offset_dist, snap(raw))
+				var res := Transform.offset(project.shapes[_mod_shape], offset_dist, raw if exact else snap(raw))
 				if not res.is_empty():
 					_push_undo()
 					_append_shapes(res)
 					shapes_changed.emit()
 				_mod_shape = -1
 		"mirror", "rotate", "array":
-			var p := snap(raw)
-			if _clicks.size() == 1:
+			var p := raw if exact else snap(raw)
+			if _clicks.size() == 1 and not exact:
 				p = _ortho_point(p) if tool != "rotate" else p
 			_clicks.append(p)
 			if _clicks.size() == 2:
 				_finish_two_point(_clicks[0], _clicks[1])
 				_clicks.clear()
 		"polar":
-			var c := snap(raw)
+			var c := raw if exact else snap(raw)
 			var src := _selected_shapes()
 			var copies := Transform.polar_array(src, c, polar_count)
 			if not copies.is_empty():
@@ -679,6 +686,7 @@ func _gui_input(event: InputEvent) -> void:
 				_hover_shape = pick(_hover_raw)
 			if tool == "line" and _clicks.size() == 1:
 				_hover = _ortho_point(_hover)
+		cursor_moved.emit(_hover, _last_point())
 		queue_redraw()
 
 
@@ -760,6 +768,7 @@ func _draw() -> void:
 	if show_axes:
 		_draw_axes()
 	_draw_snap_marker()
+	_draw_input_box()
 
 
 func _draw_shape(sh: Dictionary, color: Color, width: float) -> void:
@@ -891,3 +900,116 @@ func _arrow(a: Vector2, b: Vector2, color: Color) -> void:
 	var n := Vector2(-dir.y, dir.x)
 	var tip := b + dir * 10.0
 	draw_colored_polygon(PackedVector2Array([tip, b + n * 6.0, b - n * 6.0]), color)
+
+
+# ---------- typed input ----------
+
+const INPUT_START := "0123456789.-@("
+const INPUT_CHARS := "0123456789.,<@-+*/()^\" "
+
+
+## Last picked point of the running tool, or null.
+func _last_point() -> Variant:
+	if tool == "select" or _clicks.is_empty():
+		return null
+	return _clicks[_clicks.size() - 1]
+
+
+func input_buffer() -> String:
+	return _buf
+
+
+## Test/helper: put text straight into the buffer.
+func set_input_buffer(t: String) -> void:
+	_buf = t
+	queue_redraw()
+
+
+func wants_key(event: InputEvent) -> bool:
+	var k := event as InputEventKey
+	if k == null or not k.pressed or tool == "select" or k.ctrl_pressed or k.alt_pressed or k.meta_pressed:
+		return false
+	if _buf != "":
+		return true
+	return k.unicode > 0 and INPUT_START.find(char(k.unicode)) >= 0
+
+
+## Feed one key press to the input buffer. Returns true when consumed.
+func handle_key(event: InputEvent) -> bool:
+	if not wants_key(event):
+		return false
+	var k := event as InputEventKey
+	if k.echo and k.keycode not in [KEY_BACKSPACE]:
+		return true
+	match k.keycode:
+		KEY_BACKSPACE:
+			_buf = _buf.substr(0, _buf.length() - 1)
+		KEY_ESCAPE:
+			_buf = ""
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+			commit_input()
+		_:
+			if k.unicode > 0 and INPUT_CHARS.find(char(k.unicode)) >= 0 and char(k.unicode) != " ":
+				_buf += char(k.unicode)
+	queue_redraw()
+	return true
+
+
+## Commit the buffer as if the typed point had been clicked (no snapping).
+func commit_input() -> bool:
+	var text := _buf.strip_edges()
+	if text == "":
+		_buf = ""
+		return false
+	var last: Variant = _last_point()
+	var plain: Variant = null
+	if text.find(",") < 0 and text.find("<") < 0 and not text.begins_with("@"):
+		plain = Coord.eval_number(text)
+	if plain != null and tool == "offset":
+		offset_dist = maxf(float(plain), 0.001)
+		option_changed.emit("offset_dist", offset_dist)
+		_buf = ""
+		status_changed.emit("Offset distance %s in." % String.num(offset_dist, 4))
+		queue_redraw()
+		return true
+	if plain != null and tool == "polar":
+		polar_count = clampi(int(round(float(plain))), 2, 72)
+		option_changed.emit("polar_count", float(polar_count))
+		_buf = ""
+		status_changed.emit(_tool_hint())
+		queue_redraw()
+		return true
+	var pt: Variant = Coord.parse_point(text, last, _hover)
+	if pt == null:
+		status_changed.emit("Could not read \u201c%s\u201d. Try x,y  @dx,dy  @len<angle  or a length like 12*2" % _buf)
+		queue_redraw()
+		return false
+	_buf = ""
+	click_at(pt, false, true)
+	_hover = pt
+	cursor_moved.emit(pt, _last_point())
+	queue_redraw()
+	return true
+
+
+func _draw_input_box() -> void:
+	if _buf == "" or _font == null:
+		return
+	var fs := 15
+	var pt: Variant = Coord.parse_point(_buf, _last_point(), _hover)
+	if pt is Vector2:
+		var c := to_screen(pt)
+		draw_arc(c, 7.0, 0.0, TAU, 24, C_PREVIEW, 2.0)
+		draw_circle(c, 2.0, C_PREVIEW)
+	var text := "\u25b8 " + _buf + "\u2588"
+	var tw := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	var pos := to_screen(_hover) + Vector2(18, 26)
+	var box := Rect2(pos - Vector2(8, tw.y * 0.5 + 4), Vector2(tw.x + 16, tw.y + 8))
+	if box.end.x > size.x - 4:
+		box.position.x = size.x - 4 - box.size.x
+	if box.end.y > size.y - 4:
+		box.position.y = size.y - 4 - box.size.y
+	draw_rect(Rect2(box.position + Vector2(2, 2), box.size), C_PAPER_SHADOW)
+	draw_rect(box, Color(C_INK, 0.94))
+	draw_rect(box, C_PREVIEW, false, 1.5)
+	draw_string(_font, box.position + Vector2(8, 4 + _font.get_ascent(fs)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, C_PAPER if pt != null else C_SELECT)

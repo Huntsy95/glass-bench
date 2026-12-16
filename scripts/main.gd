@@ -37,7 +37,7 @@ var FRAME_COLOR := Color("23262d")
 var STATUS_COLOR := Color("161a22")
 const Themes := preload("res://scripts/themes.gd")
 const SETTINGS_PATH := "user://settings.cfg"
-const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nF1 all controls"
+const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nF1 all controls"
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
 Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
@@ -48,6 +48,12 @@ Drag a selected shape to move it. Drag a white handle to reshape.
 [b]Drawing[/b]  (tools stay on until Esc)
 V cutter (select) · L line · A arc (start, end, point on arc) · C circle · B box
 Right click ends a chain of lines.
+
+[b]Typed input[/b]  (any drawing or modify tool; type, then Enter or Space)
+3,4 exact point · @2,1 relative to the last point · @12*2<45 length and angle (degrees, counter-clockwise from right)
+12*2 a distance toward the cursor (circle: radius, offset: distance, polar: copies)
+Math works: + - * / ( ) and fractions like 3/8 or 1 1/2. Typed points skip snapping.
+Backspace edits · Esc clears the text first, then Esc again leaves the tool
 
 [b]Modify[/b]  (select first for Mirror, Rotate, Array, Polar)
 T trim: click the part to cut away. Shift+click extends a line to the next edge.
@@ -70,6 +76,7 @@ Ctrl+S save · Ctrl+O open · Delete or Backspace removes the selection"""
 
 var canvas: DesignCanvas
 var status: Label
+var cursor_label: Label
 var shape_count: Label
 var sb_buttons := {}
 var grid_menu: PopupMenu
@@ -102,6 +109,8 @@ func _ready() -> void:
 	_build_ui()
 	canvas.status_changed.connect(func(t: String) -> void: status.text = t)
 	canvas.shapes_changed.connect(_refresh_counts)
+	canvas.cursor_moved.connect(_on_cursor_moved)
+	canvas.option_changed.connect(_on_option_changed)
 	canvas.tool_changed.connect(_on_tool_changed)
 	canvas.apply_theme(Themes.get_theme(theme_id))
 	_sync_theme_option()
@@ -529,6 +538,21 @@ func _opt_row(fields: Array) -> Control:
 	return g
 
 
+func _on_cursor_moved(p: Vector2, from_pt: Variant) -> void:
+	var t := "X %.3f  Y %.3f" % [p.x, p.y]
+	if from_pt is Vector2:
+		var d: Vector2 = p - from_pt
+		var ang := fposmod(rad_to_deg(d.angle()), 360.0)
+		t += "  L %.3f  \u2220 %d\u00b0" % [d.length(), int(round(ang)) % 360]
+	cursor_label.text = t
+
+
+func _on_option_changed(key: String, value: float) -> void:
+	var row := "offset" if key == "offset_dist" else "polar"
+	if opt_rows.has(row):
+		((opt_rows[row] as Control).get_child(1) as SpinBox).set_value_no_signal(value)
+
+
 func _on_tool_changed(t: String) -> void:
 	if tool_buttons.has(t):
 		tool_buttons[t].button_pressed = true
@@ -576,6 +600,13 @@ func _status_bar() -> Control:
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status.clip_text = true
 	row.add_child(status)
+	cursor_label = Label.new()
+	cursor_label.theme_type_variation = "DimLabel"
+	cursor_label.custom_minimum_size.x = 400
+	cursor_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	cursor_label.clip_text = true
+	cursor_label.text = "X 0.000  Y 0.000"
+	row.add_child(cursor_label)
 
 	_sb_toggle(row, "grid", "GRID", "Grid display (F7, G cycles style)", true, func(on: bool) -> void: _set_grid(last_grid if on else "off"))
 	grid_menu = _sb_arrow(row, "Grid style and step")
@@ -649,6 +680,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if k == null or not k.pressed or k.echo:
 		return
 	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	if canvas.wants_key(k):
+		canvas.handle_key(k)
+		get_viewport().set_input_as_handled()
 		return
 	var handled := true
 	if k.ctrl_pressed:
