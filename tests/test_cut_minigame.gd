@@ -15,6 +15,10 @@ func _init() -> void:
 	_test_perfect_run()
 	_test_sloppy_run()
 	_test_skipped_relief_blowout()
+	_test_gauge_states()
+	_test_slower_pressure()
+	_test_slower_pliers()
+	_test_gauge_placement()
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)
 
@@ -239,4 +243,128 @@ func _test_skipped_relief_blowout() -> void:
 	g.relief_used = true
 	var p_relief := ScoreLine.blowout_probability(g.break_factors(conc, 1.0, ScoreLine.TOOL_GROZING))
 	check(p_skip > p_relief + 0.2, "in-game risk: skipped relief %.2f vs relief %.2f" % [p_skip, p_relief])
+	g.free()
+
+
+## Values before the "too fast to balance" feedback pass, kept here to prove the new tuning is slower.
+const OLD_RATES := {
+	"apprentice": {"rise": 1.3, "decay": 0.8, "drift": 0.04},
+	"artisan": {"rise": 1.5, "decay": 0.95, "drift": 0.075},
+	"master": {"rise": 1.7, "decay": 1.1, "drift": 0.1},
+}
+const OLD_DRIFT_FREQ := [1.25, 3.3]
+const OLD_TENSION_BASE := 2.4
+const OLD_TENSION_ACCEL := 1.1
+const OLD_PEAK_ZONE := 0.9
+
+
+func _test_gauge_states() -> void:
+	var lo := 0.45
+	var hi := 0.65
+	var light := ScoreLine.gauge_state(0.3, lo, hi)
+	check(int(light["bars"]) == ScoreLine.GAUGE_RED and int(light["dir"]) == 1, "too light: 1 red bar, chevron says press harder")
+	var heavy := ScoreLine.gauge_state(0.8, lo, hi)
+	check(int(heavy["bars"]) == ScoreLine.GAUGE_RED and int(heavy["dir"]) == -1, "too heavy: 1 red bar, chevron says ease off")
+	var mid := ScoreLine.gauge_state(0.55, lo, hi)
+	check(int(mid["bars"]) == ScoreLine.GAUGE_GREEN and int(mid["dir"]) == 0, "band centre: 3 green bars, no chevron")
+	var near_lo := ScoreLine.gauge_state(0.46, lo, hi)
+	check(int(near_lo["bars"]) == ScoreLine.GAUGE_YELLOW and int(near_lo["dir"]) == 1, "just inside the light edge: 2 yellow bars")
+	var near_hi := ScoreLine.gauge_state(0.64, lo, hi)
+	check(int(near_hi["bars"]) == ScoreLine.GAUGE_YELLOW and int(near_hi["dir"]) == -1, "just inside the crush edge: 2 yellow bars")
+	check(int(ScoreLine.gauge_state(lo, lo, hi)["bars"]) == ScoreLine.GAUGE_YELLOW, "exactly on the edge counts as in-band (yellow)")
+	# agrees with the scoring state: red exactly when the sample would skip or crush
+	var agree := true
+	for k in 101:
+		var pr := k / 100.0
+		var red := int(ScoreLine.gauge_state(pr, lo, hi)["bars"]) == ScoreLine.GAUGE_RED
+		if red != (ScoreLine.pressure_state(pr, lo, hi) != ScoreLine.ST_OK):
+			agree = false
+	check(agree, "gauge red matches skip/crush pressure states across 0..1")
+	var g := CutMinigame.new()
+	g.autostart_demo = false
+	g.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())
+	check(g.gauge_enabled, "cursor gauge on by default")
+	g.pressure = g.band_center
+	check(int(g.gauge()["bars"]) == ScoreLine.GAUGE_GREEN, "in-game gauge green at band centre")
+	g.pressure = g.band_high() + 0.05
+	check(int(g.gauge()["dir"]) == -1, "in-game gauge says ease off when crushing")
+	g.set_gauge_enabled(false, false)
+	check(not g.gauge_enabled, "gauge can be hidden")
+	g.free()
+
+
+func _test_slower_pressure() -> void:
+	var order := ["apprentice", "artisan", "master"]
+	for id in order:
+		var c: Dictionary = CutMinigame.DIFFICULTY[id]
+		var o: Dictionary = OLD_RATES[id]
+		var rise_cut := 1.0 - float(c["rise"]) / float(o["rise"])
+		var decay_cut := 1.0 - float(c["decay"]) / float(o["decay"])
+		check(rise_cut >= 0.3 and rise_cut <= 0.5, "%s rise slowed %d%% (%.2f -> %.2f)" % [id, roundi(rise_cut * 100), o["rise"], c["rise"]])
+		check(decay_cut >= 0.3 and decay_cut <= 0.5, "%s decay slowed %d%% (%.2f -> %.2f)" % [id, roundi(decay_cut * 100), o["decay"], c["decay"]])
+		check(float(c["drift"]) < float(o["drift"]), "%s band drift softened" % id)
+	check(CutMinigame.DRIFT_FREQ_SLOW < OLD_DRIFT_FREQ[0] and CutMinigame.DRIFT_FREQ_FAST < OLD_DRIFT_FREQ[1], "band wanders slower")
+	for i in order.size() - 1:
+		var a: Dictionary = CutMinigame.DIFFICULTY[order[i]]
+		var b: Dictionary = CutMinigame.DIFFICULTY[order[i + 1]]
+		check(float(b["rise"]) > float(a["rise"]) and float(b["decay"]) > float(a["decay"]) and float(b["drift"]) > float(a["drift"]) and float(b["band"]) < float(a["band"]),
+			"%s still harder than %s" % [order[i + 1], order[i]])
+	# simulated: holding from empty takes longer to cross the meter than before
+	var g := CutMinigame.new()
+	g.autostart_demo = false
+	g.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())
+	g.choose_relief(true)
+	g.cutter_press(g.cutter_anchor())
+	g.pressure = 0.0
+	g.set_pressure_held(true)
+	g.step(0.5)
+	check(absf(g.pressure - 0.5 * float(g.cfg["rise"])) < 1e-4, "pressure climbs at cfg rise (%.3f after 0.5 s)" % g.pressure)
+	check(g.pressure < 0.5 * float(OLD_RATES["artisan"]["rise"]), "artisan climbs slower than the old tuning")
+	g.free()
+
+
+func _test_slower_pliers() -> void:
+	var cut_base := 1.0 - CutMinigame.TENSION_BASE / OLD_TENSION_BASE
+	var cut_accel := 1.0 - CutMinigame.TENSION_ACCEL / OLD_TENSION_ACCEL
+	check(cut_base >= 0.4 and cut_base <= 0.5, "pliers slider base speed slowed %d%% (%.2f -> %.2f)" % [roundi(cut_base * 100), OLD_TENSION_BASE, CutMinigame.TENSION_BASE])
+	check(cut_accel >= 0.4 and cut_accel <= 0.5, "pliers slider acceleration slowed %d%%" % roundi(cut_accel * 100))
+	check(CutMinigame.PEAK_ZONE < OLD_PEAK_ZONE and CutMinigame.PEAK_ZONE >= 0.8, "snap window widened (%.2f -> %.2f)" % [OLD_PEAK_ZONE, CutMinigame.PEAK_ZONE])
+	check(ScoreLine.blowout_probability({"timing": CutMinigame.PEAK_ZONE}) == 0.0, "a release on the peak zone edge carries no timing risk")
+	check(ScoreLine.blowout_probability({"timing": 0.5}) > 0.2, "an early release is still risky")
+	# time from squeeze to first peak entry, artisan
+	var g := CutMinigame.new()
+	g.autostart_demo = false
+	g.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())
+	g.phase = CutMinigame.Phase.BREAK_TOOL
+	g.break_queue = [0]
+	g.bi = 0
+	g.choose_tool(ScoreLine.TOOL_RUNNING)
+	g.tension_hold(true)
+	var t := 0.0
+	var dt := 1.0 / 240.0
+	while g.tension < CutMinigame.PEAK_ZONE and t < 10.0:
+		g.step(dt)
+		t += dt
+	# old: phase speed 2.4 + 1.1 t; reaching tension 0.9 needs phase acos(-0.8) ~= 2.498 rad
+	var old_phase := acos(1.0 - 2.0 * OLD_PEAK_ZONE)
+	var old_t := (-OLD_TENSION_BASE + sqrt(OLD_TENSION_BASE * OLD_TENSION_BASE + 2.0 * OLD_TENSION_ACCEL * old_phase)) / OLD_TENSION_ACCEL
+	check(t > old_t * 1.4, "reaching the snap zone takes %.2f s (was %.2f s)" % [t, old_t])
+	check(t < 3.0, "but the peak still arrives within 3 s")
+	g.free()
+
+
+func _test_gauge_placement() -> void:
+	var g := CutMinigame.new()
+	g.autostart_demo = false
+	g.size = Vector2(1440, 900)
+	g.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())
+	g.choose_relief(true)
+	g._layout()
+	var a := g.to_px(g.cutter_anchor())
+	var r := g.gauge_rect(a)
+	check(not r.has_point(a), "gauge never sits on the cutter tip")
+	var line := g._px_poly(g.current_score()["pts"])
+	check(ScoreLine.distance_to_polyline(r.get_center(), line) > r.size.length() * 0.5, "gauge clears the line being scored")
+	var edge := g.gauge_rect(Vector2(g._board.end.x - 10, g._board.position.y + 10))
+	check(g._board.encloses(edge), "gauge flips to stay on the board near a corner")
 	g.free()

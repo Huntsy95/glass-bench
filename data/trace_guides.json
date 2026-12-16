@@ -1,0 +1,1017 @@
+{
+	"version": 1,
+	"units": "in",
+	"guides": [
+		{
+			"id": "three_peaks",
+			"name": "Three Peaks",
+			"difficulty": "Beginner",
+			"pieces_hint": 4,
+			"blurb": "Three triangles around an open centre. Straight cuts only.",
+			"strokes": [
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							0
+						],
+						[
+							10,
+							0
+						],
+						[
+							5,
+							8.6603
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5,
+							0
+						],
+						[
+							7.5,
+							4.3301
+						],
+						[
+							2.5,
+							4.3301
+						]
+					],
+					"closed": true
+				}
+			],
+			"fills": [
+				[
+					[
+						0,
+						0
+					],
+					[
+						5,
+						0
+					],
+					[
+						2.5,
+						4.3301
+					]
+				],
+				[
+					[
+						5,
+						0
+					],
+					[
+						10,
+						0
+					],
+					[
+						7.5,
+						4.3301
+					]
+				],
+				[
+					[
+						2.5,
+						4.3301
+					],
+					[
+						7.5,
+						4.3301
+					],
+					[
+						5,
+						8.6603
+					]
+				]
+			]
+		},
+		{
+			"id": "tulip",
+			"name": "Tulip",
+			"difficulty": "Beginner",
+			"pieces_hint": 7,
+			"blurb": "A three-point bloom on a straight stem with two leaves.",
+			"strokes": [
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							0
+						],
+						[
+							10,
+							0
+						],
+						[
+							10,
+							10
+						],
+						[
+							0,
+							10
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							2.6,
+							6.2
+						],
+						[
+							3.4,
+							8.8
+						],
+						[
+							4.3,
+							7.1
+						],
+						[
+							5,
+							9.4
+						],
+						[
+							5.7,
+							7.1
+						],
+						[
+							6.6,
+							8.8
+						],
+						[
+							7.4,
+							6.2
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "arc",
+					"c": [
+						5,
+						6.2
+					],
+					"r": 2.4,
+					"a0": 180,
+					"a1": 360
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5,
+							3.8
+						],
+						[
+							5,
+							0
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "arc",
+					"c": [
+						4.9496,
+						3.5496
+					],
+					"r": 2.95,
+					"a0": 179.02,
+					"a1": 270.98
+				},
+				{
+					"type": "arc",
+					"c": [
+						5.0504,
+						3.5496
+					],
+					"r": 2.95,
+					"a0": -90.98,
+					"a1": 0.98
+				}
+			],
+			"fills": []
+		},
+		{
+			"id": "sun",
+			"name": "Sun with Rays",
+			"difficulty": "Beginner",
+			"pieces_hint": 10,
+			"blurb": "A round centre with eight pointed rays.",
+			"strokes": [
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							0
+						],
+						[
+							10,
+							0
+						],
+						[
+							10,
+							10
+						],
+						[
+							0,
+							10
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "circle",
+					"c": [
+						5,
+						5
+					],
+					"r": 2.0
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							6.9406,
+							4.5162
+						],
+						[
+							9.6,
+							5.0
+						],
+						[
+							6.9406,
+							5.4838
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							6.7143,
+							6.0301
+						],
+						[
+							8.2527,
+							8.2527
+						],
+						[
+							6.0301,
+							6.7143
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5.4838,
+							6.9406
+						],
+						[
+							5.0,
+							9.6
+						],
+						[
+							4.5162,
+							6.9406
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							3.9699,
+							6.7143
+						],
+						[
+							1.7473,
+							8.2527
+						],
+						[
+							3.2857,
+							6.0301
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							3.0594,
+							5.4838
+						],
+						[
+							0.4,
+							5.0
+						],
+						[
+							3.0594,
+							4.5162
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							3.2857,
+							3.9699
+						],
+						[
+							1.7473,
+							1.7473
+						],
+						[
+							3.9699,
+							3.2857
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							4.5162,
+							3.0594
+						],
+						[
+							5.0,
+							0.4
+						],
+						[
+							5.4838,
+							3.0594
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							6.0301,
+							3.2857
+						],
+						[
+							8.2527,
+							1.7473
+						],
+						[
+							6.7143,
+							3.9699
+						]
+					],
+					"closed": false
+				}
+			],
+			"fills": []
+		},
+		{
+			"id": "heron",
+			"name": "Heron",
+			"difficulty": "Intermediate",
+			"pieces_hint": 9,
+			"blurb": "A wading bird in straight lines: long neck, sharp beak.",
+			"strokes": [
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							0
+						],
+						[
+							10,
+							0
+						],
+						[
+							10,
+							10
+						],
+						[
+							0,
+							10
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							1.6,
+							3.9
+						],
+						[
+							4.4,
+							5.0
+						],
+						[
+							6.2,
+							5.3
+						],
+						[
+							6.4,
+							7.0
+						],
+						[
+							7.2,
+							8.3
+						],
+						[
+							8.1,
+							8.5
+						],
+						[
+							9.8,
+							8.0
+						],
+						[
+							8.0,
+							7.8
+						],
+						[
+							7.3,
+							7.4
+						],
+						[
+							7.1,
+							6.0
+						],
+						[
+							7.6,
+							4.6
+						],
+						[
+							6.3,
+							3.4
+						],
+						[
+							4.2,
+							3.2
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							3.0,
+							4.0
+						],
+						[
+							6.4,
+							4.7
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5.0,
+							3.25
+						],
+						[
+							4.7,
+							1.0
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5.8,
+							3.35
+						],
+						[
+							6.3,
+							1.0
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							1.0
+						],
+						[
+							10,
+							1.0
+						]
+					],
+					"closed": false
+				}
+			],
+			"fills": []
+		},
+		{
+			"id": "bell",
+			"name": "Bell",
+			"difficulty": "Beginner",
+			"pieces_hint": 6,
+			"blurb": "A rounded bell with a band and clapper.",
+			"strokes": [
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							0
+						],
+						[
+							10,
+							0
+						],
+						[
+							10,
+							10
+						],
+						[
+							0,
+							10
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "arc",
+					"c": [
+						5,
+						7
+					],
+					"r": 1.8,
+					"a0": 0,
+					"a1": 180
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							3.2,
+							7
+						],
+						[
+							2.9,
+							4.2
+						],
+						[
+							1.8,
+							2.8
+						],
+						[
+							8.2,
+							2.8
+						],
+						[
+							7.1,
+							4.2
+						],
+						[
+							6.8,
+							7
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							2.9,
+							4.2
+						],
+						[
+							7.1,
+							4.2
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "circle",
+					"c": [
+						5,
+						2.0
+					],
+					"r": 0.7
+				},
+				{
+					"type": "circle",
+					"c": [
+						5,
+						9.25
+					],
+					"r": 0.45
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							3.2,
+							7
+						],
+						[
+							6.8,
+							7
+						]
+					],
+					"closed": false
+				}
+			],
+			"fills": []
+		},
+		{
+			"id": "diamond_quilt",
+			"name": "Diamond Quilt",
+			"difficulty": "Beginner",
+			"pieces_hint": 12,
+			"blurb": "A square split into diamonds and triangles.",
+			"strokes": [
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							0
+						],
+						[
+							10,
+							0
+						],
+						[
+							10,
+							10
+						],
+						[
+							0,
+							10
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5,
+							0
+						],
+						[
+							10,
+							5
+						],
+						[
+							5,
+							10
+						],
+						[
+							0,
+							5
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							0
+						],
+						[
+							10,
+							10
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							10,
+							0
+						],
+						[
+							0,
+							10
+						]
+					],
+					"closed": false
+				}
+			],
+			"fills": []
+		},
+		{
+			"id": "compass_rose",
+			"name": "Compass Rose",
+			"difficulty": "Intermediate",
+			"pieces_hint": 16,
+			"blurb": "A four-point star inside a ring.",
+			"strokes": [
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							0
+						],
+						[
+							10,
+							0
+						],
+						[
+							10,
+							10
+						],
+						[
+							0,
+							10
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5.0,
+							10.0
+						],
+						[
+							5.9899,
+							5.9899
+						],
+						[
+							10.0,
+							5.0
+						],
+						[
+							5.9899,
+							4.0101
+						],
+						[
+							5.0,
+							0.0
+						],
+						[
+							4.0101,
+							4.0101
+						],
+						[
+							0.0,
+							5.0
+						],
+						[
+							4.0101,
+							5.9899
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "circle",
+					"c": [
+						5,
+						5
+					],
+					"r": 3.0
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5,
+							5
+						],
+						[
+							5.0,
+							10.0
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5,
+							5
+						],
+						[
+							10.0,
+							5.0
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5,
+							5
+						],
+						[
+							5.0,
+							0.0
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5,
+							5
+						],
+						[
+							0.0,
+							5.0
+						]
+					],
+					"closed": false
+				}
+			],
+			"fills": []
+		},
+		{
+			"id": "leaf",
+			"name": "Leaf",
+			"difficulty": "Beginner",
+			"pieces_hint": 8,
+			"blurb": "A gentle leaf: two curves, a midrib and a few veins.",
+			"strokes": [
+				{
+					"type": "poly",
+					"pts": [
+						[
+							0,
+							0
+						],
+						[
+							10,
+							0
+						],
+						[
+							10,
+							10
+						],
+						[
+							0,
+							10
+						]
+					],
+					"closed": true
+				},
+				{
+					"type": "arc",
+					"c": [
+						8.8634,
+						1.1366
+					],
+					"r": 7.6636,
+					"a0": 90.474,
+					"a1": 179.526
+				},
+				{
+					"type": "arc",
+					"c": [
+						1.1366,
+						8.8634
+					],
+					"r": 7.6636,
+					"a0": -89.526,
+					"a1": -0.474
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							1.2,
+							1.2
+						],
+						[
+							8.8,
+							8.8
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							3.48,
+							3.48
+						],
+						[
+							2.38,
+							5.08
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							3.48,
+							3.48
+						],
+						[
+							5.08,
+							2.38
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5.0,
+							5.0
+						],
+						[
+							3.9,
+							6.6
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							5.0,
+							5.0
+						],
+						[
+							6.6,
+							3.9
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							6.52,
+							6.52
+						],
+						[
+							5.42,
+							8.12
+						]
+					],
+					"closed": false
+				},
+				{
+					"type": "poly",
+					"pts": [
+						[
+							6.52,
+							6.52
+						],
+						[
+							8.12,
+							5.42
+						]
+					],
+					"closed": false
+				}
+			],
+			"fills": []
+		}
+	]
+}

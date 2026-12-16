@@ -21,12 +21,25 @@ Draw tools stay active until Esc. Lines chain from the last point, and right-cli
 | Line | One variant. Chains. |
 | Arc | 3-point (start, end, a point on the arc); start, center, end; center, start, end |
 | Circle | Center and radius; center and diameter; 2-point; 3-point; tangent, tangent, radius |
-| Box | Corner to corner; from center; rotated (base edge, then height) |
+| Box | Corner to corner; from center; rotated (base edge, then height); polygon |
 | Spline | One variant |
 | Trim | Trim (click the part to cut away; Shift+click extends); Extend |
 | Mirror, Rotate, Scale, Offset | One variant each |
 | Array | Rectangular; polar; along a path (line, arc or spline) |
 | Fillet | Fillet; Chamfer |
+
+### Polygon
+
+Polygon (N, `POLYGON` or `POL`, also in the Box + menu) draws a regular polygon the AutoCAD way:
+
+1. Type the number of sides (3 to 64) and press Enter. An empty Enter keeps the last count (6 to start). Clicking right away uses that count too.
+2. Click the center or type it (`3,4`). Object snaps and ortho work as usual. At this prompt a typed number changes the sides, and E switches to Edge.
+3. Press I for inscribed (the corners sit on the circle) or C for circumscribed (the middle of each side touches the circle). Enter keeps the last choice. You can still switch with I or C during the next step.
+4. Click the radius. The dashed circle shows the guide circle, and the cursor sets both the size and the turn: inscribed puts a corner under the cursor, circumscribed puts the middle of a side under it. Or type the radius (`2`, `1 1/2`), which leaves the bottom edge flat, or a point like `@2<90`.
+
+Edge (E): click the two ends of one side. The polygon builds to the left of the first-to-second direction (counter-clockwise).
+
+The result is one line per side, added as a single undo step, so pieces, trim, offset, mirror, arrays, export and the cut safety check treat it like any other lines. The side count is also in the side panel's tool options.
 
 Selecting: click, Shift or Ctrl click to add. Drag right on empty paper for a window select (blue, takes shapes fully inside). Drag left for a crossing select (green dashed, takes anything it touches). Ctrl+A selects all.
 
@@ -114,7 +127,7 @@ Projects save as `.glassbench` JSON. Units are inches, with the origin at the pa
 | Key | Action |
 | --- | --- |
 | V | Cutter (select) |
-| L, A, C, B, S | Line, arc, circle, box, spline |
+| L, A, C, B, S, N | Line, arc, circle, box, spline, polygon |
 | T, M, Q, K, O | Trim, mirror, rotate, scale, offset |
 | R, P | Array, polar array |
 | F | Fillet |
@@ -151,6 +164,7 @@ Type a command, then Enter or Space. An empty Enter repeats the last command.
 | ARC | A |
 | CIRCLE | C |
 | BOX | B, REC, RECTANG |
+| POLYGON | POL, NGON (options: I, C, E) |
 | TRIM | TR, T |
 | EXTEND | EX |
 | MIRROR | MI, M |

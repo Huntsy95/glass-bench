@@ -25,6 +25,9 @@ var glass_assignments: Array = []
 var photo: Dictionary = {}
 ## Finish hardware (Hardware.to_json()); empty = not designed yet.
 var hardware: Dictionary = {}
+## Preset trace guide {id, opacity, visible, snap}; empty = none. Optional key: older format-5
+## files simply have none. Kept in step by DesignCanvas.
+var trace_guide: Dictionary = {}
 ## Folder the project was loaded from (not saved); used to find a moved photo.
 var source_path := ""
 
@@ -96,6 +99,7 @@ func to_dict() -> Dictionary:
 		"glass": _glass_to_json(),
 		"photo": photo,
 		"hardware": hardware,
+		"trace_guide": trace_guide,
 	}
 
 
@@ -135,10 +139,21 @@ static func from_dict(d: Dictionary) -> ProjectData:
 		p.photo = d["photo"]
 	if d.get("hardware") is Dictionary:
 		p.hardware = d["hardware"]
+	p.trace_guide = _trace_guide_valid(d.get("trace_guide"))
 	for e in d.get("log", []):
 		if e is Dictionary:
 			p.log_entries.append(e)
 	return p
+
+
+## A saved trace guide, checked: unknown ids or a non-dictionary give {} (no guide).
+static func _trace_guide_valid(v: Variant) -> Dictionary:
+	if not v is Dictionary or not TraceGuides.has_guide(str(v.get("id", ""))):
+		return {}
+	var op: Variant = v.get("opacity", 0.3)
+	var opf := float(op) if (op is float or op is int) and is_finite(float(op)) else 0.3
+	return {"id": str(v.id), "opacity": clampf(opf, 0.05, 1.0), "visible": bool(v.get("visible", true)),
+		"snap": bool(v.get("snap", true))}
 
 
 ## Panel dimension: non-numeric falls back to the default, numbers clamp to at least 0.5 in.

@@ -16,6 +16,7 @@ signal current_glass_changed(id: String)
 signal glass_changed  ## a glass was assigned / cleared / undone
 signal project_resized  ## panel width/height changed (rescale, undo/redo of it): re-sync size fields
 signal photo_changed  ## photo underlay attached, removed, or any of its settings changed
+signal trace_guide_changed  ## preset trace guide picked, cleared, or its opacity / visibility / snap changed
 signal measured(text: String)  ## a measure tool produced a result (for the command line history)
 
 const Trim := preload("res://scripts/modify/trim.gd")
@@ -28,9 +29,10 @@ const Coord := preload("res://scripts/coord_input.gd")
 const Measure := preload("res://scripts/measure.gd")
 const Safety := preload("res://scripts/safety.gd")
 const GlassAssign := preload("res://scripts/glass_assign.gd")
+const Poly := preload("res://scripts/polygon.gd")
 const MEASURE_TOOLS := ["dist", "radius", "angle", "area"]  ## never change shapes
 const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar", "scale", "path_array"]
-const DRAW_TOOLS := ["line", "box", "circle", "arc", "spline", "arc_sce", "arc_cse", "circle_d", "circle_2p", "circle_3p", "circle_ttr", "box_center", "box_3p"]
+const DRAW_TOOLS := ["line", "box", "circle", "arc", "spline", "arc_sce", "arc_cse", "circle_d", "circle_2p", "circle_3p", "circle_ttr", "box_center", "box_3p", "polygon"]
 const PICK_HOVER_TOOLS := ["trim", "offset", "fillet", "chamfer", "path_array", "circle_ttr"]
 
 const PX_PER_IN := 48.0
@@ -73,6 +75,13 @@ var photo: PhotoTrace  ## photo underlay (null = none); mirrored into project.ph
 var _photo_cal: Array[Vector2] = []  ## calibrate tool: the two picked photo points (inches)
 var _photo_op_tick := -100000
 var _photo_drag := {}  ## active photo move / scale / rotate drag
+## Preset trace guide (TraceGuides id, "" = none). Mirrored into project.trace_guide by trace_guide_sync().
+var trace_guide_id := ""
+var trace_guide_opacity := 0.3
+var trace_guide_visible := true
+var trace_guide_snap := true  ## osnap to the guide's corners and crossings
+var _guide := {}  ## cached TraceGuides.build() for (id, panel size): {key, lines, fills, snaps}
+var _guide_op_tick := -100000
 const PHOTO_HANDLE_PX := 7.0
 const PHOTO_ROT_OFFSET_PX := 28.0
 var tool := "select"
@@ -101,6 +110,9 @@ var chamfer_dist := 0.25  ## chamfer tool: equal distance cut back along both li
 var path_count := 5  ## path array tool: number of copies along the path
 var path_align := true  ## path array tool: turn copies with the path tangent
 var ttr_radius := 0.5  ## circle_ttr tool radius (inches)
+var polygon_sides := 6  ## polygon tool: number of sides (3-64), remembered
+var polygon_inscribed := true  ## polygon tool: vertices on the circle (false = edge midpoints on it)
+var _poly_stage := "sides"  ## polygon tool step: sides, center, mode, radius, edge
 var _ttr: Array = []  ## circle_ttr picks: {i = shape index, at = click point}
 var pieces: Array = []
 var current_glass := ""  ## glass id the glass tool paints with
@@ -476,6 +488,9 @@ func snap(p: Vector2, skip: Array[int] = []) -> Vector2:
 	if snaps.tangent and not _clicks.is_empty() and tool in ["line"]:
 		for q in Geo.tangent_points(_clicks[_clicks.size() - 1], project.shapes):
 			consider.call(q, "tangent")
+	if _snap_kind == "" and trace_guide_snap and trace_guide_visible and trace_guide_id != "":
+		for q in trace_guide_snap_points():
+			consider.call(q, "guide")
 	if _snap_kind != "":
 		return acc.p
 	if snaps.grid:
@@ -552,6 +567,7 @@ func set_tool(t: String) -> void:
 	_press = {}
 	_mod_shape = -1
 	_ttr.clear()
+	_poly_stage = "sides"
 	_photo_cal.clear()
 	_photo_drag = {}
 	var msg := ""
@@ -617,7 +633,8 @@ func select_all() -> void:
 
 func _snapshot(with_glass := false) -> Dictionary:
 	var d := {"shapes": project.duplicate_shapes(), "w": project.width_in, "h": project.height_in,
-		"photo": (photo.to_dict() if photo != null else project.photo.duplicate(true))}
+		"photo": (photo.to_dict() if photo != null else project.photo.duplicate(true)),
+		"guide": project.trace_guide.duplicate()}
 	if with_glass:
 		d["glass"] = project.duplicate_glass()
 	return d
@@ -639,6 +656,8 @@ func _restore(d: Dictionary) -> void:
 			_photo_cal.clear()
 			_photo_drag = {}
 			photo_changed.emit()
+	if d.has("guide") and d["guide"] != project.trace_guide:
+		_guide_from_project(d["guide"])
 	_reset_interaction()
 	selection.clear()
 	shapes_changed.emit()
@@ -655,6 +674,8 @@ func _reset_interaction() -> void:
 	_hover_shape = -1
 	_clicks.clear()
 	_press = {}
+	if _poly_stage in ["mode", "radius", "edge"]:
+		_poly_stage = "center"
 
 
 func undo() -> void:
@@ -713,6 +734,7 @@ func load_project(p: ProjectData) -> void:
 	_photo_cal.clear()
 	_photo_drag = {}
 	photo = PhotoTrace.from_dict(p.photo, p.source_path.get_base_dir() if p.source_path != "" else "")
+	_guide_from_project(p.trace_guide)
 	reset_view()
 	layer_list_changed.emit()
 	shapes_changed.emit()
@@ -828,6 +850,8 @@ func _draw_click(p: Vector2) -> void:
 			if _clicks.size() == 3:
 				_add_shapes(_box3p_lines(_clicks[0], _clicks[1], _clicks[2]))
 				_clicks.clear()
+		"polygon":
+			_poly_click(p)
 	status_changed.emit(_tool_hint())
 
 
@@ -893,6 +917,117 @@ func _box3p_lines(a: Vector2, b: Vector2, h: Vector2) -> Array[Dictionary]:
 	for i in 4:
 		out.append({"type": "line", "a": q[i], "b": q[(i + 1) % 4]})
 	return out
+
+
+# ---------- polygon (AutoCAD POLYGON: sides, center, Inscribed / Circumscribed, radius; or Edge) ----------
+
+## One polygon click. A click at the sides or I/C prompt accepts the remembered value.
+func _poly_click(p: Vector2) -> void:
+	match _poly_stage:
+		"sides", "center":
+			_clicks = [p]
+			_poly_stage = "mode"
+		"mode", "radius":
+			if _clicks.is_empty():
+				_clicks = [p]
+				_poly_stage = "mode"
+				return
+			_poly_finish(Poly.from_cursor(_clicks[0], p, polygon_sides, polygon_inscribed))
+		"edge":
+			_clicks.append(p)
+			if _clicks.size() == 2:
+				_poly_finish(Poly.edge_points(_clicks[0], _clicks[1], polygon_sides))
+
+
+## Adds the outline as one undo step and goes back to the center prompt.
+func _poly_finish(pts: PackedVector2Array) -> bool:
+	var lines := Poly.to_lines(pts)
+	_clicks.clear()
+	_poly_stage = "center"
+	if lines.is_empty():
+		status_changed.emit("Polygon: the radius is zero.")
+		return false
+	_add_shapes(lines)
+	return true
+
+
+## Polygon vertices the cursor would make now (preview), or empty.
+func polygon_preview() -> PackedVector2Array:
+	if tool != "polygon" or _clicks.is_empty():
+		return PackedVector2Array()
+	if _poly_stage == "edge":
+		return Poly.edge_points(_clicks[0], _hover, polygon_sides) if _clicks.size() == 1 else PackedVector2Array()
+	return Poly.from_cursor(_clicks[0], _hover, polygon_sides, polygon_inscribed)
+
+
+func polygon_stage() -> String:
+	return _poly_stage
+
+
+## Set the side count (clamped 3-64, remembered). At the sides prompt it moves on to the center.
+func set_polygon_sides(n: Variant) -> void:
+	polygon_sides = Poly.clamp_sides(n)
+	option_changed.emit("polygon_sides", float(polygon_sides))
+	if _poly_stage == "sides":
+		_poly_stage = "center"
+	status_changed.emit(_tool_hint())
+	queue_redraw()
+
+
+## Typed polygon option: I (inscribed), C (circumscribed), E (edge), or full words.
+## Returns false when the text is not an option at this step.
+func polygon_option(text: String) -> bool:
+	if tool != "polygon":
+		return false
+	var w := text.strip_edges().to_lower()
+	if w == "":
+		return false
+	if "inscribed".begins_with(w) or "circumscribed".begins_with(w):
+		if _poly_stage == "edge":
+			return false
+		polygon_inscribed = w.begins_with("i")
+		option_changed.emit("polygon_inscribed", 1.0 if polygon_inscribed else 0.0)
+		if _poly_stage == "mode":
+			_poly_stage = "radius"
+	elif "edge".begins_with(w) and _poly_stage in ["sides", "center"]:
+		_clicks.clear()
+		_poly_stage = "edge"
+	else:
+		return false
+	_buf = ""
+	status_changed.emit(_tool_hint())
+	queue_redraw()
+	return true
+
+
+## Empty Enter / Space at a polygon prompt that has a remembered answer.
+func _poly_accept() -> bool:
+	match _poly_stage:
+		"sides":
+			_poly_stage = "center"
+		"mode":
+			_poly_stage = "radius"
+		_:
+			return false
+	status_changed.emit(_tool_hint())
+	queue_redraw()
+	return true
+
+
+func _poly_hint() -> String:
+	var mode := "Inscribed" if polygon_inscribed else "Circumscribed"
+	match _poly_stage:
+		"sides":
+			return "Polygon: type the number of sides <%d> and press Enter (3-64), or click the center." % polygon_sides
+		"center":
+			return "Polygon (%d sides): click the center, or press E for Edge. Type a number to change the sides." % polygon_sides
+		"mode":
+			return "Polygon: I inscribed (vertices on the circle) or C circumscribed (sides touch it) <%s>. Enter keeps it, or click the radius." % mode.substr(0, 1)
+		"radius":
+			return "Polygon %s: click the radius (sets the rotation too) or type it. I / C switches." % mode.to_lower()
+		"edge":
+			return "Polygon edge: click the first end of an edge." if _clicks.is_empty() else "Polygon edge: click the second end (the polygon grows to the left)."
+	return ""
 
 
 ## circle_ttr: pick a line or circle. After two picks, a click or typed radius makes the circle.
@@ -999,6 +1134,8 @@ func _tool_hint() -> String:
 			return "Box C: click the center." if _clicks.is_empty() else "Box C: click a corner (or type the square side)."
 		"box_3p":
 			return ["Box 3P: click the first edge start.", "Box 3P: click the first edge end.", "Box 3P: click a point for the height (or type it)."][_clicks.size()]
+		"polygon":
+			return _poly_hint()
 		"chamfer":
 			if _mod_shape < 0:
 				return "Chamfer: click the first line (distance %s in, type a number to change)" % String.num(chamfer_dist, 4)
@@ -1534,6 +1671,7 @@ func _draw() -> void:
 
 	_draw_photo()
 	_draw_grid()
+	_draw_trace_guide()
 	if show_pieces:
 		for i in pieces.size():
 			if i >= _piece_tris.size() or _piece_tris[i].is_empty():
@@ -1709,6 +1847,9 @@ func _draw_preview() -> void:
 		if not tc.is_empty():
 			_draw_shape(tc, C_PREVIEW, 2.0)
 		return
+	if tool == "polygon":
+		_draw_polygon_preview()
+		return
 	if _clicks.is_empty() or tool == "select":
 		return
 	var a := _clicks[0]
@@ -1757,6 +1898,30 @@ func _draw_preview() -> void:
 		draw_circle(to_screen(c), 4.0, C_PREVIEW)
 
 
+## Polygon preview: dashed ghost circle, radius line with a measure-style label, the outline.
+func _draw_polygon_preview() -> void:
+	if _clicks.is_empty():
+		return
+	var c := _clicks[0]
+	var pts := polygon_preview()
+	if _poly_stage != "edge":
+		var r := c.distance_to(_hover)
+		if r > 0.0:
+			_draw_shape({"type": "circle", "center": c, "radius": r}, C_PREVIEW, 1.0, true, "dashed")
+			draw_line(to_screen(c), to_screen(_hover), Color(C_PREVIEW, 0.7), 1.0, true)
+			if _font:
+				var mid := (to_screen(c) + to_screen(_hover)) * 0.5
+				_label_box(mid + Vector2(8, -28), [["R %s in" % String.num(r, 3), C_PREVIEW]])
+	if pts.size() >= 3:
+		var sp := PackedVector2Array()
+		for q in pts:
+			sp.append(to_screen(q))
+		sp.append(sp[0])
+		draw_polyline(sp, C_PREVIEW, 2.0 * line_width, true)
+	for q in _clicks:
+		draw_circle(to_screen(q), 4.0, C_PREVIEW)
+
+
 ## One AutoCAD-style marker per snap kind: endpoint square, midpoint triangle, center
 ## circle, intersection X, tangent circle with a line, grid small plus. Ink outline under
 ## the theme snap color keeps it readable on glass fills and the paper alike.
@@ -1784,6 +1949,8 @@ func _draw_snap_marker() -> void:
 			"tangent":
 				draw_arc(c, r, 0.0, TAU, 24, col, w)
 				draw_line(c + Vector2(-r - 3, -r), c + Vector2(r + 3, -r), col, w)
+			"guide":
+				draw_polyline(PackedVector2Array([c + Vector2(0, -r), c + Vector2(r, 0), c + Vector2(0, r), c + Vector2(-r, 0), c + Vector2(0, -r)]), col, w)
 			"grid":
 				draw_line(c - Vector2(4, 0), c + Vector2(4, 0), col, w * 0.8)
 				draw_line(c - Vector2(0, 4), c + Vector2(0, 4), col, w * 0.8)
@@ -1891,7 +2058,24 @@ func wants_key(event: InputEvent) -> bool:
 		return true
 	if tool == "spline" and _clicks.size() >= 2 and k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 		return true
+	if tool == "polygon":
+		if _poly_stage in ["sides", "mode"] and k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+			return true
+		if _poly_letter(k) != "":
+			return true
 	return k.unicode > 0 and INPUT_START.find(char(k.unicode)) >= 0
+
+
+## Polygon option letter this key gives at the current step ("i", "c", "e"), or "".
+func _poly_letter(k: InputEventKey) -> String:
+	if tool != "polygon" or _buf != "" or k.unicode <= 0:
+		return ""
+	var ch := char(k.unicode).to_lower()
+	if ch in ["i", "c"] and _poly_stage != "edge":
+		return ch
+	if ch == "e" and _poly_stage in ["sides", "center"]:
+		return ch
+	return ""
 
 
 ## Feed one key press to the input buffer. Returns true when consumed.
@@ -1913,9 +2097,14 @@ func handle_key(event: InputEvent) -> bool:
 				finish_spline()
 			elif _buf == "" and tool == "area":
 				finish_measure()
+			elif _buf == "" and tool == "polygon":
+				_poly_accept()
 			else:
 				commit_input()
 		_:
+			if _poly_letter(k) != "":
+				polygon_option(_poly_letter(k))
+				return true
 			if k.unicode > 0 and INPUT_CHARS.find(char(k.unicode)) >= 0 and char(k.unicode) != " ":
 				_buf += char(k.unicode)
 	queue_redraw()
@@ -1932,6 +2121,18 @@ func commit_input() -> bool:
 	var plain: Variant = null
 	if text.find(",") < 0 and text.find("<") < 0 and not text.begins_with("@"):
 		plain = Coord.eval_number(text)
+	if tool == "polygon" and plain == null and polygon_option(text):
+		return true
+	if plain != null and tool == "polygon" and _poly_stage in ["sides", "center"]:
+		_buf = ""
+		set_polygon_sides(plain)
+		return true
+	if plain != null and tool == "polygon" and _poly_stage in ["mode", "radius"] and not _clicks.is_empty():
+		_buf = ""
+		var ok := float(plain) > 0.0 and _poly_finish(Poly.points(_clicks[0], float(plain), polygon_sides, Poly.typed_rot(polygon_sides, polygon_inscribed), polygon_inscribed))
+		status_changed.emit(_tool_hint())
+		queue_redraw()
+		return ok
 	if plain != null and tool == "photo_cal":
 		return photo_calibrate_typed(float(plain))
 	if plain != null and tool == "offset":
@@ -2273,6 +2474,8 @@ func hud_lines() -> Array[String]:
 	var last: Variant = _last_point()
 	if last != null:
 		out.append(Measure.length_angle_text(last, _hover))
+		if tool == "polygon" and _poly_stage != "edge":
+			out.append("Polygon %d sides · %s · R %s in" % [polygon_sides, "inscribed" if polygon_inscribed else "circumscribed", String.num(Vector2(last).distance_to(_hover), 3)])
 	elif tool in ["select", "area"] and _press.is_empty() and _mline.is_empty():
 		if _hover_shape >= 0 and _hover_shape < project.shapes.size() and tool == "select":
 			out.append(Measure.shape_text(project.shapes[_hover_shape]))
@@ -2309,6 +2512,109 @@ func _draw_hud() -> void:
 	var off := Measure.HUD_OFFSET + (Vector2(8, 8) if _snap_kind not in ["", "grid"] else Vector2.ZERO)
 	var box := Measure.hud_place(cur, bsize, size, off)
 	_label_box(box.position, rows)
+
+
+# ---------- trace guides ----------
+
+## Picks a preset trace guide by TraceGuides id ("" clears). Undoable. False for an unknown id.
+func set_trace_guide(id: String) -> bool:
+	if id != "" and not TraceGuides.has_guide(id):
+		status_changed.emit("Unknown trace guide \"%s\"." % id)
+		return false
+	if id == trace_guide_id:
+		return true
+	_push_undo()
+	trace_guide_id = id
+	if id != "":
+		trace_guide_visible = true
+	trace_guide_sync()
+	if id == "":
+		status_changed.emit("Trace guide cleared.")
+	else:
+		var g := TraceGuides.get_guide(id)
+		status_changed.emit("Trace guide: %s. Trace over the gray lines; snapping to the guide is %s." % [str(g.get("name", id)), "on" if trace_guide_snap else "off"])
+	return true
+
+
+func set_trace_guide_opacity(v: float) -> void:
+	var now := Time.get_ticks_msec()
+	if trace_guide_id != "" and now - _guide_op_tick > 700:
+		_push_undo()
+	_guide_op_tick = now
+	trace_guide_opacity = clampf(v, 0.05, 1.0)
+	trace_guide_sync()
+
+
+func set_trace_guide_visible(on: bool) -> void:
+	trace_guide_visible = on
+	trace_guide_sync()
+
+
+func set_trace_guide_snap(on: bool) -> void:
+	trace_guide_snap = on
+	trace_guide_sync()
+
+
+## Copies the guide state into the project (saved with it), emits and redraws.
+func trace_guide_sync() -> void:
+	project.trace_guide = {} if trace_guide_id == "" else {"id": trace_guide_id, "opacity": trace_guide_opacity,
+		"visible": trace_guide_visible, "snap": trace_guide_snap}
+	trace_guide_changed.emit()
+	queue_redraw()
+
+
+func _guide_from_project(d: Dictionary) -> void:
+	project.trace_guide = d.duplicate()
+	var id := str(d.get("id", ""))
+	trace_guide_id = id if TraceGuides.has_guide(id) else ""
+	trace_guide_opacity = clampf(float(d.get("opacity", 0.3)), 0.05, 1.0)
+	trace_guide_visible = bool(d.get("visible", true))
+	trace_guide_snap = bool(d.get("snap", true))
+	trace_guide_changed.emit()
+	queue_redraw()
+
+
+## The guide fitted to the current panel: {lines, fills, snaps} in inches (cached per id and size).
+func trace_guide_geometry() -> Dictionary:
+	if trace_guide_id == "":
+		return {"lines": [], "fills": [], "snaps": PackedVector2Array()}
+	var key := "%s|%s|%s" % [trace_guide_id, project.width_in, project.height_in]
+	if _guide.get("key", "") != key:
+		_guide = TraceGuides.build(trace_guide_id, project.width_in, project.height_in)
+		_guide["key"] = key
+	return _guide
+
+
+func trace_guide_snap_points() -> PackedVector2Array:
+	return trace_guide_geometry().snaps
+
+
+## Theme-aware guide gray: the theme's line color, desaturated, so it reads on light paper
+## (dark gray) and on the blueprint theme (pale gray) alike.
+func trace_guide_color() -> Color:
+	var l := C_LINE.get_luminance()
+	var g := lerpf(l, C_PAPER.get_luminance(), 0.15)
+	return Color(g, g, g, trace_guide_opacity)
+
+
+func _draw_trace_guide() -> void:
+	if trace_guide_id == "" or not trace_guide_visible:
+		return
+	var geo := trace_guide_geometry()
+	var col := trace_guide_color()
+	for f in geo.fills:
+		var sp := PackedVector2Array()
+		for q in f:
+			sp.append(to_screen(q))
+		if Geometry2D.triangulate_polygon(sp).size() > 0:
+			draw_colored_polygon(sp, Color(col, col.a * 0.35))
+	var w := maxf(2.5, 0.06 * scale_px())
+	for pl in geo.lines:
+		var sp := PackedVector2Array()
+		for q in pl:
+			sp.append(to_screen(q))
+		draw_polyline(sp, Color(col, col.a * 0.45), w * 2.2, true)  # soft halo
+		draw_polyline(sp, col, w, true)
 
 
 # ---------- photo trace ----------

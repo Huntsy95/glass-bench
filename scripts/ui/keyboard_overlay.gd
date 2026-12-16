@@ -25,6 +25,7 @@ const BINDINGS := [
 	{"key": "C", "label": "Circle", "cat": "draw", "set": "keys"},
 	{"key": "B", "label": "Box", "cat": "draw", "set": "keys"},
 	{"key": "S", "label": "Spline", "cat": "draw", "set": "keys"},
+	{"key": "N", "label": "Polygon", "cat": "draw", "set": "keys"},
 	{"key": "T", "label": "Trim", "cat": "modify", "set": "keys"},
 	{"key": "M", "label": "Mirror", "cat": "modify", "set": "keys"},
 	{"key": "Q", "label": "Rotate", "cat": "modify", "set": "keys"},
@@ -93,7 +94,7 @@ const SIDE_BIAS := 2.0
 ## Distance from the keyboard edge to the first label lane, and the gap between lanes (pixels).
 const EDGE0 := 14.0
 const LANE_GAP := 7.0
-const MAX_TRACKS := 9
+const MAX_TRACKS := 10
 const TRACK_P := 6.0
 
 static var _route_cache := {}

@@ -52,11 +52,12 @@ Ctrl+A selects all. Esc clears the selection, or backs out of a tool.
 Drag a selected shape to move it. Drag a white handle to reshape.
 
 [b]Drawing[/b]  (tools stay on until Esc)
-V cutter (select) · L line · A arc (start, end, point on arc) · C circle · B box · S spline
+V cutter (select) · L line · A arc (start, end, point on arc) · C circle · B box · S spline · N polygon
 Right click ends a chain of lines.
 More ways to draw are in each ribbon button's + menu (or right-click the button):
 Arc: 3-point, start-center-end, center-start-end · Circle: center-radius, center-diameter, 2-point, 3-point, tangent-tangent-radius
-Box: corner to corner, from center, rotated (base edge, then height). The button then shows the way you picked.
+Box: corner to corner, from center, rotated (base edge, then height), polygon. The button then shows the way you picked.
+N polygon (POLYGON / POL): type the sides (3-64, Enter keeps the last), click the center, then I inscribed (corners on the circle) or C circumscribed (sides touch it), then click the radius: the cursor sets the size and the turn. Or type the radius (flat bottom edge). E at the center prompt: click two ends of one edge instead.
 
 [b]Typed input[/b]  (any drawing or modify tool; type, then Enter or Space)
 3,4 exact point · @2,1 relative to the last point · @12*2<45 length and angle (degrees, counter-clockwise from right)
@@ -100,7 +101,7 @@ The row shows the tool prompt and your typed text; when idle it shows the last r
 F2 or the small arrow at its left opens the history above it (8 lines, scroll for more).
 Type a command, then Enter or Space. Empty Enter repeats the last command. Esc clears the text.
 LINE L · ARC A · CIRCLE C · BOX B REC RECTANG · TRIM TR T · EXTEND EX · MIRROR MI M · ROTATE RO Q
-ARRAY AR R · POLAR P · OFFSET O · SCALE SC K · RESCALE factor · LAYER LA name · SELECT V · ERASE E DELETE · UNDO U · REDO · ZOOM Z (fits the panel)
+POLYGON POL · ARRAY AR R · POLAR P · OFFSET O · SCALE SC K · RESCALE factor · LAYER LA name · SELECT V · ERASE E DELETE · UNDO U · REDO · ZOOM Z (fits the panel)
 GRID · SNAP · ORTHO · OSNAP · AXES · FILL (toggle, or add ON / OFF) · THEME name · HELP ?
 While a tool is active, 3,4 or @12<45 typed there is a point; Enter places it.
 
@@ -191,6 +192,10 @@ var pat := {}
 var photo_card: Control
 var photo_ui := {}
 var _photo_syncing := false
+var guide_card: Control
+var guide_ui := {}
+var guide_card_open := false
+var _guide_syncing := false
 var new_dialog: ConfirmationDialog
 var mode := "designer"  ## "designer" (plan and buy) or "artisan" (bench work: cut, grind, foil, solder)
 var mode_pill: Button
@@ -225,6 +230,10 @@ var finish_view: FinishView
 var finish_card: Control
 var finish_info: Label
 var overlay_active := false  ## true while a full-window minigame owns the keyboard
+var cut_hint: Label  ## Cut card hint: points at the next piece to start, or says what is missing
+var tutorial: Tutorial  ## first-run tour overlay (scripts/ui/tutorial.gd)
+var tour_button: Button  ## header "?" : tour and glass terms
+var tour_menu: PopupMenu
 
 
 func _ready() -> void:
@@ -263,6 +272,30 @@ func _ready() -> void:
 		get_window().min_size = Vector2i(1280, 720)
 	await get_tree().process_frame
 	canvas.reset_view()
+	if wants_tutorial_offer():
+		tutorial.offer()
+
+
+## First launch offers the tour (not in headless runs or test / screenshot scripts).
+func wants_tutorial_offer() -> bool:
+	return not Tutorial.is_done() and DisplayServer.get_name() != "headless" and not OS.get_cmdline_args().has("--script")
+
+
+func start_tutorial(at := 0) -> Tutorial:
+	if tutorial.active and not tutorial.offering:
+		tutorial.go_to(at)
+	else:
+		tutorial.start(at)
+	return tutorial
+
+
+func open_glossary() -> PopupPanel:
+	return tutorial.open_glossary()
+
+
+func _open_tour_menu() -> void:
+	var r := Rect2(tour_button.get_screen_position(), tour_button.size)
+	tour_menu.popup(Rect2i(Vector2i(int(r.position.x), int(r.end.y) + 4), Vector2i.ZERO))
 
 
 # ---------- theme ----------
@@ -719,6 +752,8 @@ func _build_ui() -> void:
 		kb_overlay.close()
 		controls_dialog.popup_centered())
 	add_child(kb_overlay)
+	tutorial = Tutorial.create(self)
+	add_child(tutorial)
 
 
 ## Header, steps and file buttons share one row to leave the height to the canvas.
@@ -760,6 +795,19 @@ func _header() -> Control:
 	gal_b.name = "HeaderGallery"
 	gal_b.pressed.connect(open_gallery)
 	h.add_child(gal_b)
+	tour_button = icon_button("help", "?", "Tour and glass terms")
+	tour_button.name = "HeaderTour"
+	tour_menu = PopupMenu.new()
+	tour_menu.add_item("Start the tour", 0)
+	tour_menu.add_item("Glass terms", 1)
+	tour_menu.id_pressed.connect(func(id: int) -> void:
+		if id == 0:
+			start_tutorial()
+		else:
+			open_glossary())
+	tour_button.add_child(tour_menu)
+	tour_button.pressed.connect(_open_tour_menu)
+	h.add_child(tour_button)
 	var help_b := icon_button("keyboard", "F1", "Keyboard controls (F1)")
 	help_b.name = "HeaderHelp"
 	help_b.pressed.connect(open_controls)
@@ -874,6 +922,8 @@ func _side_panel() -> Control:
 	opt_rows["path_array"] = _opt_row([["Copies", 5, 2, 200, 1, func(x: float) -> void: canvas.path_count = int(x)]])
 	if "ttr_radius" in canvas:
 		opt_rows["circle_ttr"] = _opt_row([["Radius (in)", canvas.ttr_radius, 0.0625, 48, 0.0625, func(x: float) -> void: canvas.ttr_radius = x]])
+	if "polygon_sides" in canvas:
+		opt_rows["polygon"] = _opt_row([["Sides", canvas.polygon_sides, 3, 64, 1, func(x: float) -> void: canvas.polygon_sides = int(x)]])
 	for k in opt_rows:
 		opt_box.add_child(opt_rows[k])
 	opt_box.visible = false
@@ -915,6 +965,11 @@ func _side_panel() -> Control:
 	v.move_child(photo_card, opt_box.get_index() + 1)
 	canvas.photo_changed.connect(_photo_card_sync)
 	canvas.tool_changed.connect(func(_t: String) -> void: _photo_card_sync())
+	guide_card = _guide_card()
+	guide_card.visible = false
+	v.add_child(guide_card)
+	v.move_child(guide_card, photo_card.get_index() + 1)
+	canvas.trace_guide_changed.connect(_guide_card_sync)
 	var keys := Label.new()
 	keys.theme_type_variation = "DimLabel"
 	keys.add_theme_font_size_override("font_size", 12)
@@ -1115,7 +1170,7 @@ func _on_cursor_moved(p: Vector2, from_pt: Variant) -> void:
 
 func _on_option_changed(key: String, value: float) -> void:
 	var row: String = {"offset_dist": "offset", "fillet_radius": "fillet", "chamfer_dist": "chamfer",
-		"path_count": "path_array", "ttr_radius": "circle_ttr", "polar_count": "polar"}.get(key, "")
+		"path_count": "path_array", "ttr_radius": "circle_ttr", "polar_count": "polar", "polygon_sides": "polygon"}.get(key, "")
 	if opt_rows.has(row):
 		((opt_rows[row] as Control).get_child(1) as SpinBox).set_value_no_signal(value)
 
@@ -1345,6 +1400,7 @@ func ribbon_action(id: String) -> void:
 		"erase": canvas.delete_selected()
 		"zoom_fit": canvas.reset_view()
 		"photo_insert": _on_photo_insert()
+		"trace_guides": toggle_guide_card()
 		"gallery": open_gallery()
 		"bench3d": toggle_bench3d()
 		"grid": _set_grid(last_grid if canvas.grid_mode == "off" else "off")
@@ -1500,6 +1556,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_K: _pick_tool("scale")
 			KEY_F: _pick_tool("fillet")
 			KEY_S: _pick_tool("spline")
+			KEY_N: _pick_tool("polygon")
 			KEY_G:
 				if k.shift_pressed:
 					_set_grid("off")
@@ -1785,6 +1842,10 @@ func _cmd_submit() -> void:
 			_cmd_log("Command: %s" % cmd_last.to_upper())
 			run_command(cmd_last)
 		return
+	if canvas.tool == "polygon" and canvas.polygon_option(text):
+		_cmd_log("> " + text.to_upper())
+		_cmd_set("")
+		return
 	if _cmd_is_coord(text):
 		canvas.set_input_buffer(text)
 		if canvas.commit_input():
@@ -1814,6 +1875,14 @@ func run_command(text: String) -> bool:
 			_sync_status_bar()
 			_cmd_log("Cursor readout %s." % ("on" if canvas.show_hud else "off"))
 		"photo": _on_photo_insert()
+		"guides":
+			if args.is_empty():
+				toggle_guide_card()
+			else:
+				var gid := str(args[0])
+				if canvas.set_trace_guide("" if gid in ["none", "off", "clear"] else gid):
+					guide_card_open = true
+					_guide_card_sync()
 		"gallery": open_gallery()
 		"bench3d": toggle_bench3d()
 		"safety":
@@ -2078,6 +2147,140 @@ func _photo_card_sync() -> void:
 	_photo_syncing = false
 
 
+## Shows or hides the trace guide gallery card (switches to the Design step to show it).
+func toggle_guide_card() -> void:
+	guide_card_open = not guide_card_open or step != 0
+	if step != 0:
+		show_step(0)
+	_guide_card_sync()
+
+
+func _guide_card() -> Control:
+	var card := PanelContainer.new()
+	card.name = "GuideCard"
+	card.theme_type_variation = "Card"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	card.add_child(box)
+	var head := HBoxContainer.new()
+	var title := Label.new()
+	title.text = "Trace guides"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var close := Button.new()
+	close.text = "×"
+	close.flat = true
+	close.focus_mode = Control.FOCUS_NONE
+	close.tooltip_text = "Close the guide gallery (the picked guide stays)"
+	close.pressed.connect(func() -> void:
+		guide_card_open = false
+		_guide_card_sync())
+	head.add_child(close)
+	box.add_child(head)
+	var hint := _small_label("Pick a simple design to trace over. It stays gray under your lines and is never cut or printed.")
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(hint)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	box.add_child(grid)
+	var btns := {}
+	var entries: Array = [{"id": "", "name": "None", "difficulty": "", "pieces_hint": 0, "blurb": "No guide"}]
+	entries.append_array(TraceGuides.list())
+	for e in entries:
+		var gid: String = e.id
+		var b := Button.new()
+		b.name = "Guide_" + (gid if gid != "" else "none")
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(64, 72)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.tooltip_text = "%s%s" % [e.name, "" if gid == "" else " (%s, about %d pieces): %s" % [e.difficulty, e.pieces_hint, e.blurb]]
+		var art := Control.new()
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		art.offset_bottom = -16
+		art.draw.connect(func() -> void:
+			var col := b.get_theme_color("font_color", "Button")
+			var r := Rect2(Vector2(4, 4), art.size - Vector2(8, 4))
+			if gid == "":
+				art.draw_line(r.position + Vector2(r.size.x * 0.25, r.size.y * 0.25), r.position + r.size * 0.75, Color(col, 0.6), 2.0, true)
+				art.draw_arc(r.get_center(), minf(r.size.x, r.size.y) * 0.35, 0.0, TAU, 32, Color(col, 0.6), 2.0, true)
+				return
+			for f in TraceGuides.thumb_fills(gid, r):
+				if Geometry2D.triangulate_polygon(f).size() > 0:
+					art.draw_colored_polygon(f, Color(col, 0.25))
+			for pl in TraceGuides.thumb_lines(gid, r):
+				art.draw_polyline(pl, Color(col, 0.85), 1.5, true))
+		b.add_child(art)
+		var cap := Label.new()
+		cap.text = e.name
+		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cap.add_theme_font_size_override("font_size", 10)
+		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cap.clip_text = true
+		cap.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		cap.offset_top = -16
+		b.add_child(cap)
+		b.pressed.connect(func() -> void:
+			canvas.set_trace_guide(gid)
+			_guide_card_sync())
+		grid.add_child(b)
+		btns[gid] = b
+	guide_ui["buttons"] = btns
+	var info := _small_label("")
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(info)
+	guide_ui["info"] = info
+	box.add_child(_small_label("Guide opacity"))
+	var op := HSlider.new()
+	op.name = "GuideOpacity"
+	op.min_value = 5
+	op.max_value = 100
+	op.step = 1
+	op.focus_mode = Control.FOCUS_NONE
+	op.value_changed.connect(func(x: float) -> void:
+		if not _guide_syncing:
+			canvas.set_trace_guide_opacity(x / 100.0))
+	box.add_child(op)
+	guide_ui["opacity"] = op
+	for k in [["visible", "Show guide"], ["snap", "Snap to guide"]]:
+		var cb := CheckBox.new()
+		cb.name = "Guide_" + k[0]
+		cb.text = k[1]
+		cb.focus_mode = Control.FOCUS_NONE
+		var key: String = k[0]
+		cb.toggled.connect(func(on: bool) -> void:
+			if _guide_syncing:
+				return
+			if key == "visible":
+				canvas.set_trace_guide_visible(on)
+			else:
+				canvas.set_trace_guide_snap(on))
+		box.add_child(cb)
+		guide_ui[key] = cb
+	return card
+
+
+func _guide_card_sync() -> void:
+	if guide_card == null:
+		return
+	guide_card.visible = guide_card_open and step == 0
+	_guide_syncing = true
+	var gid: String = canvas.trace_guide_id
+	for k in guide_ui["buttons"]:
+		(guide_ui["buttons"][k] as Button).set_pressed_no_signal(k == gid)
+	var g := TraceGuides.get_guide(gid)
+	(guide_ui["info"] as Label).text = "No guide on the bench." if g.is_empty() else "%s · %s · about %d pieces" % [g.get("name", gid), g.get("difficulty", ""), int(g.get("pieces_hint", 0))]
+	(guide_ui["opacity"] as HSlider).value = roundf(canvas.trace_guide_opacity * 100.0)
+	(guide_ui["visible"] as CheckBox).button_pressed = canvas.trace_guide_visible
+	(guide_ui["snap"] as CheckBox).button_pressed = canvas.trace_guide_snap
+	for k in ["opacity", "visible", "snap"]:
+		(guide_ui[k] as Control).modulate.a = 1.0 if gid != "" else 0.45
+	_guide_syncing = false
+
+
 func _toggle_photo() -> void:
 	if canvas.photo == null:
 		_set_status("No photo to show or hide. Insert one with PHOTO.")
@@ -2173,6 +2376,7 @@ func show_step(i: int) -> void:
 	glass_card.visible = step == 1
 	pattern_card.visible = step == 2
 	_photo_card_sync()
+	_guide_card_sync()
 	layout_card.visible = step == STEP_LAYOUT
 	cut_card.visible = step == STEP_CUT
 	edge_card.visible = EDGE_STEPS.has(step)
@@ -2378,6 +2582,7 @@ func _cut_card() -> Control:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.text = "Click a piece to score and break it out of its sheet."
 	box.add_child(hint)
+	cut_hint = hint
 	# Job complete card sits above the queue so it is visible without scrolling a long list.
 	cut_done_box = VBoxContainer.new()
 	cut_done_box.add_theme_constant_override("separation", 6)
@@ -2418,11 +2623,19 @@ func cut_refresh() -> void:
 		c.queue_free()
 	var q := cut_queue()
 	var done := 0
+	var first_open := -1
 	for it in q:
 		var res: Dictionary = cut_results.get(it.index, {})
 		if not res.is_empty() and not bool(res.get("cracked", false)):
 			done += 1
-		cut_list.add_child(_cut_row(it, res))
+		var prompt := first_open < 0 and res.is_empty()
+		if prompt:
+			first_open = int(it.number)
+		cut_list.add_child(_cut_row(it, res, prompt))
+	if cut_hint:
+		cut_hint.text = ("Nothing to cut yet." if q.is_empty() else
+			"Click to start piece #%d: score it, then break it out of its sheet." % first_open if first_open >= 0 else
+			"Click a piece to cut it again.")
 	_cut_done_refresh(q, done)
 	var unplaced := 0
 	for g in layout_view._by_glass:
@@ -2433,8 +2646,14 @@ func cut_refresh() -> void:
 		var l := Label.new()
 		l.theme_type_variation = "DimLabel"
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.text = "Nothing to cut yet: assign glass, then place pieces in Layout."
+		l.text = "Draw a design, give each piece a glass, then place the pieces on sheets in Layout. They line up here in number order."
 		cut_list.add_child(l)
+		var go := Button.new()
+		go.text = "Go to Layout"
+		go.theme_type_variation = "SmallButton"
+		go.focus_mode = Control.FOCUS_NONE
+		go.pressed.connect(show_step.bind(STEP_LAYOUT))
+		cut_list.add_child(go)
 	elif unplaced > 0:
 		var l2 := Label.new()
 		l2.theme_type_variation = "DimLabel"
@@ -2443,7 +2662,8 @@ func cut_refresh() -> void:
 		cut_list.add_child(l2)
 
 
-func _cut_row(it: Dictionary, res: Dictionary) -> Control:
+## prompt: the first piece not cut yet gets a pulsing "Click to start" button.
+func _cut_row(it: Dictionary, res: Dictionary, prompt := false) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	var sw := ColorRect.new()
@@ -2488,6 +2708,25 @@ func _cut_row(it: Dictionary, res: Dictionary) -> Control:
 		tag.text = String(res.get("grade", "?"))
 		tag.tooltip_text = "Grade %s, score %d / 100" % [tag.text, roundi(float(res.get("total", 0)))]
 		tag.add_theme_color_override("font_color", ACCENT)
+	if prompt:
+		var st := Button.new()
+		st.name = "StartPrompt"
+		st.text = "Click to start"
+		st.theme_type_variation = "SmallButton"
+		st.focus_mode = Control.FOCUS_NONE
+		st.tooltip_text = "Start cutting piece %d" % it.number
+		st.add_theme_stylebox_override("normal", _box(ACCENT, INK, 2, 2))
+		st.add_theme_stylebox_override("hover", _box(ACCENT.lightened(0.15), INK, 2, 2))
+		st.add_theme_color_override("font_color", TEXT_ON_ACCENT)
+		st.add_theme_color_override("font_hover_color", TEXT_ON_ACCENT)
+		st.pressed.connect(cut_piece_start.bind(int(it.index)))
+		row.add_child(st)
+		row.set_meta("start_prompt", true)
+		if not Juice.reduce_motion:
+			st.tree_entered.connect(func() -> void:
+				var tw := st.create_tween().set_loops()
+				tw.tween_property(st, "modulate", Color(1.25, 1.25, 1.25), 0.6).set_trans(Tween.TRANS_SINE)
+				tw.tween_property(st, "modulate", Color.WHITE, 0.6).set_trans(Tween.TRANS_SINE), CONNECT_ONE_SHOT)
 	row.set_meta("piece", int(it.index))
 	return row
 

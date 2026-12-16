@@ -183,6 +183,23 @@ func _build() -> void:
 	_check(card, "hover_sounds", "Hover sounds", func(on: bool) -> void: Sfx.set_hover_sounds(on))
 	_check(card, "reduce_motion", "Reduce motion", func(on: bool) -> void: Juice.set_reduce_motion(on))
 
+	card = _card(root, "Help")
+	var hrow := HBoxContainer.new()
+	hrow.add_theme_constant_override("separation", 6)
+	card.add_child(hrow)
+	var tour_b := _small("Start the tour", func() -> void:
+		hide()
+		if main.has_method("start_tutorial"):
+			main.call("start_tutorial"))
+	tour_b.name = "HelpTour"
+	hrow.add_child(tour_b)
+	var terms_b := _small("Glass terms", func() -> void:
+		hide()
+		if main.has_method("open_glossary"):
+			main.call("open_glossary"))
+	terms_b.name = "HelpTerms"
+	hrow.add_child(terms_b)
+
 	card = _card(root, "About")
 	card.add_child(_dim("Glass Bench · design core preview"))
 	card.add_child(_dim("Font: Space Grotesk (OFL)"))

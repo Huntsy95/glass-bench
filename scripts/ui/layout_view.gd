@@ -1,7 +1,8 @@
 class_name LayoutView
 extends Control
 ## "Layout on sheets": numbered pieces placed on store-size sheets of their assigned glass,
-## grain along +X. Auto-layout (Designer) plus manual drag / R (180 turn) / right-click to
+## grain along +X. Auto-layout (Designer) plus manual drag / R (180 turn) / Q-E or the wheel
+## while dragging (free turn, ROTATE_STEP_DEG, Shift = ROTATE_FINE_DEG) / right-click to
 ## the tray (Artisan base). Mount full-rect over main; listen for layout_changed and
 ## close_requested. Theme: type variations only (Card, DimLabel, SmallButton).
 
@@ -12,6 +13,9 @@ signal stock_changed(remaining: Array)
 
 const TRAY_H := 112.0
 const PAD := 18.0
+const ROTATE_STEP_DEG := 5.0  ## Q / E / wheel turn per press or notch (default; "Rotate step" box)
+const ROTATE_FINE_DEG := 1.0  ## with Shift held
+const ROTATE_STEP_KEY := "layout_rotate_step"  ## section "ui" of user://settings.cfg
 
 var canvas: Node
 var library: Array = []
@@ -22,7 +26,9 @@ var numbers: Array = []
 var _by_glass := {}  ## glass_id -> [{index, poly}]
 var _shape := {}  ## piece index -> normalized shaped poly
 var _glass_of := {}  ## piece index -> glass_id
-var _rot := {}  ## piece index -> bool, 180 turn while in the tray
+var _rot := {}  ## piece index -> turn in degrees [0, 360) (bools from older code read as 0 / 180)
+var rotate_step := ROTATE_STEP_DEG  ## Q / E / wheel step in degrees; Shift uses ROTATE_FINE_DEG
+var _step_spin: SpinBox
 var _state := {}  ## glass_id -> {size: Vector2, sheets: Array}
 var _tab_box: HBoxContainer
 var _tabs := {}
@@ -47,8 +53,13 @@ class Board extends Control:
 	var view
 	var drag := {}  ## {index, from_sheet, grab: Vector2 (inches), pos: Vector2 (inches), pos_px}
 	var hover := -1
+	var mouse_px := Vector2(-1, -1)  ## last cursor position over the board (Q / E pivot when not dragging)
 	var tray_scroll := 0.0
 	var _bad := {}  ## piece index -> true when overlapping / out of bounds
+	## Wheel buttons that turn a lifted piece -> direction (-1 counter-clockwise, +1 clockwise).
+	## Horizontal wheel: macOS sends Shift+wheel as horizontal scroll, so it is the fine step.
+	const WHEEL_TURN := {MOUSE_BUTTON_WHEEL_UP: -1.0, MOUSE_BUTTON_WHEEL_DOWN: 1.0,
+		MOUSE_BUTTON_WHEEL_LEFT: -1.0, MOUSE_BUTTON_WHEEL_RIGHT: 1.0}
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
@@ -97,7 +108,7 @@ class Board extends Control:
 		var x := tray_rect().position.x + 10.0 - tray_scroll
 		for i in tray_items():
 			var shape: PackedVector2Array = view._shape[i]
-			var xf := SheetLayout.place_xform(shape, Vector2.ZERO, view._rot.get(i, false))
+			var xf := SheetLayout.place_xform(shape, Vector2.ZERO, view.rot_of(i))
 			var pts := xf * shape
 			var b := SheetLayout.bounds_of(pts)
 			var origin := Vector2(x, tray_rect().position.y + 22.0 + (TRAY_H - 36.0 - b.size.y * ts) * 0.5)
@@ -157,7 +168,7 @@ class Board extends Control:
 		queue_redraw()
 
 	func drag_placement() -> Dictionary:
-		return SheetLayout.make_placement(drag.index, view._shape[drag.index], drag.pos, view._rot.get(drag.index, false))
+		return SheetLayout.make_placement(drag.index, view._shape[drag.index], drag.pos, view.rot_of(drag.index))
 
 	func _drag_to(pos: Vector2) -> void:
 		drag.pos_px = pos
@@ -182,8 +193,19 @@ class Board extends Control:
 			_drag_to((make_input_local(ev) as InputEventMouseButton).position)
 			_drop()
 			get_viewport().set_input_as_handled()
+		elif ev is InputEventMouseButton and ev.button_index in WHEEL_TURN:
+			# wheel while holding a piece turns it about the cursor (up = counter-clockwise)
+			if ev.pressed:
+				var n: float = WHEEL_TURN[ev.button_index]
+				rotate_by(n * view.step_for(ev.shift_pressed or ev.button_index in [MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]), drag.pos_px)
+			get_viewport().set_input_as_handled()
+		elif ev is InputEventKey and ev.pressed and view.turn_dir(ev) != 0:
+			rotate_by(view.turn_dir(ev) * view.step_for(ev.shift_pressed), drag.pos_px)
+			get_viewport().set_input_as_handled()
 
 	func _gui_input(ev: InputEvent) -> void:
+		if ev is InputEventMouse:
+			mouse_px = ev.position
 		if ev is InputEventMouseMotion:
 			if not drag.is_empty():
 				_drag_to(ev.position)
@@ -205,11 +227,11 @@ class Board extends Control:
 					var pl: Dictionary = sheet().placements[k]
 					var origin := SheetLayout.bounds_of(pl.poly_world).position
 					drag = {"index": pl.index, "from_sheet": true, "grab": to_in(ev.position) - origin, "pos": origin, "pos_px": ev.position}
-					view._rot[pl.index] = SheetLayout.is_rot180(pl.xform)
+					view._rot[pl.index] = SheetLayout.rot_deg(pl.xform)
 				else:
 					var i := _hit_tray(ev.position)
 					if i >= 0:
-						var b := SheetLayout.bounds_of(view._shape[i])
+						var b := SheetLayout.bounds_of(SheetLayout.place_xform(view._shape[i], Vector2.ZERO, view.rot_of(i)) * view._shape[i])
 						drag = {"index": i, "from_sheet": false, "grab": b.size * 0.5, "pos": to_in(ev.position) - b.size * 0.5, "pos_px": ev.position}
 				refresh_bad()
 			elif ev.button_index == MOUSE_BUTTON_LEFT and not ev.pressed and not drag.is_empty():
@@ -225,11 +247,10 @@ class Board extends Control:
 	func _drop() -> void:
 		var d := drag
 		drag = {}
-		var b := SheetLayout.bounds_of(view._shape[d.index])
-		var center: Vector2 = d.pos + b.size * 0.5
+		var center: Vector2 = SheetLayout.bounds_of(SheetLayout.place_xform(view._shape[d.index], d.pos, view.rot_of(d.index)) * view._shape[d.index]).get_center()
 		var sh: Variant = sheet()
 		if sh != null and Rect2(Vector2.ZERO, sh.size).has_point(center):
-			view.place(d.index, d.pos, view._rot.get(d.index, false))
+			view.place(d.index, d.pos, view.rot_of(d.index))
 		elif d.from_sheet:
 			view.unplace(d.index)
 		refresh_bad()
@@ -238,13 +259,47 @@ class Board extends Control:
 		var i: int = drag.index if not drag.is_empty() else hover
 		if i < 0:
 			return
-		view._rot[i] = not view._rot.get(i, false)
+		view._rot[i] = SheetLayout.rot_of(view.rot_of(i) + 180.0)
 		if drag.is_empty():
 			var sh: Variant = sheet()
 			for pl in sh.placements if sh != null else []:
 				if pl.index == i:
 					view.place(i, SheetLayout.bounds_of(pl.poly_world).position, view._rot[i])
 					return
+		refresh_bad()
+
+	## Turn the lifted piece (else the hovered one) by `deg` (positive = clockwise on screen)
+	## about the point under `at_px`, so the spot you hold stays under the cursor.
+	func rotate_by(deg: float, at_px: Vector2) -> void:
+		var i: int = drag.index if not drag.is_empty() else hover
+		if i < 0 or deg == 0.0 or not view._shape.has(i):
+			return
+		var shape: PackedVector2Array = view._shape[i]
+		var old: float = view.rot_of(i)
+		var new_rot := SheetLayout.rot_of(old + deg)
+		var pos := Vector2.ZERO
+		if not drag.is_empty():
+			pos = drag.pos
+		else:
+			var found := false
+			var sh: Variant = sheet()
+			for pl in sh.placements if sh != null else []:
+				if pl.index == i:
+					pos = SheetLayout.bounds_of(pl.poly_world).position
+					found = true
+			if not found:  # in the tray: just turn it
+				view._rot[i] = new_rot
+				queue_redraw()
+				return
+		var p := to_in(at_px)
+		var turned := Transform2D(0.0, p) * Transform2D(deg_to_rad(deg), Vector2.ZERO) * Transform2D(0.0, -p) * SheetLayout.place_xform(shape, pos, old)
+		var new_pos := SheetLayout.bounds_of(turned * shape).position
+		view._rot[i] = new_rot
+		if drag.is_empty():
+			view.place(i, new_pos, new_rot)
+			return
+		drag.pos = new_pos
+		drag.grab = p - new_pos
 		refresh_bad()
 
 	func _draw_piece(poly: PackedVector2Array, i: int, bad: bool, lifted: bool) -> void:
@@ -275,6 +330,31 @@ class Board extends Control:
 		var at := c + Vector2(-w * 0.5, fs * 0.35)
 		draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(oc, 0.8))
 		draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
+
+	## The piece's own grain direction (its xform's +X) as a short arrow, when it is turned off
+	## the sheet's grain (or always while lifted), plus the turn in degrees while lifted.
+	func _draw_grain(pl: Dictionary, px: PackedVector2Array, lifted: bool) -> void:
+		var xf: Transform2D = pl.xform
+		var ok := JobSummary.grain_ok(pl)
+		if ok and not lifted:
+			return
+		var c := GlassAssign.interior_point(px)
+		var dir := xf.x.normalized()
+		var col := Color("f4f1e6", 0.9) if ok else Color("f0b43c")
+		var half := clampf(scale_px() * 0.6, 12.0, 30.0)
+		var a := c - dir * half
+		var off := dir.orthogonal() * clampf(scale_px() * 0.35, 9.0, 16.0)
+		var b := c + dir * half
+		draw_line(a + off, b + off, Color(0, 0, 0, 0.5), 4.0)
+		draw_line(a + off, b + off, col, 2.0)
+		draw_colored_polygon(PackedVector2Array([b + off + dir * 6.0, b + off - dir + dir.orthogonal() * 4.0, b + off - dir - dir.orthogonal() * 4.0]), col)
+		if lifted:
+			var deg := SheetLayout.rot_deg(xf)
+			var txt := "%s°%s" % [_n(deg if deg <= 180.0 else deg - 360.0), "" if ok else "  off grain"]
+			var font := get_theme_default_font()
+			var at := c + Vector2(-font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x * 0.5, -half - 14.0)
+			draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.7))
+			draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)
 
 	## Parallel hatch lines (pixels) clipped to `poly`.
 	func _hatch(poly: PackedVector2Array, angle: float, gap: float, col: Color, w: float) -> void:
@@ -363,7 +443,9 @@ class Board extends Control:
 			for pl in sh.placements:
 				if not drag.is_empty() and drag.index == pl.index:
 					continue
-				_draw_piece(_poly_px(pl.poly_world), pl.index, _bad.has(pl.index), false)
+				var ppx := _poly_px(pl.poly_world)
+				_draw_piece(ppx, pl.index, _bad.has(pl.index), false)
+				_draw_grain(pl, ppx, false)
 		# tray
 		var tr := tray_rect()
 		draw_rect(tr, Color(0, 0, 0, 0.22 if view == null or view._bench.get_luminance() < 0.5 else 0.06))
@@ -376,8 +458,10 @@ class Board extends Control:
 				continue
 			_draw_piece(t.poly, t.index, false, t.index == hover)
 		if not drag.is_empty():
-			var xf := SheetLayout.place_xform(view._shape[drag.index], drag.pos, view._rot.get(drag.index, false))
-			_draw_piece(_poly_px(xf * view._shape[drag.index]), drag.index, _bad.has(drag.index), true)
+			var dp := drag_placement()
+			var dpx := _poly_px(dp.poly_world)
+			_draw_piece(dpx, drag.index, _bad.has(drag.index), true)
+			_draw_grain(dp, dpx, true)
 
 	static func _n(v: float) -> String:
 		return str(int(v)) if is_equal_approx(v, roundf(v)) else "%.1f" % v
@@ -535,7 +619,7 @@ func auto_layout() -> void:
 	for g in _state:
 		_state[g].sheets = res.get(g, [])
 	for i in _shape:
-		_rot[i] = false
+		_rot[i] = 0.0
 	if not _by_glass.has(gid):
 		gid = _by_glass.keys()[0] if not _by_glass.is_empty() else ""
 	sheet_i = 0
@@ -634,13 +718,15 @@ func _drop_stale() -> void:
 		gid = _by_glass.keys()[0] if not _by_glass.is_empty() else ""
 
 
-func place(index: int, pos: Vector2, rot180: bool) -> void:
+## rot: bool (true = 180) or degrees, see SheetLayout.place_xform.
+func place(index: int, pos: Vector2, rot: Variant = 0.0) -> void:
 	for g in _state:
 		for s in _state[g].sheets:
 			s.placements = s.placements.filter(func(p): return p.index != index)
 	var s: Array = sheets()
 	if sheet_i < s.size():
-		var pl := SheetLayout.make_placement(index, _shape[index], pos, rot180)
+		_rot[index] = SheetLayout.rot_of(rot)
+		var pl := SheetLayout.make_placement(index, _shape[index], pos, rot)
 		s[sheet_i].placements.append(pl)
 	_after_change()
 
@@ -744,11 +830,67 @@ func _build_ui() -> void:
 	_board.view = self
 	_board.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(_board)
+	var foot := HBoxContainer.new()
+	root.add_child(foot)
 	var hint := Label.new()
+	hint.name = "Hint"
 	hint.theme_type_variation = "DimLabel"
-	hint.text = "Drag pieces to move  |  R turns 180 degrees (grain stays along the arrow)  |  right-click returns a piece to the tray  |  red = overlap or off the sheet"
+	hint.text = "Drag pieces to move  |  Q/E or wheel rotate (Shift = 1°)  |  R turns 180 degrees (grain stays along the arrow)  |  right-click returns a piece to the tray  |  red = overlap or off the sheet"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(hint)
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(hint)
+	var sl := Label.new()
+	sl.theme_type_variation = "DimLabel"
+	sl.text = "Rotate step (deg)"
+	foot.add_child(sl)
+	_step_spin = SpinBox.new()
+	_step_spin.min_value = 1.0
+	_step_spin.max_value = 90.0
+	_step_spin.step = 1.0
+	_step_spin.tooltip_text = "Degrees per Q / E press or wheel notch while dragging. Shift turns 1 degree."
+	rotate_step = _load_rotate_step()
+	_step_spin.value = rotate_step
+	_step_spin.value_changed.connect(set_rotate_step)
+	foot.add_child(_step_spin)
+
+
+## Current turn of piece `i` in degrees [0, 360).
+func rot_of(i: int) -> float:
+	return SheetLayout.rot_of(_rot.get(i, 0.0))
+
+
+## Degrees for one Q / E press or wheel notch.
+func step_for(fine: bool) -> float:
+	return ROTATE_FINE_DEG if fine else rotate_step
+
+
+## -1 for Q (counter-clockwise), +1 for E (clockwise), 0 for any other key or with Ctrl / Alt / Meta.
+static func turn_dir(ev: InputEventKey) -> int:
+	if ev.ctrl_pressed or ev.alt_pressed or ev.meta_pressed:
+		return 0
+	match ev.keycode:
+		KEY_Q: return -1
+		KEY_E: return 1
+	return 0
+
+
+func set_rotate_step(deg: float, save := true) -> void:
+	rotate_step = clampf(roundf(deg), 1.0, 90.0)
+	if _step_spin != null and _step_spin.value != rotate_step:
+		_step_spin.set_value_no_signal(rotate_step)
+	if save:
+		var cf := ConfigFile.new()
+		cf.load("user://settings.cfg")
+		cf.set_value("ui", ROTATE_STEP_KEY, str(rotate_step))
+		cf.save("user://settings.cfg")
+
+
+static func _load_rotate_step() -> float:
+	var cf := ConfigFile.new()
+	if cf.load("user://settings.cfg") != OK:
+		return ROTATE_STEP_DEG
+	var v := float(str(cf.get_value("ui", ROTATE_STEP_KEY, ROTATE_STEP_DEG)))
+	return clampf(v, 1.0, 90.0) if v > 0.0 else ROTATE_STEP_DEG
 
 
 func _btn(text: String, tip := "") -> Button:
@@ -835,6 +977,9 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 		return
 	if ev.keycode == KEY_R and not ev.ctrl_pressed:
 		_board.rotate_at_cursor()
+		get_viewport().set_input_as_handled()
+	elif turn_dir(ev) != 0:  # not dragging (the board's _input takes Q / E mid-drag): turn the hovered piece
+		_board.rotate_by(turn_dir(ev) * step_for(ev.shift_pressed), _board.mouse_px if _board.mouse_px.x >= 0.0 else _board.get_local_mouse_position())
 		get_viewport().set_input_as_handled()
 	elif ev.keycode == KEY_ESCAPE:
 		close_requested.emit()

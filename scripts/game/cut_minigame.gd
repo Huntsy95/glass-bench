@@ -28,15 +28,29 @@ signal sfx(name: String)  ## audio stub: "tink", "snap", "crunch", "crack", "sco
 
 enum Phase { IDLE, RELIEF, SCORE, BREAK_TOOL, BREAK_TENSION, BREAK_FX, RESULT, CRACKED, REPAIR }
 
+## Per-difficulty tuning. rise / decay are the pressure needle's climb while SPACE / RMB is held and
+## its fall when released (meter units per second); drift is the sweet band's wander amplitude.
+## Slowed ~40% (rise 1.3/1.5/1.7, decay 0.8/0.95/1.1, drift 0.04/0.075/0.1 before) so balancing
+## pressure against the line is learnable; harder modes still rise, fall and drift faster.
 const DIFFICULTY := {
-	"apprentice": {"band": 0.15, "vmax": 4.5, "tol": 3.0 / 32.0, "drift": 0.04, "rise": 1.3, "decay": 0.8, "qte": 0.8, "label": "APPRENTICE"},
-	"artisan": {"band": 0.105, "vmax": 3.2, "tol": 1.0 / 16.0, "drift": 0.075, "rise": 1.5, "decay": 0.95, "qte": 1.0, "label": "ARTISAN"},
-	"master": {"band": 0.08, "vmax": 2.5, "tol": 1.0 / 20.0, "drift": 0.1, "rise": 1.7, "decay": 1.1, "qte": 1.25, "label": "MASTER"},
+	"apprentice": {"band": 0.15, "vmax": 4.5, "tol": 3.0 / 32.0, "drift": 0.035, "rise": 0.78, "decay": 0.48, "qte": 0.8, "label": "APPRENTICE"},
+	"artisan": {"band": 0.105, "vmax": 3.2, "tol": 1.0 / 16.0, "drift": 0.065, "rise": 0.9, "decay": 0.57, "qte": 1.0, "label": "ARTISAN"},
+	"master": {"band": 0.08, "vmax": 2.5, "tol": 1.0 / 20.0, "drift": 0.085, "rise": 1.02, "decay": 0.66, "qte": 1.25, "label": "MASTER"},
 }
+## Band wander: two sines (rad/s). Were 1.25 and 3.3; softened so the band glides, not jitters.
+const DRIFT_FREQ_SLOW := 1.0
+const DRIFT_FREQ_FAST := 2.6
+## Pliers tension meter phase speed (rad/s) = (BASE + ACCEL * seconds held) * cfg.qte.
+## Were 2.4 and 1.1; slowed ~45% so the hold-and-release break is readable.
+const TENSION_BASE := 1.3
+const TENSION_ACCEL := 0.6
+## Cursor gauge (bars beside the cutter); toggled with G, saved as settings key cut_gauge.
+const GAUGE_SETTING := "cut_gauge"
+const SETTINGS_PATH := "user://settings.cfg"
 const START_RADIUS := 0.3
 const CONTINUE_RADIUS := 0.2
 const SUBSTEP := 0.04
-const PEAK_ZONE := 0.9
+const PEAK_ZONE := ScoreLine.PEAK_ZONE
 const HUD_W := 340.0
 const REPAIR_BEADS := 5
 const REPAIR_RING := 0.35   ## in; a bead dropped farther than this from its spot misses
@@ -128,6 +142,7 @@ var _board := Rect2()
 var _hud := Rect2()
 var _org := Vector2.ZERO
 var _sc := 100.0
+var gauge_enabled := true  ## draw the 3-bar pressure gauge beside the cutter
 
 
 # --- demo --------------------------------------------------------------------------------------
@@ -161,6 +176,9 @@ static func demo_glass() -> Dictionary:
 func _ready() -> void:
 	focus_mode = Control.FOCUS_ALL
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		gauge_enabled = String(cf.get_value("ui", GAUGE_SETTING, "true")) != "false"
 	if autostart_demo and phase == Phase.IDLE:
 		start(demo_piece(), demo_glass())
 
@@ -288,6 +306,22 @@ func band_low() -> float:
 
 func band_high() -> float:
 	return band_center + float(cfg["band"])
+
+
+## Current cursor gauge reading ({"bars", "dir"}, see ScoreLine.gauge_state).
+func gauge() -> Dictionary:
+	return ScoreLine.gauge_state(pressure, band_low(), band_high())
+
+
+func set_gauge_enabled(on: bool, persist := true) -> void:
+	gauge_enabled = on
+	if persist:
+		var cf := ConfigFile.new()
+		cf.load(SETTINGS_PATH)
+		cf.set_value("ui", GAUGE_SETTING, "true" if on else "false")
+		cf.save(SETTINGS_PATH)
+	_flash("Cursor gauge on" if on else "Cursor gauge off  (G to show)", DIM)
+	queue_redraw()
 
 
 func current_break_score() -> Dictionary:
@@ -470,7 +504,7 @@ func _build_queue(with_relief: bool) -> void:
 
 func _step_score(dt: float) -> void:
 	var drift := float(cfg["drift"])
-	band_center = 0.56 + drift * sin(_time * 1.25 + _tex_phase) + drift * 0.45 * sin(_time * 3.3)
+	band_center = 0.56 + drift * sin(_time * DRIFT_FREQ_SLOW + _tex_phase) + drift * 0.45 * sin(_time * DRIFT_FREQ_FAST)
 	if bool(scores[0]["started"]):
 		score_time += dt
 	if cutter_down:
@@ -575,8 +609,13 @@ func _begin_break() -> void:
 func _step_tension(dt: float) -> void:
 	if tension_held:
 		_thold_t += dt
-		_tphase += (2.4 + _thold_t * 1.1) * float(cfg["qte"]) * dt
+		_tphase += tension_rate(_thold_t) * dt
 		tension = 0.5 - 0.5 * cos(_tphase)
+
+
+## Tension meter phase speed (rad/s) after holding for `held` seconds.
+func tension_rate(held: float) -> float:
+	return (TENSION_BASE + held * TENSION_ACCEL) * float(cfg["qte"])
 
 
 func _snap() -> void:
@@ -768,6 +807,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					choose_relief(true)
 				elif phase == Phase.RESULT or phase == Phase.CRACKED:
 					_on_button("done")
+		KEY_G:
+			if k.pressed:
+				set_gauge_enabled(not gauge_enabled)
 		KEY_K:
 			if k.pressed and phase == Phase.CRACKED:
 				_on_button("kintsugi")
@@ -794,6 +836,8 @@ func _on_button(id: String) -> void:
 			recut()
 		"kintsugi", "repair":
 			begin_repair()
+		"gauge":
+			set_gauge_enabled(not gauge_enabled)
 		"done":
 			dismissed.emit(result)
 			if autostart_demo:
@@ -1345,6 +1389,68 @@ func _draw_cutter() -> void:
 			_sparkle(p, 3.0 + 2.0 * fx.randf(), Color(1, 1, 0.85))
 		elif st == ScoreLine.ST_LIGHT:
 			draw_arc(p, 7, 0, TAU, 12, Color(BLUE, 0.9), 2.0)
+		if gauge_enabled:
+			_draw_gauge(p)
+
+
+const GAUGE_SIZE := Vector2(62, 38)
+const GAUGE_GAP := 26.0  ## px from the cutter tip to the near corner of the gauge
+
+
+## Where the gauge box sits for a tip at `p` (px). Prefers up-right, then up-left, down-left,
+## down-right; skips spots off the board or crowding the cut line ahead.
+func gauge_rect(p: Vector2) -> Rect2:
+	var sz := GAUGE_SIZE
+	var cands := [
+		Rect2(p + Vector2(GAUGE_GAP, -GAUGE_GAP - sz.y), sz),
+		Rect2(p + Vector2(-GAUGE_GAP - sz.x, -GAUGE_GAP - sz.y), sz),
+		Rect2(p + Vector2(-GAUGE_GAP - sz.x, GAUGE_GAP), sz),
+		Rect2(p + Vector2(GAUGE_GAP, GAUGE_GAP), sz),
+	]
+	var line := PackedVector2Array()
+	var sc := current_score()
+	if not sc.is_empty():
+		var s0 := float(sc["s"])
+		line = _px_poly(ScoreLine.sub_polyline(sc["pts"], maxf(0.0, s0 - 0.6), minf(float(sc["length"]), s0 + 1.6)))
+	var best: Rect2 = cands[0]
+	var best_d := -INF
+	for r in cands:
+		var d := 1e6
+		if line.size() >= 2:
+			d = ScoreLine.distance_to_polyline((r as Rect2).get_center(), line) - (r as Rect2).size.length() * 0.5
+		if _board.has_area() and not _board.encloses(r):
+			d -= 1e5  # off the board: last resort
+		if d > 6.0:
+			return r
+		if d > best_d:
+			best = r
+			best_d = d
+	return best
+
+
+## Signal-strength style pressure readout that rides with the cutter.
+func _draw_gauge(p: Vector2) -> void:
+	var g := gauge()
+	var bars := int(g["bars"])
+	var dir := int(g["dir"])
+	var r := gauge_rect(p)
+	var col: Color = [RED, Color("f5c518"), GREEN.lightened(0.15)][bars - 1]
+	_box(r, Color(PANEL_DARK, 0.92), INK, 2.5, 3.0)
+	var base := r.position + Vector2(8, r.size.y - 6)
+	for k in 3:
+		var h := 8.0 + k * 8.0
+		var br := Rect2(base + Vector2(k * 12.0, -h), Vector2(9, h))
+		var lit := k < bars
+		draw_rect(br, col if lit else Color("3a4152"))
+		draw_rect(br, INK, false, 2.0)
+	# correction chevron: up = press harder, down = ease off (bold when outside the band)
+	if dir != 0:
+		var c := Vector2(r.end.x - 12, r.position.y + r.size.y * 0.5)
+		var a := 7.0 if bars == ScoreLine.GAUGE_RED else 5.5
+		var tip := c + Vector2(0, -a * dir)
+		var tri := PackedVector2Array([tip, c + Vector2(-a, a * dir * 0.7), c + Vector2(a, a * dir * 0.7)])
+		draw_colored_polygon(tri, col if bars == ScoreLine.GAUGE_RED else Color(col, 0.85))
+		draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), INK, 2.0)
 
 
 func _draw_title() -> void:
@@ -1448,7 +1554,7 @@ func _draw_score_hud(x: float, y: float) -> void:
 	_txt(Vector2(x, y + 12), "SPEED", 14, DIM)
 	var fast := speed > vmax
 	if fast:
-		_txt(Vector2(x + 70, y + 12), "TOO FAST - WOBBLE!", 14, ORANGE)
+		_txt(Vector2(x + 70, y + 12), "TOO FAST!", 14, ORANGE)
 	var sb := Rect2(x + 4, y + 22, HUD_W - 40, 22)
 	_box(sb, PANEL_DARK, INK, 3.0, 3.0)
 	var f := clampf(speed / (vmax * 1.6), 0.0, 1.0)
@@ -1457,6 +1563,11 @@ func _draw_score_hud(x: float, y: float) -> void:
 	draw_line(Vector2(tx, sb.position.y - 4), Vector2(tx, sb.end.y + 4), INK, 4.0)
 	draw_line(Vector2(tx, sb.position.y - 2), Vector2(tx, sb.end.y + 2), TEXT, 2.0)
 	y += 62
+	var gr := Rect2(x + HUD_W - 32 - 104, y - 66, 104, 22)
+	var hov := gr.has_point(_mouse)
+	_box(gr, BUTTON_HOVER if hov else BUTTON, INK, 2.0, 0.0 if hov else 2.0)
+	_txt(gr.position + Vector2(0, 17), "G: GAUGE %s" % ("ON" if gauge_enabled else "OFF"), 12, ACCENT if gauge_enabled else DIM, HORIZONTAL_ALIGNMENT_CENTER, gr.size.x)
+	_buttons.append({"id": "gauge", "rect": gr})
 	_draw_score_list(x, y, false)
 
 
@@ -1526,7 +1637,7 @@ func _draw_hint() -> void:
 		Phase.RELIEF:
 			hint = "R / Enter: add relief scores      S: skip them      Esc: leave the bench"
 		Phase.SCORE:
-			hint = "Hold LMB on the marker and trace the line      SPACE / RMB: press harder      Keep the needle in the green      Lifting or going back costs you"
+			hint = "Hold LMB on the marker and trace the line      SPACE / RMB: press harder      Keep the needle in the green (3 bars by the cutter)      G: gauge      Lifting or going back costs you"
 		Phase.BREAK_TOOL:
 			hint = "1: running pliers      2: grozing pliers      pick the right tool for this score"
 		Phase.BREAK_TENSION:

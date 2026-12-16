@@ -59,21 +59,39 @@ static func bounds_of(poly: PackedVector2Array) -> Rect2:
 	return Rect2(lo, hi - lo)
 
 
-## Transform placing a normalized shape (bbox min at 0,0) with its bbox's top-left at `pos`,
-## optionally turned 180 degrees in place.
-static func place_xform(shape: PackedVector2Array, pos: Vector2, rot180 := false) -> Transform2D:
-	if rot180:
+## Transform placing a normalized shape (bbox min at 0,0) turned by `rot` with the turned
+## shape's bbox top-left at `pos`. rot: bool (true = 180 degrees, the auto-layout turn) or
+## degrees as a float (sheet frame is Y-down, so positive turns clockwise on screen).
+static func place_xform(shape: PackedVector2Array, pos: Vector2, rot: Variant = false) -> Transform2D:
+	var deg := rot_of(rot)
+	if deg == 0.0:
+		return Transform2D(0.0, pos)
+	if deg == 180.0:
 		return Transform2D(PI, pos + bounds_of(shape).size)
-	return Transform2D(0.0, pos)
+	var r := Transform2D(deg_to_rad(deg), Vector2.ZERO)
+	return Transform2D(deg_to_rad(deg), pos - bounds_of(r * shape).position)
+
+
+## Rotation argument (bool or degrees) -> degrees in [0, 360), rounded to 1/1000 degree.
+static func rot_of(rot: Variant) -> float:
+	if rot is bool:
+		return 180.0 if rot else 0.0
+	var d := fposmod(snappedf(float(rot), 0.001), 360.0)
+	return 0.0 if is_equal_approx(d, 360.0) else d
 
 
 static func is_rot180(xf: Transform2D) -> bool:
 	return xf.x.x < 0.0
 
 
-## Placement record for a normalized `shape` at `pos`.
-static func make_placement(index: int, shape: PackedVector2Array, pos: Vector2, rot180 := false) -> Dictionary:
-	var xf := place_xform(shape, pos, rot180)
+## Turn of a placement transform in degrees [0, 360).
+static func rot_deg(xf: Transform2D) -> float:
+	return rot_of(rad_to_deg(xf.get_rotation()))
+
+
+## Placement record for a normalized `shape` at `pos` (rot: see place_xform).
+static func make_placement(index: int, shape: PackedVector2Array, pos: Vector2, rot: Variant = false) -> Dictionary:
+	var xf := place_xform(shape, pos, rot)
 	return {"index": index, "xform": xf, "poly_world": xf * shape}
 
 

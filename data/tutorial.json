@@ -1,0 +1,148 @@
+{
+	"offer": {
+		"title": "New to the bench?",
+		"body": "Take a two-minute tour: you'll trace a simple Three Peaks panel from first line to finished piece. You can skip it now and start it any time from the ? button.",
+		"start": "Start tour",
+		"skip": "Skip"
+	},
+	"steps": [
+		{
+			"id": "welcome",
+			"title": "Welcome to Glass Bench",
+			"body": "Stained glass is coloured glass cut into shapes and joined with metal into a picture that light shines through. People have done it for over a thousand years, so you're in good company. They just never had an undo button.",
+			"glossary": true
+		},
+		{
+			"id": "modes",
+			"title": "Designer or Artisan?",
+			"body": "Designer mode plans a panel: draw it, pick glass, print a pattern and see which sheets to buy. Artisan mode adds the bench work: you cut, grind, foil and solder every piece yourself. This pill switches between them.",
+			"target": ["mode_pill"]
+		},
+		{
+			"id": "steps",
+			"title": "Nine steps, left to right",
+			"body": "A panel moves along these tabs from Design to Finish. You can hop back to any earlier tab whenever you like.",
+			"target": ["step_bar"],
+			"enter": ["step:0"]
+		},
+		{
+			"id": "guide",
+			"title": "Step 1: a guide to trace",
+			"body": "We've laid a faint Three Peaks guide on your paper: three small triangles stacked into one big one. Tracing it is the quickest way to your first panel.",
+			"body_no_guide": "Your first panel is Three Peaks: one big triangle split into three smaller ones. Draw the outline, then a line from each corner to the middle.",
+			"target": ["canvas"],
+			"enter": ["step:0", "trace:three_peaks"]
+		},
+		{
+			"id": "line_tool",
+			"title": "Grab the Line tool",
+			"body": "Click the Line tool up in the ribbon, or press the L key.",
+			"target": ["tool:line"],
+			"wait": "tool:line",
+			"wait_text": "Pick the Line tool",
+			"auto": true,
+			"enter": ["step:0"]
+		},
+		{
+			"id": "draw",
+			"title": "Trace the peaks",
+			"body": "Click corner to corner along the guide. Right click ends a chain, Esc puts the tool down. Every closed shape becomes a piece of glass.",
+			"target": ["canvas"],
+			"wait": "pieces:3",
+			"wait_text": "Draw at least 3 pieces",
+			"enter": ["step:0"],
+			"canvas": true
+		},
+		{
+			"id": "glass_tab",
+			"title": "Step 2: choose the glass",
+			"body": "Open the Glass tab.",
+			"target": ["step:1"],
+			"wait": "step:1",
+			"wait_text": "Open Glass",
+			"auto": true
+		},
+		{
+			"id": "pick_glass",
+			"title": "Colour each piece",
+			"body": "Pick a sheet here, then click a piece on the canvas to fill it. Cathedral glass is see-through; opalescent glows like milk in the light.",
+			"target": ["picker"],
+			"wait": "glass_all",
+			"wait_text": "Give every piece a glass",
+			"enter": ["step:1"],
+			"glossary": true
+		},
+		{
+			"id": "pattern",
+			"title": "Step 3: print a pattern",
+			"body": "Export a full-size, numbered pattern as a PDF or SVG. Print it, cut it apart and you have a template for every piece.",
+			"target": ["pattern_export"],
+			"enter": ["step:2"]
+		},
+		{
+			"id": "layout",
+			"title": "Step 4: lay out the sheets",
+			"body": "Drag pieces from the tray onto a glass sheet. While you hold a piece, Q and E turn it (Shift for fine steps). Designer mode packs them for you so you know what to buy.",
+			"target": ["layout_view"],
+			"enter": ["step:3"]
+		},
+		{
+			"id": "artisan",
+			"title": "Ready for the bench?",
+			"body": "Cut, Grind, Foil and Solder are Artisan work. Switch to Artisan to try them, or stay in Designer and keep reading.",
+			"body_artisan": "You're in Artisan mode, so the bench tabs are open. Let's cut some glass.",
+			"target": ["mode_pill"],
+			"action": {"text": "Switch to Artisan", "do": "mode:artisan", "hide_in": "artisan"}
+		},
+		{
+			"id": "cut",
+			"title": "Step 5: cut piece #1",
+			"body": "Your pieces wait here in number order. Click the first one to open the cutting table: score in one steady stroke, then run and break it out.",
+			"body_designer": "In Artisan mode this tab lists your pieces in order. Click piece #1 to start cutting: score it in one steady stroke, then run and break it.",
+			"target": ["cut_start", "cut_card", "step:4"],
+			"enter": ["step:4"],
+			"artisan": true,
+			"wait": "cut_any",
+			"wait_text": "Cut a piece (or press Next)",
+			"glossary": true
+		},
+		{
+			"id": "edges",
+			"title": "Grind, foil, solder",
+			"body": "Grind each edge smooth, wrap it in copper foil, then flow solder over the seams in a smooth bead. Each tab is its own little game.",
+			"target": ["step:5+step:6+step:7"],
+			"glossary": true
+		},
+		{
+			"id": "finish",
+			"title": "Step 9: finish it",
+			"body": "Pick a frame, hooks and chain, then see your panel in the Gallery with real light through it.",
+			"target": ["step:8"]
+		},
+		{
+			"id": "done",
+			"title": "That's the whole bench!",
+			"body": "You can rerun this tour or look up any glass word from this ? button. Now go make something that glows.",
+			"target": ["tour_button"],
+			"glossary": true
+		}
+	],
+	"glossary": [
+		{"term": "Cathedral glass", "text": "Transparent, single-colour glass: you can see through it, and it throws coloured light across the room."},
+		{"term": "Opalescent glass", "text": "Milky, semi-opaque glass, often with swirls of two or more colours. It glows rather than shows what's behind it."},
+		{"term": "Score", "text": "The fine line a glass cutter's wheel makes on the surface. Score once, in one steady stroke, and never go back over it: that chips the glass and dulls the wheel."},
+		{"term": "Run and break", "text": "Pressing on a score so the crack travels through the glass and the piece snaps cleanly along the line."},
+		{"term": "Running pliers", "text": "Pliers with curved jaws and a centre mark. Line the mark up with the score, squeeze gently, and the score runs."},
+		{"term": "Grozing pliers", "text": "Narrow pliers with rough jaws for nibbling off small bits and slivers a break left behind. 'Grozing' just means nibbling."},
+		{"term": "Relief cuts", "text": "Extra scores that let a deep inside curve break out in small sections, so the piece doesn't crack straight across."},
+		{"term": "Grinder", "text": "A small machine with a water-cooled diamond bit. It smooths sharp edges and shaves pieces until they fit the pattern."},
+		{"term": "Copper foil", "text": "Thin copper tape with a sticky back, wrapped around each piece's edge so solder has something to grip. This is the 'Tiffany' method."},
+		{"term": "Came", "text": "Metal channel strips the glass slides into. H came holds a piece on each side; U came caps the outside border. Lead bends round curves, zinc and brass are stiffer and great for frames."},
+		{"term": "Flux", "text": "A liquid or paste brushed on foil or came before soldering. It cleans the metal so solder flows and sticks instead of balling up."},
+		{"term": "Solder", "text": "A tin and lead alloy melted with an iron to join the panel. 60/40 (60% tin) melts fast and flows smooth, great for beads. 50/50 stays soft longer, handy for tinning and came joints. Lead-free solder exists for pieces kids will touch."},
+		{"term": "Tinning", "text": "Flowing a thin, flat coat of solder over all the bare foil so every seam is silver and protected before you bead it."},
+		{"term": "Bead", "text": "The smooth, rounded ridge of solder over a seam. A good bead looks like a tiny metal rope with no lumps or pits."},
+		{"term": "Patina", "text": "A chemical wash that colours solder seams black or copper. Some folks darken seams with gunsmith's cold blue as a trick. Test it on scrap first and wear gloves."},
+		{"term": "Pattern shears", "text": "Scissors with a third blade that cuts out a thin strip as you cut your pattern apart, leaving room for the foil or the heart of the came."}
+	]
+}

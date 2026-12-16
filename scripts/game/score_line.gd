@@ -19,6 +19,17 @@ const ST_OK := 0
 const ST_LIGHT := 1
 const ST_CRUSH := 2
 
+## Break timing: a release at or past this fraction of the tension meter is a clean "on the peak"
+## snap. Widened from 0.9 so the slower pliers slider has a slightly roomier good window.
+const PEAK_ZONE := 0.86
+
+## Cursor gauge (signal-strength bars beside the cutter tip). Inside the band but within this
+## fraction of the half-band from either edge reads as "near the edge" (yellow, 2 bars).
+const GAUGE_EDGE_FRAC := 0.3
+const GAUGE_RED := 1     ## 1 bar: outside the band (skipping or crushing)
+const GAUGE_YELLOW := 2  ## 2 bars: in the band but close to an edge
+const GAUGE_GREEN := 3   ## 3 bars: sweet zone
+
 const GRADE_S := 90.0
 const GRADE_A := 78.0
 const GRADE_B := 62.0
@@ -117,6 +128,21 @@ static func pressure_state(pressure: float, low: float, high: float) -> int:
 	if pressure > high:
 		return ST_CRUSH
 	return ST_OK
+
+
+## Cursor gauge reading: {"bars": 1..3, "dir": correction}. dir is +1 = press harder (too light /
+## close to the light edge), -1 = ease off (too heavy / close to the crush edge), 0 = hold steady.
+static func gauge_state(pressure: float, low: float, high: float, edge_frac := GAUGE_EDGE_FRAC) -> Dictionary:
+	if pressure < low:
+		return {"bars": GAUGE_RED, "dir": 1}
+	if pressure > high:
+		return {"bars": GAUGE_RED, "dir": -1}
+	var margin := (high - low) * 0.5 * edge_frac
+	if pressure - low < margin:
+		return {"bars": GAUGE_YELLOW, "dir": 1}
+	if high - pressure < margin:
+		return {"bars": GAUGE_YELLOW, "dir": -1}
+	return {"bars": GAUGE_GREEN, "dir": 0}
 
 
 ## Runs of light-pressure samples, as arc-length intervals Vector2(s0, s1). Each run is widened
@@ -367,7 +393,7 @@ static func blowout_probability(f: Dictionary) -> float:
 		p += maxf(0.0, tight - 0.5) * 0.2
 	if not bool(f.get("tool_ok", true)):
 		p += 0.15
-	p += maxf(0.0, 0.9 - float(f.get("timing", 1.0))) * 0.9
+	p += maxf(0.0, PEAK_ZONE - float(f.get("timing", 1.0))) * 0.9
 	return clampf(p, 0.0, 0.95)
 
 
@@ -419,4 +445,4 @@ static func is_perfect(r: Dictionary) -> bool:
 	return (not bool(r.get("cracked", false)) and float(r.get("accuracy", 0.0)) >= 97.0
 		and float(r.get("gap_in", 0.0)) <= 0.0 and int(r.get("crush", 0)) == 0
 		and int(r.get("restarts", 0)) == 0 and int(r.get("backtracks", 0)) == 0
-		and bool(r.get("relief_ok", true)) and float(r.get("min_timing", 0.0)) >= 0.9)
+		and bool(r.get("relief_ok", true)) and float(r.get("min_timing", 0.0)) >= PEAK_ZONE)
