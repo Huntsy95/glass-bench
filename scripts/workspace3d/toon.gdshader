@@ -5,10 +5,17 @@ uniform vec4 albedo : source_color = vec4(1.0);
 uniform float shade = 0.55;   // brightness of the shade band (0..1)
 uniform float spec = 0.0;     // strength of a hard toon highlight
 
+uniform vec3 fill_dir = vec3(0.55, 0.45, 0.7);   // world-space, opposite side of the key
+uniform vec4 fill_color : source_color = vec4(0.62, 0.7, 0.86, 1.0);
+uniform float fill_energy = 0.16;  // shader-side fill: a 2nd light kills the key shadow on Compatibility
+
 void fragment() {
 	ALBEDO = albedo.rgb;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
+	vec3 wn = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	float fl = step(0.15, dot(wn, normalize(fill_dir)));
+	EMISSION = ALBEDO * fill_color.rgb * fill_energy * fl;
 }
 
 void light() {

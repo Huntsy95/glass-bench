@@ -202,7 +202,7 @@ func _build_world() -> void:
 	key_light.shadow_normal_bias = 1.0
 	key_light.rotation = Vector3(deg_to_rad(-55.0), deg_to_rad(-150.0), 0.0)
 	world.add_child(key_light)
-	# Soft fill = the cool ambient above. A second DirectionalLight3D (even an unshadowed
+	# Soft fill = cool ambient plus a shader-side fill term (toon/surface shaders).
 	# one) drops the key light's shadow on the Compatibility renderer with custom light().
 	camera = Camera3D.new()
 	camera.fov = 38.0

@@ -758,7 +758,7 @@ func _rebuild_tabs() -> void:
 		b.icon = _swatch(glass_color(g))
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var left: int = _by_glass[g].size()
-		b.text = "%s\n%d sheet%s · %d%% waste · $%d" % [glass_name(g), s.sheets, "" if s.sheets == 1 else "s", roundi(s.waste_pct), roundi(s.cost)]
+		b.text = "%s\n%d sheet%s · %d%% waste · $%.2f" % [glass_name(g), s.sheets, "" if s.sheets == 1 else "s", roundi(s.waste_pct), s.cost]
 		b.pressed.connect(_select.bind(g))
 		_tab_box.add_child(b)
 		_tabs[g] = b
@@ -767,7 +767,7 @@ func _rebuild_tabs() -> void:
 		l.theme_type_variation = "DimLabel"
 		l.text = "No glass assigned yet."
 		_tab_box.add_child(l)
-	_info.text = "%d sheets · about $%d" % [total_sheets, roundi(total_cost)] if not _by_glass.is_empty() else ""
+	_info.text = "%d sheets · about $%.2f" % [total_sheets, total_cost] if not _by_glass.is_empty() else ""
 	_sheet_label.text = "%d / %d" % [sheet_i + 1, maxi(1, sheets().size())]
 	if _state.has(gid):
 		_size_opt.select(maxi(0, SheetLayout.SHEET_SIZES.find(_state[gid].size)))

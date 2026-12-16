@@ -275,6 +275,7 @@ func _names(list_key: String) -> Array:
 func _build_controls() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_side.add_child(scroll)
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -371,6 +372,10 @@ func _build_controls() -> void:
 	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_info.custom_minimum_size = Vector2(250, 0)
 	v.add_child(_info)
+	# Room to scroll the last rows clear of the floating status pills.
+	var pad := Control.new()
+	pad.custom_minimum_size = Vector2(0, 56)
+	v.add_child(pad)
 
 
 func _sync_controls() -> void:
