@@ -19,9 +19,12 @@ This first build covers the Design step only.
 | Window select | Drag right on empty paper (blue box, takes shapes fully inside) |
 | Crossing select | Drag left on empty paper (green dashed box, takes anything it touches) |
 | Select all | Ctrl+A |
-| Cycle grid (square, hex, polar, off) | G |
-| Hide grid | Shift+G |
-| Toggle origin and axes | X |
+| Trim (Shift+click extends), Mirror, Rotate, Array, Polar array, Offset | T, M, Q, R, P, O |
+| Cycle grid style (square, hex, polar) | G |
+| Grid on/off | F7 or Shift+G |
+| Grid snap, ortho, object snaps | F9, F8, F3 |
+| Piece fill, origin and axes | F6, X |
+| All controls | F1 or the "? Controls" button |
 | Zoom | Mouse wheel |
 | Pan | Middle or right drag |
 | Fit panel | Home |
@@ -51,8 +54,10 @@ Projects save as `.glassbench` JSON files. Units are inches, with the origin at 
 godot --headless --path . --script res://tests/run_tests.gd
 ```
 
+Also `test_trim.gd`, `test_transform.gd`, `test_pieces.gd` and `test_modify_tools.gd` in `tests/`.
+
 ## Next
 
-Trim, mirror, array, polar array, offset and fillet tools; piece detection from closed shapes; then the Glass and Pattern steps.
+Fillet and spline; then the Glass step (assign sheets to detected pieces) and the Pattern step (numbered pieces, 1:1 Letter or Ledger print).
 
 Font: Pixelify Sans, SIL Open Font License (see `assets/fonts/OFL.txt`).

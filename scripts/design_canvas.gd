@@ -7,6 +7,17 @@ extends Control
 
 signal status_changed(text: String)
 signal shapes_changed
+signal tool_changed(tool: String)
+
+const Trim := preload("res://scripts/modify/trim.gd")
+const Transform := preload("res://scripts/modify/transform.gd")
+const Pieces := preload("res://scripts/pieces.gd")
+const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset"]
+const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar"]
+const PIECE_PALETTE := [
+	Color(0.97, 0.60, 0.65), Color(0.60, 0.80, 0.97), Color(0.70, 0.93, 0.65),
+	Color(0.99, 0.86, 0.55), Color(0.80, 0.70, 0.96), Color(0.62, 0.92, 0.88),
+]
 
 const PX_PER_IN := 48.0
 const SNAP_RADIUS_PX := 12.0
@@ -44,6 +55,13 @@ var show_axes := true
 var zoom := 1.0
 var pan := Vector2(120, 60)
 var selection: Array[int] = []
+var ortho := false
+var show_pieces := true
+var array_cols := 3
+var array_rows := 1
+var polar_count := 6
+var offset_dist := 0.25
+var pieces: Array = []
 
 var _clicks: Array[Vector2] = []
 var _hover := Vector2.ZERO
@@ -54,17 +72,21 @@ var _hover_handle := Vector2i(-1, -1)  # (shape index, handle index)
 var _panning := false
 var _press := {}  # active left-button gesture in the select tool
 var _intersections := PackedVector2Array()
+var _mod_shape := -1  # offset tool: shape waiting for its side click
 var _undo: Array = []
 var _redo: Array = []
 var _font: Font
+
+
+func _init() -> void:
+	shapes_changed.connect(_rebuild_cache)
 
 
 func _ready() -> void:
 	focus_mode = Control.FOCUS_ALL
 	clip_contents = true
 	_font = get_theme_default_font()
-	resized.connect(queue_redraw)
-	shapes_changed.connect(_rebuild_cache)
+	resized.connect(refresh_pieces)
 	_apply_cursor()
 
 
@@ -95,6 +117,16 @@ func reset_view() -> void:
 
 func _rebuild_cache() -> void:
 	_intersections = Geo.all_intersections(project.shapes)
+	refresh_pieces()
+
+
+## Recomputes the closed pieces (glass patterns) from the current lines.
+func refresh_pieces() -> void:
+	if show_pieces:
+		pieces = Pieces.find_pieces(project.shapes, Rect2(0, 0, project.width_in, project.height_in))
+	else:
+		pieces = []
+	queue_redraw()
 
 
 ## Snaps a point in inches. Sets _snap_kind to what it snapped to ("" for none).
@@ -186,10 +218,16 @@ func set_tool(t: String) -> void:
 	tool = t
 	_clicks.clear()
 	_press = {}
-	if t != "select":
+	_mod_shape = -1
+	var msg := ""
+	if t in SELECTION_TOOLS and selection.is_empty():
+		msg = "Select shapes first, then pick %s again." % t.capitalize()
+		tool = "select"
+	elif t != "select" and t not in SELECTION_TOOLS:
 		selection.clear()
 	_apply_cursor()
-	status_changed.emit(_tool_hint())
+	tool_changed.emit(tool)
+	status_changed.emit(msg if msg != "" else _tool_hint())
 	queue_redraw()
 
 
@@ -262,6 +300,7 @@ func redo() -> void:
 func cancel() -> void:
 	_clicks.clear()
 	_press = {}
+	_mod_shape = -1
 	if tool != "select":
 		set_tool("select")
 	else:
@@ -275,6 +314,7 @@ func load_project(p: ProjectData) -> void:
 	_redo.clear()
 	selection.clear()
 	_clicks.clear()
+	_mod_shape = -1
 	reset_view()
 	shapes_changed.emit()
 
@@ -354,7 +394,163 @@ func _tool_hint() -> String:
 			return "Circle: click the center." if _clicks.is_empty() else "Circle: click to set the radius."
 		"arc":
 			return ["Arc: click the start point.", "Arc: click the end point.", "Arc: click a point the arc passes through."][_clicks.size()]
+		"trim":
+			return "Trim: click the part of a shape to remove. Shift+click extends. Esc exits."
+		"mirror":
+			return "Mirror: pick first point of mirror line" if _clicks.is_empty() else "Mirror: pick second point of mirror line"
+		"rotate":
+			return "Rotate: pick the pivot point" if _clicks.is_empty() else "Rotate: pick a point to set the angle"
+		"array":
+			return "Array: pick the base point" if _clicks.is_empty() else "Array: pick the second point (sets spacing, %dx%d)" % [array_cols, array_rows]
+		"polar":
+			return "Polar array: pick the center (%d copies in all)" % polar_count
+		"offset":
+			return "Offset: click a shape (distance %s in)" % offset_dist if _mod_shape < 0 else "Offset: click the side to offset toward"
 	return ""
+
+
+# ---------- modify tools ----------
+
+func _ortho_point(p: Vector2) -> Vector2:
+	if not ortho or _clicks.is_empty():
+		return p
+	var a := _clicks[0] if tool != "line" else _clicks[_clicks.size() - 1]
+	return Vector2(p.x, a.y) if absf(p.x - a.x) >= absf(p.y - a.y) else Vector2(a.x, p.y)
+
+
+func _selected_shapes() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for i in selection:
+		if i < project.shapes.size():
+			out.append(project.shapes[i].duplicate(true))
+	return out
+
+
+## One canvas click in inches (what _gui_input does for non-select tools). Snaps itself.
+func click_at(p_in: Vector2, shift := false) -> void:
+	if tool == "select":
+		return
+	if tool in MODIFY_TOOLS:
+		_modify_click(p_in, shift)
+	else:
+		var p := snap(p_in)
+		if tool == "line" and _clicks.size() == 1:
+			p = _ortho_point(p)
+		_draw_click(p)
+
+
+func _append_shapes(list: Array[Dictionary]) -> Array[int]:
+	var idx: Array[int] = []
+	for s in list:
+		project.shapes.append(s)
+		idx.append(project.shapes.size() - 1)
+	return idx
+
+
+func _modify_click(raw: Vector2, shift: bool) -> void:
+	match tool:
+		"trim":
+			var i := pick(raw)
+			if i >= 0:
+				var res: Array[Dictionary] = []
+				if shift:
+					res.append(Trim.extend(project.shapes, i, raw))
+				else:
+					res = Trim.trim(project.shapes, i, raw)
+				if not (res.size() == 1 and res[0] == project.shapes[i]):
+					_push_undo()
+					project.shapes.remove_at(i)
+					_append_shapes(res)
+					selection.clear()
+					_hover_shape = -1
+					shapes_changed.emit()
+		"offset":
+			if _mod_shape < 0:
+				_mod_shape = pick(raw)
+			else:
+				var res := Transform.offset(project.shapes[_mod_shape], offset_dist, snap(raw))
+				if not res.is_empty():
+					_push_undo()
+					_append_shapes(res)
+					shapes_changed.emit()
+				_mod_shape = -1
+		"mirror", "rotate", "array":
+			var p := snap(raw)
+			if _clicks.size() == 1:
+				p = _ortho_point(p) if tool != "rotate" else p
+			_clicks.append(p)
+			if _clicks.size() == 2:
+				_finish_two_point(_clicks[0], _clicks[1])
+				_clicks.clear()
+		"polar":
+			var c := snap(raw)
+			var src := _selected_shapes()
+			var copies := Transform.polar_array(src, c, polar_count)
+			if not copies.is_empty():
+				_push_undo()
+				_append_shapes(copies)
+				shapes_changed.emit()
+	status_changed.emit(_tool_hint())
+	queue_redraw()
+
+
+func _finish_two_point(a: Vector2, b: Vector2) -> void:
+	if a.is_equal_approx(b):
+		return
+	var src := _selected_shapes()
+	if src.is_empty():
+		return
+	match tool:
+		"mirror":
+			var out: Array[Dictionary] = []
+			for s in src:
+				out.append_array(Transform.mirror(s, a, b))
+			_push_undo()
+			selection = _append_shapes(out)
+		"rotate":
+			var out: Array[Dictionary] = []
+			for s in src:
+				out.append_array(Transform.rotate(s, a, (b - a).angle()))
+			_push_undo()
+			var order := selection.duplicate()
+			order.sort()
+			order.reverse()
+			for i in order:
+				project.shapes.remove_at(i)
+			selection = _append_shapes(out)
+		"array":
+			var d := b - a
+			var copies := Transform.rect_array(src, array_cols, array_rows, d.x, d.y)
+			if copies.is_empty():
+				return
+			_push_undo()
+			_append_shapes(copies)
+	shapes_changed.emit()
+
+
+## Ghost of what the current tool would produce at the hover point.
+func _ghost_shapes() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var h := _ortho_point(_hover) if tool in ["mirror", "array"] else _hover
+	match tool:
+		"mirror":
+			if _clicks.size() == 1 and not _clicks[0].is_equal_approx(h):
+				for s in _selected_shapes():
+					out.append_array(Transform.mirror(s, _clicks[0], h))
+		"rotate":
+			if _clicks.size() == 1 and not _clicks[0].is_equal_approx(h):
+				for s in _selected_shapes():
+					out.append_array(Transform.rotate(s, _clicks[0], (h - _clicks[0]).angle()))
+		"array":
+			if _clicks.size() == 1:
+				var d := h - _clicks[0]
+				out = Transform.rect_array(_selected_shapes(), array_cols, array_rows, d.x, d.y)
+		"polar":
+			out = Transform.polar_array(_selected_shapes(), _hover, polar_count)
+		"offset":
+			if _mod_shape >= 0 and _mod_shape < project.shapes.size():
+				out = Transform.offset(project.shapes[_mod_shape], offset_dist, _hover)
+	return out
 
 
 # ---------- select tool ----------
@@ -442,8 +638,9 @@ func _gui_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				_panning = mb.pressed
 			MOUSE_BUTTON_RIGHT:
-				if mb.pressed and not _clicks.is_empty():
+				if mb.pressed and (not _clicks.is_empty() or _mod_shape >= 0):
 					_clicks.clear()
+					_mod_shape = -1
 					queue_redraw()
 				else:
 					_panning = mb.pressed
@@ -453,7 +650,7 @@ func _gui_input(event: InputEvent) -> void:
 					if tool == "select":
 						_select_press(mb.position, mb.shift_pressed or mb.ctrl_pressed)
 					else:
-						_draw_click(snap(to_inches(mb.position)))
+						click_at(to_inches(mb.position), mb.shift_pressed)
 				elif tool == "select":
 					_select_release()
 		accept_event()
@@ -473,6 +670,10 @@ func _gui_input(event: InputEvent) -> void:
 				_apply_cursor()
 		else:
 			_hover = snap(_hover_raw)
+			if tool in ["trim", "offset"]:
+				_hover_shape = pick(_hover_raw)
+			if tool == "line" and _clicks.size() == 1:
+				_hover = _ortho_point(_hover)
 		queue_redraw()
 
 
@@ -499,8 +700,17 @@ func _draw() -> void:
 	draw_rect(Rect2(p0, Vector2(project.width_in, project.height_in) * s), Color(0, 0, 0, 0.25), false, 1.0)
 
 	_draw_grid()
+	if show_pieces:
+		for i in pieces.size():
+			var poly: PackedVector2Array = pieces[i].poly
+			var sp := PackedVector2Array()
+			for q in poly:
+				sp.append(to_screen(q))
+			if sp.size() >= 3 and not Geometry2D.triangulate_polygon(sp).is_empty():
+				var col: Color = PIECE_PALETTE[i % PIECE_PALETTE.size()]
+				draw_colored_polygon(sp, Color(col, 0.25))
 
-	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and tool == "select":
+	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or tool in ["trim", "offset"]):
 		_draw_shape(project.shapes[_hover_shape], C_HOVER, 9.0)
 	for i in project.shapes.size():
 		if i in selection:
@@ -544,6 +754,12 @@ func _draw_shape(sh: Dictionary, color: Color, width: float) -> void:
 
 
 func _draw_preview() -> void:
+	if tool in MODIFY_TOOLS:
+		for g in _ghost_shapes():
+			_draw_shape(g, C_PREVIEW, 1.0)
+		for c in _clicks:
+			draw_circle(to_screen(c), 4.0, C_PREVIEW)
+		return
 	if _clicks.is_empty() or tool == "select":
 		return
 	var a := _clicks[0]

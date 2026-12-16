@@ -16,16 +16,53 @@ const DRAW_TOOLS := [
 	["select", "Cutter", "V"], ["line", "Line", "L"], ["arc", "Arc", "A"],
 	["circle", "Circle", "C"], ["box", "Box", "B"],
 ]
-const LATER_TOOLS := [
-	["Spline", "S"], ["Trim", "T"], ["Mirror", "M"], ["Array", "R"],
-	["Polar array", "P"], ["Offset", "O"], ["Fillet", "F"],
+const MOD_TOOLS := [
+	["trim", "Trim", "T"], ["mirror", "Mirror", "M"], ["rotate", "Rotate", "Q"],
+	["array", "Array", "R"], ["polar", "Polar array", "P"], ["offset", "Offset", "O"],
 ]
+const LATER_TOOLS := [["Spline", "S"], ["Fillet", "F"]]
+const SB_ON := Color("3e8ed0")
+const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nF1 all controls"
+const CONTROLS_TEXT := """[b]Selecting[/b]
+Click a shape to select it. Shift or Ctrl click adds or removes.
+Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
+Drag LEFT on empty paper: crossing select (green dashed). Anything it touches.
+Ctrl+A selects all. Esc clears the selection, or backs out of a tool.
+Drag a selected shape to move it. Drag a white handle to reshape.
+
+[b]Drawing[/b]  (tools stay on until Esc)
+V cutter (select) · L line · A arc (start, end, point on arc) · C circle · B box
+Right click ends a chain of lines.
+
+[b]Modify[/b]  (select first for Mirror, Rotate, Array, Polar)
+T trim: click the part to cut away. Shift+click extends a line to the next edge.
+M mirror: pick two points for the mirror line. Originals stay.
+Q rotate: pick a pivot, then a point for the angle.
+R array: pick a base point, then the spacing point. Columns and rows in the side panel.
+P polar array: pick the center. Count in the side panel.
+O offset: click a shape, then the side. Distance in the side panel.
+
+[b]View[/b]
+Wheel zooms. Middle or right drag pans. Home fits the panel.
+
+[b]Status bar toggles[/b]
+F7 or G grid (G cycles square, hex, polar; Shift+G off) · F9 grid snap
+F8 ortho (lock to horizontal or vertical) · F3 object snaps (pick kinds with the arrow)
+X origin and axes · F6 piece fill · F1 this window
+
+[b]Files[/b]
+Ctrl+S save · Ctrl+O open · Delete or Backspace removes the selection"""
 
 var canvas: DesignCanvas
 var status: Label
 var shape_count: Label
-var grid_option: OptionButton
-var step_option: OptionButton
+var sb_buttons := {}
+var grid_menu: PopupMenu
+var osnap_menu: PopupMenu
+var last_grid := "square"
+var controls_dialog: AcceptDialog
+var opt_box: VBoxContainer
+var opt_rows := {}
 var width_spin: SpinBox
 var height_spin: SpinBox
 var name_edit: LineEdit
@@ -43,6 +80,7 @@ func _ready() -> void:
 	_build_ui()
 	canvas.status_changed.connect(func(t: String) -> void: status.text = t)
 	canvas.shapes_changed.connect(_refresh_counts)
+	canvas.tool_changed.connect(_on_tool_changed)
 	canvas.set_tool("select")
 	tool_buttons["select"].button_pressed = true
 	_setup_cursors()
@@ -89,6 +127,14 @@ func _build_theme() -> Theme:
 	t.set_stylebox("normal", "OptionButton", _box(BUTTON, INK, 3, 2))
 	t.set_stylebox("hover", "OptionButton", _box(BUTTON_HOVER, INK, 3, 2))
 	t.set_stylebox("pressed", "OptionButton", _box(BUTTON_HOVER, INK, 3, 2))
+	t.set_type_variation("StatusToggle", "Button")
+	t.set_stylebox("normal", "StatusToggle", _box(Color("232836"), INK, 2))
+	t.set_stylebox("hover", "StatusToggle", _box(BUTTON_HOVER, INK, 2))
+	t.set_stylebox("pressed", "StatusToggle", _box(SB_ON, INK, 2))
+	t.set_stylebox("hover_pressed", "StatusToggle", _box(SB_ON.lightened(0.15), INK, 2))
+	t.set_color("font_pressed_color", "StatusToggle", TEXT)
+	t.set_color("font_hover_pressed_color", "StatusToggle", TEXT)
+	t.set_font_size("font_size", "StatusToggle", 13)
 	return t
 
 
@@ -128,9 +174,17 @@ func _build_ui() -> void:
 	body.add_child(canvas_frame)
 	body.add_child(_side_panel())
 
-	status = Label.new()
-	status.add_theme_color_override("font_color", TEXT_DIM)
-	root.add_child(status)
+	root.add_child(_status_bar())
+	controls_dialog = AcceptDialog.new()
+	controls_dialog.title = "Controls"
+	controls_dialog.ok_button_text = "Got it"
+	var rt := RichTextLabel.new()
+	rt.bbcode_enabled = true
+	rt.fit_content = true
+	rt.custom_minimum_size = Vector2(640, 0)
+	rt.text = CONTROLS_TEXT
+	controls_dialog.add_child(rt)
+	add_child(controls_dialog)
 
 
 func _header() -> Control:
@@ -193,7 +247,20 @@ func _tool_rack() -> Control:
 		b.pressed.connect(func() -> void: canvas.set_tool(id))
 		tool_buttons[id] = b
 		v.add_child(b)
-	v.add_child(_small_label("Modify (next build)"))
+	v.add_child(_small_label("Modify"))
+	for t in MOD_TOOLS:
+		var b := Button.new()
+		b.text = "%s  %s" % [t[2], t[1]]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.toggle_mode = true
+		b.button_group = group
+		b.custom_minimum_size = Vector2(128, 36)
+		b.tooltip_text = "%s (%s)" % [t[1], t[2]]
+		var id: String = t[0]
+		b.pressed.connect(func() -> void: _pick_tool(id))
+		tool_buttons[id] = b
+		v.add_child(b)
+	v.add_child(_small_label("Later"))
 	for t in LATER_TOOLS:
 		var b := Button.new()
 		b.text = "%s  %s" % [t[1], t[0]]
@@ -226,8 +293,8 @@ func _side_panel() -> Control:
 	var size_row := HBoxContainer.new()
 	width_spin = _spin(8.0)
 	height_spin = _spin(8.0)
-	width_spin.value_changed.connect(func(x: float) -> void: canvas.project.width_in = x; canvas.queue_redraw())
-	height_spin.value_changed.connect(func(y: float) -> void: canvas.project.height_in = y; canvas.queue_redraw())
+	width_spin.value_changed.connect(func(x: float) -> void: canvas.project.width_in = x; canvas.refresh_pieces(); canvas.queue_redraw())
+	height_spin.value_changed.connect(func(y: float) -> void: canvas.project.height_in = y; canvas.refresh_pieces(); canvas.queue_redraw())
 	size_row.add_child(width_spin)
 	var times := Label.new()
 	times.text = "×"
@@ -235,45 +302,16 @@ func _side_panel() -> Control:
 	size_row.add_child(height_spin)
 	v.add_child(size_row)
 
-	v.add_child(_small_label("Grid (G cycles, Shift+G off)"))
-	grid_option = OptionButton.new()
-	for m in DesignCanvas.GRID_MODES:
-		grid_option.add_item(m.capitalize())
-	grid_option.select(1)
-	grid_option.item_selected.connect(func(i: int) -> void: canvas.grid_mode = DesignCanvas.GRID_MODES[i]; canvas.queue_redraw())
-	v.add_child(grid_option)
-
-	v.add_child(_small_label("Grid step"))
-	step_option = OptionButton.new()
-	for s in ["1/8 in", "1/4 in", "1/2 in", "1 in"]:
-		step_option.add_item(s)
-	step_option.select(1)
-	step_option.item_selected.connect(func(i: int) -> void: canvas.grid_step_in = [0.125, 0.25, 0.5, 1.0][i]; canvas.queue_redraw())
-	v.add_child(step_option)
-
-	var snap_box := CheckBox.new()
-	snap_box.text = "Snapping on"
-	snap_box.button_pressed = true
-	snap_box.toggled.connect(func(on: bool) -> void: canvas.snap_enabled = on)
-	v.add_child(snap_box)
-
-	v.add_child(_small_label("Snap to"))
-	var snap_grid := GridContainer.new()
-	snap_grid.columns = 2
-	for kind in DesignCanvas.SNAP_KINDS:
-		var cb := CheckBox.new()
-		cb.text = kind.capitalize()
-		cb.button_pressed = true
-		var k: String = kind
-		cb.toggled.connect(func(on: bool) -> void: canvas.snaps[k] = on)
-		snap_grid.add_child(cb)
-	v.add_child(snap_grid)
-
-	var axes_box := CheckBox.new()
-	axes_box.text = "Origin and axes (X)"
-	axes_box.button_pressed = true
-	axes_box.toggled.connect(func(on: bool) -> void: canvas.show_axes = on; canvas.queue_redraw())
-	v.add_child(axes_box)
+	opt_box = VBoxContainer.new()
+	opt_box.add_theme_constant_override("separation", 6)
+	opt_box.add_child(_small_label("Tool options"))
+	opt_rows["array"] = _opt_row([["Columns", 3, 1, 50, 1, func(x: float) -> void: canvas.array_cols = int(x)], ["Rows", 1, 1, 50, 1, func(x: float) -> void: canvas.array_rows = int(x)]])
+	opt_rows["polar"] = _opt_row([["Count", 6, 2, 72, 1, func(x: float) -> void: canvas.polar_count = int(x)]])
+	opt_rows["offset"] = _opt_row([["Distance (in)", 0.25, 0.0625, 12, 0.0625, func(x: float) -> void: canvas.offset_dist = x]])
+	for k in opt_rows:
+		opt_box.add_child(opt_rows[k])
+	opt_box.visible = false
+	v.add_child(opt_box)
 
 	shape_count = Label.new()
 	shape_count.add_theme_color_override("font_color", TEXT_DIM)
@@ -287,7 +325,7 @@ func _side_panel() -> Control:
 	keys.add_theme_color_override("font_color", TEXT_DIM)
 	keys.add_theme_font_size_override("font_size", 13)
 	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	keys.text = "Wheel zooms. Middle or right drag pans. Home fits the panel. Esc returns to the cutter. Shift or Ctrl click adds to a selection, drag on empty paper to box select, Ctrl+A selects all. Ctrl+Z undo, Ctrl+Y redo. Delete removes."
+	keys.text = COMMON_KEYS
 	v.add_child(keys)
 	return panel
 
@@ -327,6 +365,134 @@ func _setup_cursors() -> void:
 			Input.set_custom_mouse_cursor(load(pair[0]), pair[1], Vector2(6, 6))
 
 
+func _opt_row(fields: Array) -> Control:
+	var g := GridContainer.new()
+	g.columns = 2
+	for f in fields:
+		g.add_child(_small_label(f[0]))
+		var sp := SpinBox.new()
+		sp.min_value = f[2]
+		sp.max_value = f[3]
+		sp.step = f[4]
+		sp.value = f[1]
+		sp.value_changed.connect(f[5])
+		g.add_child(sp)
+	return g
+
+
+func _on_tool_changed(t: String) -> void:
+	if tool_buttons.has(t):
+		tool_buttons[t].button_pressed = true
+	opt_box.visible = opt_rows.has(t)
+	for k in opt_rows:
+		opt_rows[k].visible = k == t
+
+
+# ---------- status bar ----------
+
+func _sb_toggle(row: HBoxContainer, key: String, text: String, tip: String, on: bool, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.toggle_mode = true
+	b.button_pressed = on
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.theme_type_variation = "StatusToggle"
+	b.toggled.connect(cb)
+	sb_buttons[key] = b
+	row.add_child(b)
+	return b
+
+
+func _sb_arrow(row: HBoxContainer, tip: String) -> PopupMenu:
+	var m := MenuButton.new()
+	m.text = "▾"
+	m.tooltip_text = tip
+	m.flat = false
+	m.theme_type_variation = "StatusToggle"
+	row.add_child(m)
+	var pm := m.get_popup()
+	pm.hide_on_checkable_item_selection = false
+	return pm
+
+
+func _status_bar() -> Control:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _box(Color("161a22"), INK, 3, 0))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	panel.add_child(row)
+	status = Label.new()
+	status.add_theme_color_override("font_color", TEXT_DIM)
+	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status.clip_text = true
+	row.add_child(status)
+
+	_sb_toggle(row, "grid", "GRID", "Grid display (F7, G cycles style)", true, func(on: bool) -> void: _set_grid(last_grid if on else "off"))
+	grid_menu = _sb_arrow(row, "Grid style and step")
+	for i in DesignCanvas.GRID_MODES.size():
+		if i > 0:
+			grid_menu.add_radio_check_item(String(DesignCanvas.GRID_MODES[i]).capitalize(), i)
+	grid_menu.add_separator("Step")
+	var steps := [0.125, 0.25, 0.5, 1.0]
+	var names := ["1/8 in", "1/4 in", "1/2 in", "1 in"]
+	for i in steps.size():
+		grid_menu.add_radio_check_item(names[i], 100 + i)
+	grid_menu.id_pressed.connect(func(id: int) -> void:
+		if id >= 100:
+			canvas.grid_step_in = steps[id - 100]
+			canvas.queue_redraw()
+		else:
+			_set_grid(DesignCanvas.GRID_MODES[id])
+		_sync_status_bar())
+
+	_sb_toggle(row, "gsnap", "SNAP", "Snap to grid (F9)", canvas.snaps["grid"], func(on: bool) -> void: canvas.snaps["grid"] = on)
+	_sb_toggle(row, "ortho", "ORTHO", "Lock to horizontal or vertical (F8)", canvas.ortho, func(on: bool) -> void: canvas.ortho = on)
+	_sb_toggle(row, "osnap", "OSNAP", "Object snaps (F3)", canvas.snap_enabled, func(on: bool) -> void: canvas.snap_enabled = on)
+	osnap_menu = _sb_arrow(row, "Pick object snap kinds")
+	var kinds: Array = DesignCanvas.SNAP_KINDS.filter(func(k: String) -> bool: return k != "grid")
+	for i in kinds.size():
+		osnap_menu.add_check_item(String(kinds[i]).capitalize(), i)
+	osnap_menu.id_pressed.connect(func(id: int) -> void:
+		var k: String = kinds[id]
+		canvas.snaps[k] = not canvas.snaps[k]
+		_sync_status_bar())
+	_sb_toggle(row, "axes", "AXES", "Origin and XYZ axes (X)", canvas.show_axes, func(on: bool) -> void: canvas.show_axes = on; canvas.queue_redraw())
+	_sb_toggle(row, "fill", "FILL", "Tint detected glass pieces (F6)", canvas.show_pieces, func(on: bool) -> void: canvas.show_pieces = on; canvas.queue_redraw())
+	var help := Button.new()
+	help.text = "? Controls"
+	help.tooltip_text = "All controls and hotkeys (F1)"
+	help.focus_mode = Control.FOCUS_NONE
+	help.theme_type_variation = "StatusToggle"
+	help.pressed.connect(func() -> void: controls_dialog.popup_centered())
+	row.add_child(help)
+	_sync_status_bar.call_deferred()
+	return panel
+
+
+func _set_grid(mode: String) -> void:
+	if mode != "off":
+		last_grid = mode
+	canvas.grid_mode = mode
+	canvas.queue_redraw()
+	_sync_status_bar()
+
+
+func _sync_status_bar() -> void:
+	var states := {"grid": canvas.grid_mode != "off", "gsnap": canvas.snaps["grid"], "ortho": canvas.ortho,
+		"osnap": canvas.snap_enabled, "axes": canvas.show_axes, "fill": canvas.show_pieces}
+	for k in states:
+		sb_buttons[k].set_pressed_no_signal(states[k])
+	for i in grid_menu.item_count:
+		var id := grid_menu.get_item_id(i)
+		if id >= 100:
+			grid_menu.set_item_checked(i, is_equal_approx([0.125, 0.25, 0.5, 1.0][id - 100], canvas.grid_step_in))
+		elif not grid_menu.is_item_separator(i):
+			grid_menu.set_item_checked(i, DesignCanvas.GRID_MODES[id] == last_grid)
+	for i in osnap_menu.item_count:
+		osnap_menu.set_item_checked(i, canvas.snaps[DesignCanvas.SNAP_KINDS.filter(func(k: String) -> bool: return k != "grid")[i]])
+
+
 # ---------- hotkeys ----------
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -351,16 +517,28 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_A: _pick_tool("arc")
 			KEY_C: _pick_tool("circle")
 			KEY_B: _pick_tool("box")
+			KEY_T: _pick_tool("trim")
+			KEY_M: _pick_tool("mirror")
+			KEY_Q: _pick_tool("rotate")
+			KEY_R: _pick_tool("array")
+			KEY_P: _pick_tool("polar")
+			KEY_O: _pick_tool("offset")
 			KEY_G:
 				if k.shift_pressed:
-					canvas.grid_mode = "off"
-					canvas.queue_redraw()
+					_set_grid("off")
 				else:
-					canvas.cycle_grid()
-				grid_option.select(DesignCanvas.GRID_MODES.find(canvas.grid_mode))
+					var i := (DesignCanvas.GRID_MODES.find(canvas.grid_mode) % 3) + 1
+					_set_grid(DesignCanvas.GRID_MODES[i])
+			KEY_F7: _set_grid("off" if canvas.grid_mode != "off" else last_grid)
+			KEY_F9: canvas.snaps["grid"] = not canvas.snaps["grid"]; _sync_status_bar()
+			KEY_F8: canvas.ortho = not canvas.ortho; _sync_status_bar()
+			KEY_F3: canvas.snap_enabled = not canvas.snap_enabled; _sync_status_bar()
+			KEY_F6: canvas.show_pieces = not canvas.show_pieces; canvas.queue_redraw(); _sync_status_bar()
+			KEY_F1: controls_dialog.popup_centered()
 			KEY_X:
 				canvas.show_axes = not canvas.show_axes
 				canvas.queue_redraw()
+				_sync_status_bar()
 			KEY_HOME: canvas.reset_view()
 			KEY_ESCAPE:
 				canvas.cancel()
@@ -373,8 +551,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _pick_tool(id: String) -> void:
 	canvas.set_tool(id)
-	if tool_buttons.has(id):
-		tool_buttons[id].button_pressed = true
+	if tool_buttons.has(canvas.tool):
+		tool_buttons[canvas.tool].button_pressed = true
 
 
 # ---------- files ----------
