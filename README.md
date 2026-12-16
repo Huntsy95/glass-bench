@@ -13,7 +13,11 @@ This first build covers the Design step only.
 
 | Action | Input |
 | --- | --- |
-| Select, Line, Arc, Circle, Box | V, L, A, C, B |
+| Cutter (select), Line, Arc, Circle, Box | V, L, A, C, B |
+| Back to the cutter | Esc |
+| Add to selection | Shift or Ctrl click |
+| Box select | Drag on empty paper |
+| Select all | Ctrl+A |
 | Cycle grid (square, hex, polar, off) | G |
 | Hide grid | Shift+G |
 | Toggle origin and axes | X |
@@ -21,10 +25,14 @@ This first build covers the Design step only.
 | Pan | Middle or right drag |
 | Fit panel | Home |
 | Undo, redo | Ctrl+Z, Ctrl+Y |
-| Cancel, delete | Esc, Delete |
+| Delete selection | Delete |
 | Save, open | Ctrl+S, Ctrl+O |
 
-Lines chain from the last point until you press Esc or right-click. Arcs take three clicks: start, end, then a point the arc passes through. Snapping prefers line ends, corners and centers over the grid.
+Draw tools stay active until Esc, like CAD. Lines chain from the last point; right-click ends a chain. Arcs take three clicks: start, end, then a point the arc passes through.
+
+The glass cutter is the default pointer. Hovering a shape outlines it. Click to select, drag to move, and drag the white handles to reshape (line ends, box corners, circle center and radius, arc start, end and middle).
+
+Snaps, each toggleable in the side panel: end, mid, center, intersection, tangent (while drawing a line) and grid. Object snaps win over the grid.
 
 Projects save as `.glassbench` JSON files. Units are inches, with the origin at the panel's bottom-left corner.
 

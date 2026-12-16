@@ -12,6 +12,10 @@ func _init() -> void:
 	_test_save_load()
 	_test_library()
 	_test_snap_and_draw()
+	_test_intersections()
+	_test_tangent()
+	_test_editing()
+	_test_selection()
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)
 
@@ -83,4 +87,62 @@ func _test_snap_and_draw() -> void:
 	check(c.snap(Vector2(3.05, 2.98)).is_equal_approx(Vector2(3.0, 3.0)), "snaps to a line end before the grid")
 	var s := c.to_screen(Vector2(2, 3))
 	check(c.to_inches(s).is_equal_approx(Vector2(2, 3)), "screen and inch coordinates round-trip")
+	c.free()
+
+
+func _test_intersections() -> void:
+	var shapes: Array[Dictionary] = [
+		{"type": "line", "a": Vector2(0, 0), "b": Vector2(4, 4)},
+		{"type": "line", "a": Vector2(0, 4), "b": Vector2(4, 0)},
+	]
+	var hits := Geo.all_intersections(shapes)
+	check(hits.size() == 1 and hits[0].is_equal_approx(Vector2(2, 2)), "line crosses line")
+	var lc := Geo.intersect_prims({"seg": true, "a": Vector2(-3, 0), "b": Vector2(3, 0)}, {"seg": false, "c": Vector2.ZERO, "r": 2.0, "start": 0.0, "sweep": TAU})
+	check(lc.size() == 2, "line crosses circle twice")
+	var cc := Geo.intersect_prims({"seg": false, "c": Vector2(0, 0), "r": 2.0, "start": 0.0, "sweep": TAU}, {"seg": false, "c": Vector2(2, 0), "r": 2.0, "start": 0.0, "sweep": TAU})
+	check(cc.size() == 2 and is_equal_approx(cc[0].x, 1.0), "circle crosses circle")
+	# Upper half arc only meets the horizontal line y=1 above the center.
+	var arc := Geo.arc_from_three_points(Vector2(2, 0), Vector2(-2, 0), Vector2(0, 2))
+	var la := Geo.intersect_prims({"seg": true, "a": Vector2(-3, -1), "b": Vector2(3, -1)}, Geo.primitives(arc)[0])
+	check(la.is_empty(), "line below an upper arc does not hit it")
+	var box_only: Array[Dictionary] = [{"type": "box", "a": Vector2(0, 0), "b": Vector2(2, 2)}]
+	check(Geo.all_intersections(box_only).is_empty(), "a box alone has no intersections")
+
+
+func _test_tangent() -> void:
+	var shapes: Array[Dictionary] = [{"type": "circle", "center": Vector2.ZERO, "radius": 1.0}]
+	var t := Geo.tangent_points(Vector2(2, 0), shapes)
+	check(t.size() == 2, "two tangent points from outside a circle")
+	if t.size() == 2:
+		var radial: Vector2 = t[0]
+		check(is_zero_approx(radial.dot(Vector2(2, 0) - t[0])), "tangent line is perpendicular to the radius")
+
+
+func _test_editing() -> void:
+	var box := {"type": "box", "a": Vector2(0, 0), "b": Vector2(2, 2)}
+	var b2 := Geo.with_handle(box, 2, Vector2(3, 4))
+	check(b2.a.is_equal_approx(Vector2(0, 0)) and b2.b.is_equal_approx(Vector2(3, 4)), "dragging a box corner keeps the opposite corner")
+	var circle := {"type": "circle", "center": Vector2(1, 1), "radius": 1.0}
+	check(is_equal_approx(Geo.with_handle(circle, 1, Vector2(4, 1)).radius, 3.0), "dragging the circle handle sets the radius")
+	var moved := Geo.moved({"type": "line", "a": Vector2(0, 0), "b": Vector2(1, 0)}, Vector2(2, 3))
+	check(moved.a.is_equal_approx(Vector2(2, 3)) and moved.b.is_equal_approx(Vector2(3, 3)), "moving a line shifts both ends")
+	var arc := Geo.arc_from_three_points(Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1))
+	var arc2 := Geo.with_handle(arc, 2, Vector2(0, 2))
+	var pts := Geo.shape_points(arc2)
+	check(pts[0].is_equal_approx(Vector2(1, 0)) and pts[pts.size() / 2].is_equal_approx(Vector2(0, 2)), "dragging the arc's middle reshapes it")
+
+
+func _test_selection() -> void:
+	var c := DesignCanvas.new()
+	c.project.shapes.append({"type": "line", "a": Vector2(0, 0), "b": Vector2(1, 0)})
+	c.project.shapes.append({"type": "line", "a": Vector2(0, 1), "b": Vector2(1, 1)})
+	c.select_all()
+	check(c.selection.size() == 2, "select all")
+	c.delete_selected()
+	check(c.project.shapes.is_empty(), "delete removes every selected shape")
+	c.undo()
+	check(c.project.shapes.size() == 2, "undo brings them back")
+	c.tool = "line"
+	c.cancel()
+	check(c.tool == "select", "Esc returns to the cutter")
 	c.free()

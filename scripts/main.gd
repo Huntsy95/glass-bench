@@ -13,7 +13,7 @@ const FONT_PATH := "res://assets/fonts/PixelifySans-Medium.ttf"
 
 const STEPS := ["Design", "Glass", "Pattern", "Cut", "Grind", "Foil", "Solder", "Finish"]
 const DRAW_TOOLS := [
-	["select", "Select", "V"], ["line", "Line", "L"], ["arc", "Arc", "A"],
+	["select", "Cutter", "V"], ["line", "Line", "L"], ["arc", "Arc", "A"],
 	["circle", "Circle", "C"], ["box", "Box", "B"],
 ]
 const LATER_TOOLS := [
@@ -43,7 +43,9 @@ func _ready() -> void:
 	_build_ui()
 	canvas.status_changed.connect(func(t: String) -> void: status.text = t)
 	canvas.shapes_changed.connect(_refresh_counts)
-	canvas.set_tool("line")
+	canvas.set_tool("select")
+	tool_buttons["select"].button_pressed = true
+	_setup_cursors()
 	_refresh_counts()
 	await get_tree().process_frame
 	canvas.reset_view()
@@ -250,10 +252,22 @@ func _side_panel() -> Control:
 	v.add_child(step_option)
 
 	var snap_box := CheckBox.new()
-	snap_box.text = "Snap to grid and line ends"
+	snap_box.text = "Snapping on"
 	snap_box.button_pressed = true
 	snap_box.toggled.connect(func(on: bool) -> void: canvas.snap_enabled = on)
 	v.add_child(snap_box)
+
+	v.add_child(_small_label("Snap to"))
+	var snap_grid := GridContainer.new()
+	snap_grid.columns = 2
+	for kind in DesignCanvas.SNAP_KINDS:
+		var cb := CheckBox.new()
+		cb.text = kind.capitalize()
+		cb.button_pressed = true
+		var k: String = kind
+		cb.toggled.connect(func(on: bool) -> void: canvas.snaps[k] = on)
+		snap_grid.add_child(cb)
+	v.add_child(snap_grid)
 
 	var axes_box := CheckBox.new()
 	axes_box.text = "Origin and axes (X)"
@@ -273,7 +287,7 @@ func _side_panel() -> Control:
 	keys.add_theme_color_override("font_color", TEXT_DIM)
 	keys.add_theme_font_size_override("font_size", 13)
 	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	keys.text = "Wheel zooms. Middle or right drag pans. Home fits the panel. Ctrl+Z undo, Ctrl+Y redo. Esc cancels. Delete removes the selection."
+	keys.text = "Wheel zooms. Middle or right drag pans. Home fits the panel. Esc returns to the cutter. Shift or Ctrl click adds to a selection, drag on empty paper to box select, Ctrl+A selects all. Ctrl+Z undo, Ctrl+Y redo. Delete removes."
 	v.add_child(keys)
 	return panel
 
@@ -306,6 +320,13 @@ func _sync_fields() -> void:
 	height_spin.set_value_no_signal(canvas.project.height_in)
 
 
+func _setup_cursors() -> void:
+	# The glass cutter is the default pointer; it lights up over things you can edit.
+	for pair in [["res://assets/cursors/cutter.svg", Input.CURSOR_ARROW], ["res://assets/cursors/cutter_hover.svg", Input.CURSOR_POINTING_HAND]]:
+		if ResourceLoader.exists(pair[0]):
+			Input.set_custom_mouse_cursor(load(pair[0]), pair[1], Vector2(6, 6))
+
+
 # ---------- hotkeys ----------
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -317,6 +338,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var handled := true
 	if k.ctrl_pressed:
 		match k.keycode:
+			KEY_A: canvas.select_all()
 			KEY_Z: canvas.undo()
 			KEY_Y: canvas.redo()
 			KEY_S: _on_save()
@@ -340,7 +362,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				canvas.show_axes = not canvas.show_axes
 				canvas.queue_redraw()
 			KEY_HOME: canvas.reset_view()
-			KEY_ESCAPE: canvas.cancel()
+			KEY_ESCAPE:
+				canvas.cancel()
+				tool_buttons[canvas.tool].button_pressed = true
 			KEY_DELETE, KEY_BACKSPACE: canvas.delete_selected()
 			_: handled = false
 	if handled:
