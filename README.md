@@ -21,6 +21,9 @@ This first build covers the Design step only.
 | Select all | Ctrl+A |
 | Trim (Shift+click extends), Mirror, Rotate, Array, Polar array, Offset | T, M, Q, R, P, O |
 | Command line (LINE, L, TRIM, ZOOM, THEME name...; Enter or Space runs, empty Enter repeats) | Ctrl+9 or the CMD button |
+| Scale selection (base point, then a typed factor like 12/8 or a click: factor = inches from base; SCALE, SC) | K |
+| Rescale whole drawing and panel size | RESCALE factor (command line) |
+| Make a layer current (creates it if missing) | LAYER name, LA name |
 | Cycle grid style (square, hex, polar) | G |
 | Grid on/off | F7 or Shift+G |
 | Grid snap, ortho, object snaps | F9, F8, F3 |
@@ -33,6 +36,8 @@ This first build covers the Design step only.
 | Undo, redo | Ctrl+Z, Ctrl+Y |
 | Delete selection | Delete |
 | Save, open | Ctrl+S, Ctrl+O |
+
+Layers (side panel): each layer has a color, a weight (hairline, 1/8, 3/16, 7/32, 1/4, 3/8 in, drawn at that real width so foil-weight lines grow with zoom), a line type (solid, dashed, dotted, center), V (visible), L (locked) and Cut toggles. Only visible Cut layers form glass pieces; turn Cut off for reference or construction lines. New shapes go on the current layer; "Move selection here" reassigns the selection. Projects save as format 2; format 1 files still open (all shapes land on layer 0).
 
 Draw tools stay active until Esc, like CAD. Lines chain from the last point; right-click ends a chain. Arcs take three clicks: start, end, then a point the arc passes through.
 

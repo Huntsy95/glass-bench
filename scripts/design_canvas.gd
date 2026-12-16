@@ -10,13 +10,15 @@ signal shapes_changed
 signal tool_changed(tool: String)
 signal cursor_moved(p_in: Vector2, from_pt: Variant)
 signal option_changed(key: String, value: float)  ## typed offset distance / polar count
+signal layer_list_changed  ## layers added, current layer moved, project loaded (rebuild the panel list)
+signal layers_changed  ## any layer property changed (redraw, rebuild pieces)
 
 const Trim := preload("res://scripts/modify/trim.gd")
 const Transform := preload("res://scripts/modify/transform.gd")
 const Pieces := preload("res://scripts/pieces.gd")
-const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset"]
+const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset", "scale"]
 const Coord := preload("res://scripts/coord_input.gd")
-const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar"]
+const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar", "scale"]
 
 const PX_PER_IN := 48.0
 const SNAP_RADIUS_PX := 12.0
@@ -90,6 +92,8 @@ var _buf := ""  # typed-input buffer
 
 func _init() -> void:
 	shapes_changed.connect(_rebuild_cache)
+	layers_changed.connect(_on_layers_changed)
+	layer_list_changed.connect(_on_layers_changed)
 
 
 func _ready() -> void:
@@ -126,14 +130,83 @@ func reset_view() -> void:
 # ---------- snapping ----------
 
 func _rebuild_cache() -> void:
-	_intersections = Geo.all_intersections(project.shapes)
+	_intersections = Geo.all_intersections(project.visible_shapes())
 	refresh_pieces()
+
+
+func _on_layers_changed() -> void:
+	var keep: Array[int] = []
+	for i in selection:
+		if i < project.shapes.size() and _editable(i):
+			keep.append(i)
+	selection = keep
+	_hover_shape = -1
+	_rebuild_cache()
+
+
+## Visible and unlocked: the shape can be picked and edited.
+func _editable(i: int) -> bool:
+	var sh: Dictionary = project.shapes[i]
+	return project.shape_visible(sh) and not project.shape_locked(sh)
+
+
+# ---------- layers ----------
+
+func set_current_layer(i: int) -> void:
+	project.current_layer = clampi(i, 0, project.layers.size() - 1)
+	layer_list_changed.emit()
+
+
+func add_layer(lname: String) -> int:
+	project.layers.append(ProjectData.make_layer(lname))
+	project.current_layer = project.layers.size() - 1
+	layer_list_changed.emit()
+	return project.current_layer
+
+
+func set_layer_prop(i: int, key: String, value: Variant) -> void:
+	if i < 0 or i >= project.layers.size():
+		return
+	project.layers[i][key] = value
+	layers_changed.emit()
+
+
+func layer_color(i: int) -> Color:
+	var c: Variant = project.layers[i].color
+	return c if c is Color else C_LINE
+
+
+func move_selection_to_layer(i: int) -> void:
+	if selection.is_empty() or i < 0 or i >= project.layers.size():
+		return
+	_push_undo()
+	for k in selection:
+		project.shapes[k]["layer"] = i
+	shapes_changed.emit()
+	_on_layers_changed()
+
+
+## Scale every shape about the origin and the panel with it (RESCALE command).
+func rescale_all(factor: float) -> bool:
+	if factor <= 0.0:
+		return false
+	_push_undo()
+	var out: Array[Dictionary] = []
+	for sh in project.shapes:
+		out.append_array(Transform.scale(sh, Vector2.ZERO, factor))
+	project.shapes = out
+	project.width_in *= factor
+	project.height_in *= factor
+	selection.clear()
+	shapes_changed.emit()
+	reset_view()
+	return true
 
 
 ## Recomputes the closed pieces (glass patterns) from the current lines.
 func refresh_pieces() -> void:
 	if show_pieces:
-		pieces = Pieces.find_pieces(project.shapes, Rect2(0, 0, project.width_in, project.height_in))
+		pieces = Pieces.find_pieces(project.cut_shapes(), Rect2(0, 0, project.width_in, project.height_in))
 	else:
 		pieces = []
 	queue_redraw()
@@ -157,6 +230,8 @@ func snap(p: Vector2, skip: Array[int] = []) -> Vector2:
 		if i in skip:
 			continue
 		var s: Dictionary = project.shapes[i]
+		if not project.shape_visible(s):
+			continue
 		if snaps.end:
 			for q in Geo.endpoints(s):
 				consider.call(q, "end")
@@ -261,6 +336,8 @@ func cycle_grid() -> void:
 
 func add_shape(s: Dictionary) -> void:
 	_push_undo()
+	if not s.has("layer"):
+		s["layer"] = project.current_layer
 	project.shapes.append(s)
 	shapes_changed.emit()
 	queue_redraw()
@@ -284,7 +361,8 @@ func delete_selected() -> void:
 func select_all() -> void:
 	selection.clear()
 	for i in project.shapes.size():
-		selection.append(i)
+		if _editable(i):
+			selection.append(i)
 	queue_redraw()
 
 
@@ -329,6 +407,7 @@ func load_project(p: ProjectData) -> void:
 	_clicks.clear()
 	_mod_shape = -1
 	reset_view()
+	layer_list_changed.emit()
 	shapes_changed.emit()
 
 
@@ -343,6 +422,8 @@ func pick(p: Vector2) -> int:
 	var best := -1
 	var best_d := PICK_RADIUS_PX / scale_px()
 	for i in project.shapes.size():
+		if not _editable(i):
+			continue
 		var d := Geo.distance_to_shape(p, project.shapes[i])
 		if d < best_d:
 			best_d = d
@@ -419,6 +500,8 @@ func _tool_hint() -> String:
 			return "Polar array: pick the center (%d copies in all)" % polar_count
 		"offset":
 			return "Offset: click a shape (distance %s in)" % offset_dist if _mod_shape < 0 else "Offset: click the side to offset toward"
+		"scale":
+			return "Scale: pick the base point" if _clicks.is_empty() else "Scale: type a factor (12/8), or click: factor = distance from base in inches"
 	return ""
 
 
@@ -473,6 +556,9 @@ func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
 					res = Trim.trim(project.shapes, i, raw)
 				if not (res.size() == 1 and res[0] == project.shapes[i]):
 					_push_undo()
+					var lay: int = project.layer_of(project.shapes[i])
+					for r in res:
+						r["layer"] = lay
 					project.shapes.remove_at(i)
 					_append_shapes(res)
 					selection.clear()
@@ -496,6 +582,11 @@ func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
 			if _clicks.size() == 2:
 				_finish_two_point(_clicks[0], _clicks[1])
 				_clicks.clear()
+		"scale":
+			_clicks.append(raw if exact else snap(raw))
+			if _clicks.size() == 2:
+				scale_selection(_clicks[0], _clicks[0].distance_to(_clicks[1]))
+				_clicks.clear()
 		"polar":
 			var c := raw if exact else snap(raw)
 			var src := _selected_shapes()
@@ -506,6 +597,27 @@ func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
 				shapes_changed.emit()
 	status_changed.emit(_tool_hint())
 	queue_redraw()
+
+
+## Scales the selection in place about `base`. Undoable. Returns false for factor <= 0.
+func scale_selection(base: Vector2, factor: float) -> bool:
+	if factor <= 0.0 or selection.is_empty():
+		status_changed.emit("Scale factor must be above zero.")
+		return false
+	var out: Array[Dictionary] = []
+	for s in _selected_shapes():
+		out.append_array(Transform.scale(s, base, factor))
+	_push_undo()
+	var order := selection.duplicate()
+	order.sort()
+	order.reverse()
+	for i in order:
+		project.shapes.remove_at(i)
+	selection = _append_shapes(out)
+	shapes_changed.emit()
+	status_changed.emit("Scaled x%s" % String.num(factor, 4))
+	queue_redraw()
+	return true
 
 
 func _finish_two_point(a: Vector2, b: Vector2) -> void:
@@ -561,6 +673,12 @@ func _ghost_shapes() -> Array[Dictionary]:
 				out = Transform.rect_array(_selected_shapes(), array_cols, array_rows, d.x, d.y)
 		"polar":
 			out = Transform.polar_array(_selected_shapes(), _hover, polar_count)
+		"scale":
+			if _clicks.size() == 1:
+				var f := _clicks[0].distance_to(_hover)
+				if f > 0.0:
+					for s in _selected_shapes():
+						out.append_array(Transform.scale(s, _clicks[0], f))
 		"offset":
 			if _mod_shape >= 0 and _mod_shape < project.shapes.size():
 				out = Transform.offset(project.shapes[_mod_shape], offset_dist, _hover)
@@ -627,6 +745,8 @@ func _select_release() -> void:
 		var crossing: bool = _press.end.x < _press.start.x
 		var r := Rect2(to_inches(_press.start), Vector2.ZERO).expand(to_inches(_press.end))
 		for i in project.shapes.size():
+			if not _editable(i):
+				continue
 			var sh: Dictionary = project.shapes[i]
 			var hit := Geo.touches_rect(sh, r) if crossing else r.encloses(Geo.bounds(sh))
 			if hit and not i in selection:
@@ -739,13 +859,18 @@ func _draw() -> void:
 				draw_colored_polygon(sp, Color(col, piece_alpha))
 
 	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or tool in ["trim", "offset"]):
-		_draw_shape(project.shapes[_hover_shape], C_HOVER, 9.0)
+		_draw_shape(project.shapes[_hover_shape], C_HOVER, maxf(9.0 * line_width, _layer_px(project.shapes[_hover_shape]) + 6.0), true)
 	for i in project.shapes.size():
+		var sh: Dictionary = project.shapes[i]
+		if not project.shape_visible(sh):
+			continue
+		var lay: Dictionary = project.layers[project.layer_of(sh)]
+		var wpx := _layer_px(sh)
 		if i in selection:
-			_draw_shape(project.shapes[i], C_INK, 6.0)
-			_draw_shape(project.shapes[i], C_SELECT, 3.0)
+			_draw_shape(sh, C_INK, maxf(6.0 * line_width, wpx + 4.0), true)
+			_draw_shape(sh, C_SELECT, maxf(3.0 * line_width, wpx), true)
 		else:
-			_draw_shape(project.shapes[i], C_LINE, 2.0)
+			_draw_shape(sh, layer_color(project.layer_of(sh)), wpx, true, lay.linetype)
 	for i in selection:
 		if i < project.shapes.size():
 			var hs := Geo.handles(project.shapes[i])
@@ -773,13 +898,64 @@ func _draw() -> void:
 	_draw_input_box()
 
 
-func _draw_shape(sh: Dictionary, color: Color, width: float) -> void:
+## Pixel width of a shape: theme line width, or the layer weight at zoom if that is bigger.
+func _layer_px(sh: Dictionary) -> float:
+	var l: Dictionary = project.layers[project.layer_of(sh)]
+	return maxf(2.0 * line_width, float(l.weight) * scale_px())
+
+
+## `width` is scaled by the theme line width, unless `px` (already final pixels).
+func _draw_shape(sh: Dictionary, color: Color, width: float, px := false, linetype := "solid") -> void:
 	var pts := Geo.shape_points(sh)
 	var sp := PackedVector2Array()
 	for q in pts:
 		sp.append(to_screen(q))
-	if sp.size() >= 2:
-		draw_polyline(sp, color, width * line_width, true)
+	if sp.size() < 2:
+		return
+	var w := width if px else width * line_width
+	if linetype == "solid":
+		draw_polyline(sp, color, w, true)
+	else:
+		for run in _dash_runs(sp, linetype, w):
+			draw_polyline(run, color, w, true)
+
+
+## Splits a screen polyline into the "on" runs of a dash pattern, measured along its length.
+static func _dash_runs(sp: PackedVector2Array, linetype: String, w: float) -> Array[PackedVector2Array]:
+	var pat: Array
+	match linetype:
+		"dashed":
+			pat = [10.0 + w, 6.0 + w * 0.5]
+		"dotted":
+			pat = [maxf(2.0, w * 0.8), 3.0 + w * 1.2]
+		"center":
+			pat = [20.0 + w, 5.0 + w * 0.5, 4.0 + w * 0.6, 5.0 + w * 0.5]
+		_:
+			pat = [1e9]
+	var runs: Array[PackedVector2Array] = []
+	var idx := 0
+	var left: float = pat[0]
+	var cur := PackedVector2Array([sp[0]])
+	for i in range(1, sp.size()):
+		var a := sp[i - 1]
+		var b := sp[i]
+		var seg := a.distance_to(b)
+		var pos := 0.0
+		while seg - pos > left:
+			pos += left
+			var q := a.lerp(b, pos / seg)
+			if idx % 2 == 0:
+				cur.append(q)
+				runs.append(cur)
+			idx = (idx + 1) % pat.size()
+			left = pat[idx]
+			cur = PackedVector2Array([q]) if idx % 2 == 0 else PackedVector2Array()
+		left -= seg - pos
+		if idx % 2 == 0:
+			cur.append(b)
+	if idx % 2 == 0 and cur.size() >= 2:
+		runs.append(cur)
+	return runs
 
 
 func _draw_preview() -> void:
@@ -788,6 +964,9 @@ func _draw_preview() -> void:
 			_draw_shape(g, C_PREVIEW, 1.0)
 		for c in _clicks:
 			draw_circle(to_screen(c), 4.0, C_PREVIEW)
+		if tool == "scale" and _clicks.size() == 1 and _font:
+			draw_line(to_screen(_clicks[0]), to_screen(_hover), C_PREVIEW, 1.0)
+			draw_string(_font, to_screen(_hover) + Vector2(14, -12), "x%.2f" % _clicks[0].distance_to(_hover), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, C_PREVIEW)
 		return
 	if _clicks.is_empty() or tool == "select":
 		return
@@ -972,6 +1151,16 @@ func commit_input() -> bool:
 		option_changed.emit("offset_dist", offset_dist)
 		_buf = ""
 		status_changed.emit("Offset distance %s in." % String.num(offset_dist, 4))
+		queue_redraw()
+		return true
+	if plain != null and tool == "scale":
+		if _clicks.is_empty():
+			status_changed.emit("Scale: pick the base point first, then type the factor.")
+			return false
+		var base := _clicks[0]
+		_clicks.clear()
+		_buf = ""
+		scale_selection(base, float(plain))
 		queue_redraw()
 		return true
 	if plain != null and tool == "polar":

@@ -34,7 +34,10 @@ static func _map(s: Dictionary, f_pt: Callable, f_ang: Callable, keeps_box: bool
 				var b: Vector2 = s["b"]
 				var cs: Array[Vector2] = [a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)]
 				for i in 4:
-					out.append({"type": "line", "a": f_pt.call(cs[i]), "b": f_pt.call(cs[(i + 1) % 4])})
+					var ln := {"type": "line", "a": f_pt.call(cs[i]), "b": f_pt.call(cs[(i + 1) % 4])}
+					if s.has("layer"):
+						ln["layer"] = s["layer"]
+					out.append(ln)
 		"circle":
 			var c := s.duplicate(true)
 			c["center"] = f_pt.call(s["center"])
@@ -50,6 +53,19 @@ static func _map(s: Dictionary, f_pt: Callable, f_ang: Callable, keeps_box: bool
 		_:
 			out.append(s.duplicate(true))
 	return out
+
+
+## Uniform scale about `base`. Circles and arcs scale their radius; boxes stay boxes.
+static func scale(s: Dictionary, base: Vector2, factor: float) -> Array[Dictionary]:
+	if factor <= 0.0:
+		return [s]
+	var out := s.duplicate(true)
+	for k in ["a", "b", "center"]:
+		if out.has(k):
+			out[k] = base + (out[k] - base) * factor
+	if out.has("radius"):
+		out["radius"] = float(out["radius"]) * factor
+	return [out]
 
 
 static func mirror(s: Dictionary, p0: Vector2, p1: Vector2) -> Array[Dictionary]:

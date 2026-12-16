@@ -13,6 +13,8 @@ const ALIASES := {
 	"array": "array", "ar": "array", "r": "array",
 	"polar": "polar", "arraypolar": "polar", "p": "polar",
 	"offset": "offset", "o": "offset",
+	"scale": "scale", "sc": "scale", "rescale": "rescale",
+	"layer": "layer", "la": "layer",
 	"select": "select", "v": "select",
 	"erase": "erase", "e": "erase", "delete": "erase",
 	"undo": "undo", "u": "undo",

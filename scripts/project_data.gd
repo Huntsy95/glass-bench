@@ -4,7 +4,9 @@ extends RefCounted
 ## Saved as JSON with a .glassbench extension. Units are inches, Y up, origin at the
 ## panel's bottom-left corner.
 
-const FORMAT := 1
+const FORMAT := 2
+const LINETYPES := ["solid", "dashed", "dotted", "center"]
+const WEIGHTS := [0.0, 0.125, 0.1875, 0.21875, 0.25, 0.375]  ## inches; 0 = hairline
 const EXTENSION := "glassbench"
 
 var name := "Untitled panel"
@@ -12,7 +14,61 @@ var width_in := 8.0
 var height_in := 8.0
 var foil := "7/32"
 var shapes: Array[Dictionary] = []
+## Layer: {name, color (Color, or null = theme line color), weight (in), linetype, visible, locked, cuts}.
+## cuts = true: glass cut lines that form pieces. false: reference / construction.
+var layers: Array[Dictionary] = default_layers()
+var current_layer := 0
 var log_entries: Array[Dictionary] = []
+
+
+static func make_layer(lname: String, color: Variant = null, weight := 0.0, linetype := "solid", cuts := true) -> Dictionary:
+	return {"name": lname, "color": color, "weight": weight, "linetype": linetype, "visible": true, "locked": false, "cuts": cuts}
+
+
+static func default_layers() -> Array[Dictionary]:
+	return [
+		make_layer("Cut lines"),
+		make_layer("Foil 7/32", null, 0.21875),
+		make_layer("Reference", Color("3e63dd"), 0.0, "dashed", false),
+		make_layer("Border", null, 0.25),
+	]
+
+
+func layer_of(s: Dictionary) -> int:
+	return clampi(int(s.get("layer", 0)), 0, layers.size() - 1)
+
+
+func shape_visible(s: Dictionary) -> bool:
+	return layers[layer_of(s)].visible
+
+
+func shape_locked(s: Dictionary) -> bool:
+	return layers[layer_of(s)].locked
+
+
+## Visible shapes on cut layers: what piece detection sees.
+func cut_shapes() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for s in shapes:
+		var l: Dictionary = layers[layer_of(s)]
+		if l.visible and l.cuts:
+			out.append(s)
+	return out
+
+
+func visible_shapes() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for s in shapes:
+		if shape_visible(s):
+			out.append(s)
+	return out
+
+
+func find_layer(lname: String) -> int:
+	for i in layers.size():
+		if String(layers[i].name).to_lower() == lname.strip_edges().to_lower():
+			return i
+	return -1
 
 
 func to_dict() -> Dictionary:
@@ -25,6 +81,8 @@ func to_dict() -> Dictionary:
 		"width_in": width_in,
 		"height_in": height_in,
 		"foil": foil,
+		"layers": _layers_to_json(),
+		"current_layer": current_layer,
 		"shapes": out_shapes,
 		"log": log_entries,
 	}
@@ -36,14 +94,38 @@ static func from_dict(d: Dictionary) -> ProjectData:
 	p.width_in = float(d.get("width_in", p.width_in))
 	p.height_in = float(d.get("height_in", p.height_in))
 	p.foil = str(d.get("foil", p.foil))
+	var loaded: Array[Dictionary] = []
+	for l in d.get("layers", []):
+		if l is Dictionary:
+			var col: Variant = null
+			var cs := str(l.get("color", "theme"))
+			if cs != "theme" and cs != "":
+				col = Color.from_string(cs, Color.BLACK)
+			var lt := str(l.get("linetype", "solid"))
+			loaded.append({"name": str(l.get("name", "Layer")), "color": col, "weight": float(l.get("weight", 0.0)),
+				"linetype": lt if lt in LINETYPES else "solid", "visible": bool(l.get("visible", true)),
+				"locked": bool(l.get("locked", false)), "cuts": bool(l.get("cuts", true))})
+	if not loaded.is_empty():
+		p.layers = loaded
+	p.current_layer = clampi(int(d.get("current_layer", 0)), 0, p.layers.size() - 1)
 	for s in d.get("shapes", []):
 		var shape := _shape_from_json(s)
 		if not shape.is_empty():
+			shape["layer"] = clampi(int(shape.get("layer", 0)), 0, p.layers.size() - 1)
 			p.shapes.append(shape)
 	for e in d.get("log", []):
 		if e is Dictionary:
 			p.log_entries.append(e)
 	return p
+
+
+func _layers_to_json() -> Array:
+	var out: Array = []
+	for l in layers:
+		var o: Dictionary = l.duplicate()
+		o["color"] = (l.color as Color).to_html(false) if l.color is Color else "theme"
+		out.append(o)
+	return out
 
 
 func save_to(path: String) -> Error:

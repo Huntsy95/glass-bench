@@ -25,7 +25,7 @@ const DRAW_TOOLS := [
 ]
 const MOD_TOOLS := [
 	["trim", "Trim", "T"], ["mirror", "Mirror", "M"], ["rotate", "Rotate", "Q"],
-	["array", "Array", "R"], ["polar", "Polar array", "P"], ["offset", "Offset", "O"],
+	["array", "Array", "R"], ["polar", "Polar array", "P"], ["offset", "Offset", "O"], ["scale", "Scale", "K"],
 ]
 const LATER_TOOLS := [["Spline", "S"], ["Fillet", "F"]]
 var SB_ON := Color("3e8ed0")
@@ -37,9 +37,10 @@ var FRAME_COLOR := Color("23262d")
 var STATUS_COLOR := Color("161a22")
 const Themes := preload("res://scripts/themes.gd")
 const Commands := preload("res://scripts/commands.gd")
+const Coord := preload("res://scripts/coord_input.gd")
 const CMD_INPUT_START := "0123456789.-@("
 const SETTINGS_PATH := "user://settings.cfg"
-const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line\nF1 all controls"
+const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line\nF1 all controls"
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
 Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
@@ -64,6 +65,12 @@ Q rotate: pick a pivot, then a point for the angle.
 R array: pick a base point, then the spacing point. Columns and rows in the side panel.
 P polar array: pick the center. Count in the side panel.
 O offset: click a shape, then the side. Distance in the side panel.
+K scale: pick the base point, then type a factor (2 or 12/8) or click: factor = distance from base in inches. RESCALE 1.5 scales the whole drawing and the panel size.
+
+[b]Layers[/b]  (side panel)
+Click a layer name to make it current: new shapes go there. V shows or hides it, L locks it (drawn, but not pickable), Cut toggles glass cut lines (off = reference, no pieces).
+Weight draws lines at that width in inches (foil width scales with zoom). Pick a line type per layer. "Move selection here" reassigns the selected shapes.
+LAYER name (LA) makes that layer current, creating it if it is missing.
 
 [b]View[/b]
 Wheel zooms. Middle or right drag pans. Home fits the panel.
@@ -76,7 +83,7 @@ X origin and axes · F6 piece fill · F1 this window · F10 cycle theme · Shift
 [b]Command line[/b]  (Ctrl+9 or the CMD button toggles it; when on, letters type into it instead of firing hotkeys)
 Type a command, then Enter or Space. Empty Enter repeats the last command. Esc clears the text.
 LINE L · ARC A · CIRCLE C · BOX B REC RECTANG · TRIM TR T · EXTEND EX · MIRROR MI M · ROTATE RO Q
-ARRAY AR R · POLAR P · OFFSET O · SELECT V · ERASE E DELETE · UNDO U · REDO · ZOOM Z (fits the panel)
+ARRAY AR R · POLAR P · OFFSET O · SCALE SC K · RESCALE factor · LAYER LA name · SELECT V · ERASE E DELETE · UNDO U · REDO · ZOOM Z (fits the panel)
 GRID · SNAP · ORTHO · OSNAP · AXES · FILL (toggle, or add ON / OFF) · THEME name · FONT name · HELP ?
 While a tool is active, 3,4 or @12<45 typed there is a point; Enter places it.
 
@@ -103,6 +110,8 @@ var last_grid := "square"
 var controls_dialog: AcceptDialog
 var opt_box: VBoxContainer
 var opt_rows := {}
+var layers_box: VBoxContainer
+var _layers_dirty := false
 var width_spin: SpinBox
 var height_spin: SpinBox
 var name_edit: LineEdit
@@ -139,6 +148,7 @@ func _ready() -> void:
 	canvas.cursor_moved.connect(_on_cursor_moved)
 	canvas.option_changed.connect(_on_option_changed)
 	canvas.tool_changed.connect(_on_tool_changed)
+	canvas.layer_list_changed.connect(_rebuild_layers_ui)
 	canvas.apply_theme(_theme_dict(theme_id))
 	_sync_theme_option()
 	canvas.set_tool("select")
@@ -229,6 +239,7 @@ func apply_theme(id: String) -> void:
 		bg_rect.color = PANEL_DARK
 	if canvas:
 		canvas.apply_theme(t)
+		_rebuild_layers_ui()
 	_sync_theme_option()
 	var cf := ConfigFile.new()
 	cf.load(SETTINGS_PATH)
@@ -568,13 +579,31 @@ func _side_panel() -> Control:
 	opt_box.visible = false
 	v.add_child(opt_box)
 
+	v.add_child(_small_label("Layers"))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.custom_minimum_size = Vector2(0, 150)
+	layers_box = VBoxContainer.new()
+	layers_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layers_box.add_theme_constant_override("separation", 8)
+	scroll.add_child(layers_box)
+	v.add_child(scroll)
+	var lbtns := HBoxContainer.new()
+	var add_b := Button.new()
+	add_b.text = "+ Layer"
+	add_b.pressed.connect(func() -> void: canvas.add_layer("Layer %d" % (canvas.project.layers.size() + 1)))
+	lbtns.add_child(add_b)
+	var mv_b := Button.new()
+	mv_b.text = "Move selection here"
+	mv_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mv_b.pressed.connect(func() -> void: canvas.move_selection_to_layer(canvas.project.current_layer))
+	lbtns.add_child(mv_b)
+	v.add_child(lbtns)
+
 	shape_count = Label.new()
 	shape_count.theme_type_variation = "DimLabel"
 	v.add_child(shape_count)
-
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v.add_child(spacer)
 
 	var keys := Label.new()
 	keys.theme_type_variation = "DimLabel"
@@ -583,6 +612,84 @@ func _side_panel() -> Control:
 	keys.text = COMMON_KEYS
 	v.add_child(keys)
 	return panel
+
+
+func _rebuild_layers_ui() -> void:
+	if layers_box == null or _layers_dirty:
+		return
+	_layers_dirty = true
+	_do_rebuild_layers.call_deferred()
+
+
+func _do_rebuild_layers() -> void:
+	_layers_dirty = false
+	for c in layers_box.get_children():
+		layers_box.remove_child(c)
+		c.queue_free()
+	var group := ButtonGroup.new()
+	var pr := canvas.project
+	for i in pr.layers.size():
+		var l: Dictionary = pr.layers[i]
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 3)
+		var r1 := HBoxContainer.new()
+		var name_b := Button.new()
+		name_b.text = l.name
+		name_b.toggle_mode = true
+		name_b.button_group = group
+		name_b.button_pressed = i == pr.current_layer
+		name_b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		name_b.clip_text = true
+		name_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_b.tooltip_text = "Make current: new shapes go on this layer"
+		name_b.pressed.connect(func() -> void: pr.current_layer = i)
+		r1.add_child(name_b)
+		var cp := ColorPickerButton.new()
+		cp.custom_minimum_size = Vector2(30, 0)
+		cp.edit_alpha = false
+		cp.color = canvas.layer_color(i)
+		cp.tooltip_text = "Layer color"
+		cp.color_changed.connect(func(c: Color) -> void: canvas.set_layer_prop(i, "color", c))
+		r1.add_child(cp)
+		r1.add_child(_layer_toggle("V", "Visible", l.visible, func(on: bool) -> void: canvas.set_layer_prop(i, "visible", on)))
+		r1.add_child(_layer_toggle("L", "Locked: drawn but not pickable", l.locked, func(on: bool) -> void: canvas.set_layer_prop(i, "locked", on)))
+		r1.add_child(_layer_toggle("Cut", "On: glass cut lines that form pieces. Off: reference only", l.cuts, func(on: bool) -> void: canvas.set_layer_prop(i, "cuts", on)))
+		box.add_child(r1)
+		var r2 := HBoxContainer.new()
+		var wo := OptionButton.new()
+		var wnames := ["Hairline", "1/8 in", "3/16 in", "7/32 in", "1/4 in", "3/8 in"]
+		for k in wnames.size():
+			wo.add_item(wnames[k])
+		var best := 0
+		for k in ProjectData.WEIGHTS.size():
+			if absf(ProjectData.WEIGHTS[k] - float(l.weight)) < absf(ProjectData.WEIGHTS[best] - float(l.weight)):
+				best = k
+		wo.select(best)
+		wo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wo.tooltip_text = "Line weight"
+		wo.item_selected.connect(func(k: int) -> void: canvas.set_layer_prop(i, "weight", ProjectData.WEIGHTS[k]))
+		r2.add_child(wo)
+		var lo := OptionButton.new()
+		for t in ["Solid", "Dashed", "Dotted", "Center"]:
+			lo.add_item(t)
+		lo.select(maxi(0, ProjectData.LINETYPES.find(l.linetype)))
+		lo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lo.tooltip_text = "Line type"
+		lo.item_selected.connect(func(k: int) -> void: canvas.set_layer_prop(i, "linetype", ProjectData.LINETYPES[k]))
+		r2.add_child(lo)
+		box.add_child(r2)
+		layers_box.add_child(box)
+
+
+func _layer_toggle(text: String, tip: String, on: bool, cb: Callable) -> Button:
+	var b := Button.new()
+	b.theme_type_variation = "StatusToggle"
+	b.text = text
+	b.toggle_mode = true
+	b.button_pressed = on
+	b.tooltip_text = tip
+	b.toggled.connect(cb)
+	return b
 
 
 func _small_label(t: String) -> Label:
@@ -817,6 +924,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_R: _pick_tool("array")
 			KEY_P: _pick_tool("polar")
 			KEY_O: _pick_tool("offset")
+			KEY_K: _pick_tool("scale")
 			KEY_G:
 				if k.shift_pressed:
 					_set_grid("off")
@@ -991,6 +1099,26 @@ func run_command(text: String) -> bool:
 		"undo": canvas.undo()
 		"redo": canvas.redo()
 		"zoom": canvas.reset_view()
+		"rescale":
+			var f: Variant = Coord.eval_number(" ".join(args)) if not args.is_empty() else null
+			if f == null or float(f) <= 0.0:
+				_cmd_log("RESCALE needs a factor above zero, e.g. RESCALE 1.5 or RESCALE 12/8")
+				return false
+			canvas.rescale_all(float(f))
+			_sync_fields()
+			_cmd_log("Drawing and panel scaled x%s -> %s x %s in" % [String.num(float(f), 4), String.num(canvas.project.width_in, 3), String.num(canvas.project.height_in, 3)])
+		"layer":
+			var lname := " ".join(args)
+			if lname == "":
+				_cmd_log("Current layer: %s. Layers: %s" % [canvas.project.layers[canvas.project.current_layer].name, ", ".join(canvas.project.layers.map(func(l: Dictionary) -> String: return l.name))])
+			else:
+				var li := canvas.project.find_layer(lname)
+				if li < 0:
+					li = canvas.add_layer(lname.capitalize())
+					_cmd_log("Created layer %s." % canvas.project.layers[li].name)
+				else:
+					canvas.set_current_layer(li)
+					_cmd_log("Current layer: %s" % canvas.project.layers[li].name)
 		"help": controls_dialog.popup_centered()
 		"grid":
 			var on := _cmd_flag(args, canvas.grid_mode != "off")
