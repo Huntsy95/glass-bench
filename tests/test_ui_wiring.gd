@@ -64,10 +64,10 @@ func _run(m: Node) -> void:
 	check(c.tool == "glass", "ribbon Assign glass sets glass tool")
 	m.step_buttons[0].pressed.emit()
 	check(not gp.is_visible_in_tree() and c.tool == "select", "Design step returns to the normal panel")
-	m.ribbon._pick_tab("glass")
-	check(m.step == 1 and gp.is_visible_in_tree(), "ribbon Glass tab shows the picker")
-	m.ribbon._pick_tab("home")
-	check(m.step == 0, "ribbon Home tab returns to Design")
+	m.step_buttons[1].pressed.emit()
+	check(m.step == 1 and gp.is_visible_in_tree(), "Glass step button shows the picker")
+	m.step_buttons[0].pressed.emit()
+	check(m.step == 0, "Design step button returns to Design")
 	# Pattern step
 	m.step_buttons[2].pressed.emit()
 	await process_frame

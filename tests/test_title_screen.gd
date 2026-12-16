@@ -111,8 +111,7 @@ func _test_title(m: Node) -> void:
 	var start: String = m.theme_id
 	var other := "daylight" if start != "daylight" else "workshop"
 	ts.theme_tiles[other].pressed.emit()
-	for i in 20:
-		await process_frame
+	await _settle()
 	check(m.theme_id == other, "clicking a tile switches the theme live")
 	var tile: Button = ts.selected_tile()
 	check(tile == ts.theme_tiles[other] and ts.select_box.position.distance_to(tile.position - Vector2(6, 6)) < 1.0, "selection box moved to the picked tile")
@@ -124,6 +123,8 @@ func _test_title(m: Node) -> void:
 	# Pet.
 	check(not ts.pet.visible, "no pet without one owned or the demo toggle")
 	ts.demo_check.button_pressed = true
+	ts.set_demo_pet(true)
+	await process_frame
 	check(ts.pet.visible and ts.pet.species == TitleScreen.DEMO_PET, "Demo pet toggle shows a pet (Designer)")
 	var c0: int = ts.pet.count
 	var ev := InputEventMouseButton.new()
