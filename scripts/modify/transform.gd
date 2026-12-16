@@ -2,6 +2,7 @@ extends RefCounted
 ## Mirror, rotate, array and offset helpers. Static, pure: inputs are never mutated.
 
 const EPS := 1e-6
+const Geo := preload("res://scripts/geometry.gd")
 
 
 static func _box_lines(a: Vector2, b: Vector2) -> Array[Dictionary]:
@@ -183,3 +184,49 @@ static func offset(s: Dictionary, dist: float, side_point: Vector2) -> Array[Dic
 			bx["b"] = nhi
 			out.append(bx)
 	return out
+
+
+## Copies of `shapes` spaced evenly along `path` (line, arc, circle, spline, box). The base point
+## (usually the selection's center) lands on each path point; with `align` the copies turn with the
+## path tangent (relative to its start). Open paths put the first copy at the start and the last at
+## the end; closed ones spread `count` copies around.
+static func path_array(shapes: Array[Dictionary], base: Vector2, path_shape: Dictionary, count: int, align := true) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var pts := Geo.shape_points(path_shape)
+	if count < 1 or pts.size() < 2 or shapes.is_empty():
+		return out
+	var total := 0.0
+	for i in pts.size() - 1:
+		total += pts[i].distance_to(pts[i + 1])
+	if total < 1e-9:
+		return out
+	var closed: bool = path_shape.get("type", "") in ["circle", "box"]
+	var steps := count if closed else count - 1
+	var ang0 := 0.0
+	for k in count:
+		var dist := total * (float(k) / steps if steps > 0 else 0.0)
+		var at := _along(pts, dist)
+		if k == 0:
+			ang0 = at[1]
+		var rot: float = at[1] - ang0 if align else 0.0
+		for s in shapes:
+			var cs: Array[Dictionary] = [s.duplicate(true)]
+			if absf(rot) > 1e-12:
+				cs = rotate(s, base, rot)
+			for c in cs:
+				out.append_array(_translate(c, at[0] - base))
+	return out
+
+
+## [point, tangent angle] at arc length `dist` along polyline `pts`.
+static func _along(pts: PackedVector2Array, dist: float) -> Array:
+	var left := dist
+	for i in pts.size() - 1:
+		var seg := pts[i].distance_to(pts[i + 1])
+		if seg < 1e-12:
+			continue
+		if left <= seg + 1e-9 or i == pts.size() - 2:
+			var t := clampf(left / seg, 0.0, 1.0)
+			return [pts[i].lerp(pts[i + 1], t), (pts[i + 1] - pts[i]).angle()]
+		left -= seg
+	return [pts[pts.size() - 1], 0.0]

@@ -7,7 +7,7 @@ const EPS := 1e-9
 
 ## Fillet of two lines. Each click picks the side of the corner that is kept.
 ## Returns {"ok", "a": line, "b": line, "arc": Dictionary (empty when r = 0), "msg"}.
-static func fillet_lines(l1: Dictionary, l2: Dictionary, radius: float, c1: Vector2, c2: Vector2) -> Dictionary:
+static func fillet_lines(l1: Dictionary, l2: Dictionary, radius: float, c1: Vector2, c2: Vector2, chamfer := false) -> Dictionary:
 	var a1: Vector2 = l1.a
 	var b1: Vector2 = l1.b
 	var a2: Vector2 = l2.a
@@ -27,7 +27,7 @@ static func fillet_lines(l1: Dictionary, l2: Dictionary, radius: float, c1: Vect
 	var theta := acos(clampf(k1.dot(k2), -1.0, 1.0))
 	if theta < 1e-6 or theta > PI - 1e-6:
 		return {"ok": false, "msg": "Fillet: the lines do not form a corner."}
-	var tan_len := 0.0 if radius <= 0.0 else radius / tan(theta * 0.5)
+	var tan_len := 0.0 if radius <= 0.0 else (radius if chamfer else radius / tan(theta * 0.5))
 	var t1 := corner + k1 * tan_len
 	var t2 := corner + k2 * tan_len
 	var n1 := _trimmed(l1, corner, k1, t1)
@@ -35,7 +35,9 @@ static func fillet_lines(l1: Dictionary, l2: Dictionary, radius: float, c1: Vect
 	if n1.is_empty() or n2.is_empty():
 		return {"ok": false, "msg": "Fillet: the radius is too large for these lines."}
 	var arc := {}
-	if radius > 0.0:
+	if radius > 0.0 and chamfer:
+		arc = {"type": "line", "a": t1, "b": t2}
+	elif radius > 0.0:
 		var center := corner + (k1 + k2).normalized() * (radius / sin(theta * 0.5))
 		var st := (t1 - center).angle()
 		var en := (t2 - center).angle()
@@ -84,7 +86,7 @@ static func line_for(s: Dictionary, c: Vector2) -> Dictionary:
 
 ## Plans a fillet between shapes i and j at clicks ci / cj. Boxes are exploded into lines.
 ## Returns {"ok", "remove": [indices], "add": [shapes], "msg"}; nothing is mutated.
-static func plan(shapes: Array[Dictionary], i: int, ci: Vector2, j: int, cj: Vector2, radius: float) -> Dictionary:
+static func plan(shapes: Array[Dictionary], i: int, ci: Vector2, j: int, cj: Vector2, radius: float, chamfer := false) -> Dictionary:
 	var fail := {"ok": false, "remove": [], "add": [], "msg": "Fillet: pick two lines or box sides."}
 	if i < 0 or j < 0 or i >= shapes.size() or j >= shapes.size():
 		return fail
@@ -97,7 +99,7 @@ static func plan(shapes: Array[Dictionary], i: int, ci: Vector2, j: int, cj: Vec
 	if i == j:
 		if s1.get("type", "") != "box" or l1.side == l2.side:
 			return {"ok": false, "remove": [], "add": [], "msg": "Fillet: pick two different sides."}
-	var res := fillet_lines(l1, l2, radius, ci, cj)
+	var res := fillet_lines(l1, l2, radius, ci, cj, chamfer)
 	if not res.ok:
 		return {"ok": false, "remove": [], "add": [], "msg": res.msg}
 	var add: Array[Dictionary] = []

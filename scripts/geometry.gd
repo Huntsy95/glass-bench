@@ -365,3 +365,74 @@ static func touches_rect(s: Dictionary, r: Rect2) -> bool:
 			if Geometry2D.segment_intersects_segment(pts[i], pts[i + 1], c[k], c[(k + 1) % 4]) != null:
 				return true
 	return false
+
+
+## Circle of radius r tangent to two shapes (lines, circles, arcs as full circles), the solution whose
+## tangent points lie nearest the picks p1 / p2. Returns {center, radius} or {} when none exists.
+static func ttr_circle(s1: Dictionary, s2: Dictionary, r: float, p1: Vector2, p2: Vector2) -> Dictionary:
+	if r <= 0.0:
+		return {}
+	var loci: Array = []  # per shape: array of {line: [a, b]} or {circle: [c, R]}
+	for s in [s1, s2]:
+		var l: Array = []
+		match s.get("type", ""):
+			"line":
+				var a: Vector2 = s.a
+				var d: Vector2 = (s.b - a).normalized()
+				var n := Vector2(-d.y, d.x) * r
+				l = [{"p": a + n, "d": d}, {"p": a - n, "d": d}]
+			"circle", "arc":
+				var c: Vector2 = s.center
+				l = [{"c": c, "r": s.radius + r}]
+				if s.radius > r:
+					l.append({"c": c, "r": s.radius - r})
+				else:
+					l.append({"c": c, "r": r - s.radius})
+			_:
+				return {}
+		loci.append(l)
+	var best := {}
+	var best_cost := INF
+	for u in loci[0]:
+		for v in loci[1]:
+			for c in _locus_hits(u, v):
+				var cost: float = _tangent_point(s1, c, p1).distance_to(p1) + _tangent_point(s2, c, p2).distance_to(p2)
+				if cost < best_cost:
+					best_cost = cost
+					best = {"center": c, "radius": r}
+	return best
+
+
+static func _tangent_point(s: Dictionary, c: Vector2, near: Vector2) -> Vector2:
+	if s.get("type", "") == "line":
+		var a: Vector2 = s.a
+		var d: Vector2 = s.b - a
+		return a + d * ((c - a).dot(d) / d.length_squared())
+	var o: Vector2 = s.center
+	var dir := c - o
+	if dir.length() < 1e-12:
+		return near
+	return o + dir.normalized() * s.radius
+
+
+static func _locus_hits(u: Dictionary, v: Dictionary) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if u.has("p") and v.has("p"):
+		var h: Variant = Geometry2D.line_intersects_line(u.p, u.d, v.p, v.d)
+		if h != null:
+			out.append(h)
+	elif u.has("p") or v.has("p"):
+		var ln: Dictionary = u if u.has("p") else v
+		var ci: Dictionary = v if u.has("p") else u
+		var f: Vector2 = ln.p - ci.c
+		var d: Vector2 = ln.d
+		var b := f.dot(d)
+		var disc: float = b * b - (f.dot(f) - ci.r * ci.r)
+		if disc >= 0.0:
+			var sq := sqrt(disc)
+			out.append(ln.p + d * (-b - sq))
+			if sq > 1e-12:
+				out.append(ln.p + d * (-b + sq))
+	else:
+		out = _circle_circle(u.c, u.r, v.c, v.r)
+	return out

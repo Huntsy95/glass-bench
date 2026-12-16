@@ -13,10 +13,7 @@ func _init() -> void:
 	await _run(m)
 	# Restore settings defaults.
 	m.apply_theme("workshop")
-	m.apply_font("fredoka")
 	m.ribbon.reset_layout()
-	m.ribbon.set_dock("top")
-	m.ribbon.set_pinned(true)
 	if m.ribbon.minimized:
 		m.ribbon.toggle_minimized()
 	m._set_cmdline(true)
@@ -32,11 +29,12 @@ func check(cond: bool, label: String) -> void:
 		printerr("  FAIL ", label)
 
 
-func _key(code: Key, ctrl := false) -> InputEventKey:
+func _key(code: Key, ctrl := false, shift := false) -> InputEventKey:
 	var e := InputEventKey.new()
 	e.keycode = code
 	e.pressed = true
 	e.ctrl_pressed = ctrl
+	e.shift_pressed = shift
 	return e
 
 
@@ -84,7 +82,8 @@ func _run(m: Node) -> void:
 	m.run_command("PLOT")
 	check(m.step == 2, "PLOT command opens the pattern step")
 	m.step_buttons[0].pressed.emit()
-	# Fillet
+	# Fillet (reset variants so the Fillet button shows fillet)
+	m.ribbon.reset_layout()
 	(m.ribbon.tool_buttons["fillet"] as Button).pressed.emit()
 	check(c.tool == "fillet" and m.opt_rows["fillet"].visible and m.opt_box.visible, "ribbon fillet sets tool and shows radius row")
 	((m.opt_rows["fillet"] as Control).get_child(1) as SpinBox).value = 0.5
@@ -97,6 +96,24 @@ func _run(m: Node) -> void:
 	check(m.ribbon.minimized != was, "Ctrl+0 toggles minimize")
 	m._unhandled_key_input(_key(KEY_0, true))
 	check(m.ribbon.minimized == was, "Ctrl+0 toggles back")
+	# Ctrl+N asks before starting a new panel; Ctrl+P opens the print step
+	m._unhandled_key_input(_key(KEY_N, true))
+	check(m.new_dialog != null and m.new_dialog.visible, "Ctrl+N opens the new-panel prompt")
+	m.new_dialog.hide()
+	m._unhandled_key_input(_key(KEY_P, true))
+	check(m.step == 2, "Ctrl+P opens the print pattern step")
+	m.show_step(0)
+	(m.file_buttons["export"] as Button).pressed.emit()
+	check(m.step == 2, "Export icon opens the print pattern step")
+	m.show_step(0)
+	# Shift+F10 no longer cycles fonts; the FONT command just names the font
+	var th: String = m.theme_id
+	m._unhandled_key_input(_key(KEY_F10, false, true))
+	check(m.theme.default_font.resource_path.ends_with("SpaceGrotesk.ttf"), "Shift+F10 keeps Space Grotesk")
+	m.apply_theme(th)
+	# Header icons: Add layer is an icon, Move here is short
+	var add_b := m.find_child("AddLayer", true, false) as Button
+	check(add_b != null and (add_b.icon != null or add_b.text == "+"), "Add layer is an icon button")
 	# Area tool Enter with command line on
 	c.set_tool("area")
 	c.click_at(Vector2(0, 0), false, true)

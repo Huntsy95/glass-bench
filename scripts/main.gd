@@ -9,14 +9,8 @@ var BUTTON := Color("3a4357")
 var BUTTON_HOVER := Color("46506a")
 var TEXT := Color("eef1f6")
 var TEXT_DIM := Color("a9b3c4")
-const FONTS := [
-	["fredoka", "Fredoka (rounded)", "res://assets/fonts/Fredoka.ttf", 15],
-	["pixelify", "Pixelify (pixel)", "res://assets/fonts/PixelifySans-Medium.ttf", 15],
-	["nunito", "Nunito (soft)", "res://assets/fonts/Nunito.ttf", 15],
-	["grotesk", "Space Grotesk (CAD)", "res://assets/fonts/SpaceGrotesk.ttf", 14],
-	["atkinson", "Atkinson (readable)", "res://assets/fonts/AtkinsonHyperlegible.ttf", 15],
-	["vt323", "VT323 (terminal)", "res://assets/fonts/VT323.ttf", 19],
-]
+## The one UI font (CAD look). Other fonts were dropped.
+const UI_FONT_PATH := "res://assets/fonts/SpaceGrotesk.ttf"
 
 const STEPS := ["Design", "Glass", "Pattern", "Cut", "Grind", "Foil", "Solder", "Finish"]
 var SB_ON := Color("3e8ed0")
@@ -33,7 +27,7 @@ const PE := preload("res://scripts/export/pattern_export.gd")
 const PiecesLib := preload("res://scripts/pieces.gd")
 const CMD_INPUT_START := "0123456789.-@("
 const SETTINGS_PATH := "user://settings.cfg"
-const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line · Ctrl+0 ribbon\nF1 all controls"
+const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line · Ctrl+0 ribbon\n+ on a ribbon button: more options\nF1 all controls"
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
 Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
@@ -42,8 +36,11 @@ Ctrl+A selects all. Esc clears the selection, or backs out of a tool.
 Drag a selected shape to move it. Drag a white handle to reshape.
 
 [b]Drawing[/b]  (tools stay on until Esc)
-V cutter (select) · L line · A arc (start, end, point on arc) · C circle · B box
+V cutter (select) · L line · A arc (start, end, point on arc) · C circle · B box · S spline
 Right click ends a chain of lines.
+More ways to draw are in each ribbon button's + menu (or right-click the button):
+Arc: 3-point, start-center-end, center-start-end · Circle: center-radius, center-diameter, 2-point, 3-point, tangent-tangent-radius
+Box: corner to corner, from center, rotated (base edge, then height). The button then shows the way you picked.
 
 [b]Typed input[/b]  (any drawing or modify tool; type, then Enter or Space)
 3,4 exact point · @2,1 relative to the last point · @12*2<45 length and angle (degrees, counter-clockwise from right)
@@ -52,11 +49,12 @@ Math works: + - * / ( ) and fractions like 3/8 or 1+1/2 (Space commits, like Ent
 Backspace edits · Esc clears the text first, then Esc again leaves the tool
 
 [b]Modify[/b]  (select first for Mirror, Rotate, Array, Polar)
-T trim: click the part to cut away. Shift+click extends a line to the next edge.
+T trim: click the part to cut away. Shift+click extends a line to the next edge (Extend is also in the Trim + menu).
 M mirror: pick two points for the mirror line. Originals stay.
 Q rotate: pick a pivot, then a point for the angle.
 R array: pick a base point, then the spacing point. Columns and rows in the side panel.
-P polar array: pick the center. Count in the side panel.
+P polar array: pick the center. Count in the side panel. Path array (Array + menu): click a line, arc or spline to copy along.
+F fillet: click two lines (radius in the side panel). Chamfer (Fillet + menu): same, with a straight cut.
 O offset: click a shape, then the side. Distance in the side panel.
 K scale: pick the base point, then type a factor (2 or 12/8) or click: factor = distance from base in inches. RESCALE 1.5 scales the whole drawing and the panel size.
 
@@ -68,25 +66,26 @@ LAYER name (LA) makes that layer current, creating it if it is missing.
 [b]View[/b]
 Wheel zooms. Middle or right drag pans. Home fits the panel.
 
-[b]Ribbon[/b]  (tabs above the canvas)
-Click a tab for its panels. Ctrl+0 minimizes the ribbon to its tabs and back. Buttons marked dim are coming later.
-Dock menu: Top, Left or Floating (drag the grip to move it). Pin: unpinned collapses to the tabs until you hover or click one.
-The gear opens Customize: show or hide tools, reorder the Home panels, show the clock, or reset to default.
+[b]Ribbon[/b]  (one row above the canvas; hover a button for its name and key)
+Tabs at the left: Home, Glass, and Annotate / Viewports (dim, coming later).
+Buttons with a small + have more options: click the + or right-click the button, then pick one. The button keeps showing your pick.
+Ctrl+0 or the arrow at the right end minimizes the ribbon and brings it back.
 
 [b]Status bar toggles[/b]
 F7 or G grid (G cycles square, hex, polar; Shift+G off) · F9 grid snap
 F8 ortho (lock to horizontal or vertical) · F3 object snaps (pick kinds with the arrow)
-X origin and axes · F6 piece fill · F12 cursor readout (HUD) · F1 this window · F10 cycle theme · Shift+F10 cycle font
+X origin and axes · F6 piece fill · F12 cursor readout (HUD) · F1 this window · F10 cycle theme
 
 [b]Command line[/b]  (Ctrl+9 or the CMD button toggles it; when on, letters type into it instead of firing hotkeys)
 Type a command, then Enter or Space. Empty Enter repeats the last command. Esc clears the text.
 LINE L · ARC A · CIRCLE C · BOX B REC RECTANG · TRIM TR T · EXTEND EX · MIRROR MI M · ROTATE RO Q
 ARRAY AR R · POLAR P · OFFSET O · SCALE SC K · RESCALE factor · LAYER LA name · SELECT V · ERASE E DELETE · UNDO U · REDO · ZOOM Z (fits the panel)
-GRID · SNAP · ORTHO · OSNAP · AXES · FILL (toggle, or add ON / OFF) · THEME name · FONT name · HELP ?
+GRID · SNAP · ORTHO · OSNAP · AXES · FILL (toggle, or add ON / OFF) · THEME name · HELP ?
 While a tool is active, 3,4 or @12<45 typed there is a point; Enter places it.
 
 [b]Files[/b]
-Ctrl+S save · Ctrl+O open · Delete or Backspace removes the selection"""
+Icons at the top right: Ctrl+N new · Ctrl+O open · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+P export (print pattern)
+Delete or Backspace (or the trash button) removes the selection"""
 
 var canvas: DesignCanvas
 var status: Label
@@ -120,12 +119,10 @@ var clock_timer: Timer
 var layers_nodes: Array[Control] = []
 var current_path := ""
 var library: Array[Dictionary] = []
-var pixel_font: Font
+var ui_font: Font
 var theme_id := "workshop"
 var theme_option: OptionButton
-var font_option: OptionButton
-var font_id := "fredoka"
-var font_size := 15
+const font_size := 14
 var bg_rect: ColorRect
 var custom_color := Themes.CUSTOM_DEFAULT
 var custom_dark := true
@@ -135,6 +132,15 @@ var custom_picker: ColorPicker
 var custom_dark_check: CheckButton
 var step := 0
 var step_buttons: Array[Button] = []
+var ribbon_restore: Button
+var file_buttons := {}  # icon id -> Button (New, Open, Save, Save as, Export)
+const FILE_BUTTONS := [
+	["new_file", "New", "New panel (Ctrl+N)", "_on_new"],
+	["open", "Open", "Open a project (Ctrl+O)", "_on_open"],
+	["save", "Save", "Save the project (Ctrl+S)", "_on_save"],
+	["save_as", "Save as", "Save as a new file (Ctrl+Shift+S)", "_on_save_as"],
+	["export", "Export", "Print pattern: PDF or SVG (Ctrl+P)", "_on_export"],
+]
 var side_title: Label
 var design_nodes: Array[Control] = []
 var glass_card: Control
@@ -148,7 +154,7 @@ func _ready() -> void:
 	theme_id = _load_theme_id()
 	custom_color = Color.from_string(_load_setting("custom_color", Themes.CUSTOM_DEFAULT.to_html(false)), Themes.CUSTOM_DEFAULT)
 	custom_dark = _load_setting("custom_dark", "true") == "true"
-	_set_font(_load_setting("font", "fredoka"))
+	ui_font = load(UI_FONT_PATH) if ResourceLoader.exists(UI_FONT_PATH) else null
 	cmdline_on = _load_setting("cmdline", "true") == "true"
 	_read_palette(_theme_dict(theme_id))
 	theme = _build_theme()
@@ -188,30 +194,6 @@ func _save_setting(key: String, value: String) -> void:
 	cf.load(SETTINGS_PATH)
 	cf.set_value("ui", key, value)
 	cf.save(SETTINGS_PATH)
-
-
-func _font_ids() -> Array:
-	return FONTS.map(func(f: Array) -> String: return f[0])
-
-
-func _set_font(id: String) -> void:
-	var i := _font_ids().find(id)
-	if i < 0:
-		i = 0
-	font_id = FONTS[i][0]
-	font_size = FONTS[i][3]
-	pixel_font = load(FONTS[i][2]) if ResourceLoader.exists(FONTS[i][2]) else null
-
-
-func apply_font(id: String) -> void:
-	_set_font(id)
-	theme = _build_theme()
-	if canvas:
-		canvas._font = pixel_font
-		canvas.queue_redraw()
-	if font_option:
-		font_option.select(_font_ids().find(font_id))
-	_save_setting("font", font_id)
 
 
 func _load_theme_id() -> String:
@@ -344,8 +326,8 @@ func _box(bg: Color, border := INK, width := 3, shadow := 0, margin := 8) -> Sty
 func _build_theme() -> Theme:
 	var t := Theme.new()
 	t.default_font_size = font_size
-	if pixel_font:
-		t.default_font = pixel_font
+	if ui_font:
+		t.default_font = ui_font
 	t.set_stylebox("panel", "PanelContainer", _box(PANEL, INK, 3, 4))
 	t.set_stylebox("normal", "Button", _box(BUTTON, INK, 3, 3))
 	t.set_stylebox("hover", "Button", _box(BUTTON_HOVER, INK, 3, 3))
@@ -407,18 +389,48 @@ func _build_theme() -> Theme:
 		sb.content_margin_left = 8
 		sb.content_margin_right = 8
 		t.set_stylebox(st, "SmallButton", sb)
+	# Compact header pieces: step buttons, icon buttons and a narrow option button.
+	t.set_type_variation("StepButton", "Button")
+	t.set_font_size("font_size", "StepButton", 13)
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var sb3: StyleBoxFlat = t.get_stylebox(st, "Button").duplicate()
+		sb3.set_border_width_all(2)
+		sb3.shadow_offset = Vector2(sb3.shadow_offset.x, sb3.shadow_offset.y).min(Vector2(2, 2))
+		sb3.content_margin_top = 3
+		sb3.content_margin_bottom = 3
+		sb3.content_margin_left = 7
+		sb3.content_margin_right = 7
+		t.set_stylebox(st, "StepButton", sb3)
+	t.set_type_variation("IconButton", "Button")
+	t.set_stylebox("normal", "IconButton", _box(BUTTON, INK, 2, 2, 3))
+	t.set_stylebox("hover", "IconButton", _box(BUTTON_HOVER, ACCENT, 2, 2, 3))
+	t.set_stylebox("pressed", "IconButton", _box(ACCENT, INK, 2, 0, 3))
+	t.set_stylebox("hover_pressed", "IconButton", _box(ACCENT.lightened(0.12), INK, 2, 0, 3))
+	t.set_stylebox("focus", "IconButton", StyleBoxEmpty.new())
+	t.set_constant("icon_max_width", "IconButton", 18)
+	t.set_font_size("font_size", "IconButton", 12)
+	t.set_type_variation("SmallOption", "OptionButton")
+	t.set_font_size("font_size", "SmallOption", 13)
+	t.set_constant("icon_max_width", "SmallOption", 16)
+	for st in ["normal", "hover", "pressed"]:
+		var sb4: StyleBoxFlat = t.get_stylebox(st, "OptionButton").duplicate()
+		sb4.set_border_width_all(2)
+		sb4.content_margin_top = 3
+		sb4.content_margin_bottom = 3
+		sb4.content_margin_left = 6
+		t.set_stylebox(st, "SmallOption", sb4)
 	t.set_type_variation("RibbonBar", "PanelContainer")
-	t.set_stylebox("panel", "RibbonBar", _box(PANEL, INK, 3, 4, 4))
+	t.set_stylebox("panel", "RibbonBar", _box(PANEL, INK, 2, 3, 3))
 	t.set_type_variation("RibbonPanel", "PanelContainer")
 	t.set_stylebox("panel", "RibbonPanel", _box(PANEL_DARK, INK, 2, 0, 3))
 	t.set_type_variation("RibbonButton", "Button")
-	t.set_stylebox("normal", "RibbonButton", _box(BUTTON, INK, 2, 2, 2))
-	t.set_stylebox("hover", "RibbonButton", _box(BUTTON_HOVER, ACCENT, 2, 2, 2))
+	t.set_stylebox("normal", "RibbonButton", _box(BUTTON, INK, 2, 1, 2))
+	t.set_stylebox("hover", "RibbonButton", _box(BUTTON_HOVER, ACCENT, 2, 1, 2))
 	t.set_stylebox("pressed", "RibbonButton", _box(ACCENT, INK, 2, 0, 2))
 	t.set_stylebox("hover_pressed", "RibbonButton", _box(ACCENT.lightened(0.12), INK, 2, 0, 2))
 	t.set_stylebox("disabled", "RibbonButton", _box(PANEL_DARK, DISABLED_BORDER, 2, 0, 2))
 	t.set_stylebox("focus", "RibbonButton", StyleBoxEmpty.new())
-	t.set_font_size("font_size", "RibbonButton", maxi(12, font_size - 3))
+	t.set_font_size("font_size", "RibbonButton", 15)
 	t.set_constant("icon_max_width", "RibbonButton", 20)
 	t.set_constant("h_separation", "RibbonButton", 4)
 	t.set_type_variation("RibbonSoon", "RibbonButton")
@@ -427,21 +439,22 @@ func _build_theme() -> Theme:
 	t.set_stylebox("pressed", "RibbonSoon", _box(PANEL_DARK, TEXT_DISABLED, 2, 0, 2))
 	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 		t.set_color(c, "RibbonSoon", TEXT_DIM)
-	t.set_font_size("font_size", "RibbonSoon", maxi(12, font_size - 3))
+	t.set_font_size("font_size", "RibbonSoon", 15)
 	t.set_constant("icon_max_width", "RibbonSoon", 20)
 	t.set_constant("h_separation", "RibbonSoon", 4)
 	t.set_type_variation("RibbonTab", "Button")
 	var tab_n := _box(SB_OFF, INK, 2, 0, 2)
 	for sb in [tab_n]:
-		sb.content_margin_left = 8
-		sb.content_margin_right = 8
+		sb.content_margin_left = 6
+		sb.content_margin_right = 6
 	t.set_stylebox("normal", "RibbonTab", tab_n)
 	for pair in [["hover", BUTTON_HOVER], ["pressed", SB_ON], ["hover_pressed", SB_ON.lightened(0.15)]]:
 		var sb2: StyleBoxFlat = tab_n.duplicate()
 		sb2.bg_color = pair[1]
 		t.set_stylebox(pair[0], "RibbonTab", sb2)
 	t.set_stylebox("focus", "RibbonTab", StyleBoxEmpty.new())
-	t.set_font_size("font_size", "RibbonTab", maxi(12, font_size - 2))
+	t.set_font_size("font_size", "RibbonTab", 12)
+	t.set_constant("icon_max_width", "RibbonTab", 14)
 	t.set_color("font_pressed_color", "RibbonTab", TEXT)
 	t.set_color("font_hover_pressed_color", "RibbonTab", TEXT)
 	t.set_color("default_color", "RichTextLabel", TEXT)
@@ -464,15 +477,14 @@ func _build_ui() -> void:
 
 	var root := VBoxContainer.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.offset_left = 12
-	root.offset_top = 8
-	root.offset_right = -12
-	root.offset_bottom = -8
-	root.add_theme_constant_override("separation", 8)
+	root.offset_left = 8
+	root.offset_top = 6
+	root.offset_right = -8
+	root.offset_bottom = -6
+	root.add_theme_constant_override("separation", 6)
 	add_child(root)
 
 	root.add_child(_header())
-	root.add_child(_step_bar())
 	var top_holder := VBoxContainer.new()
 	root.add_child(top_holder)
 
@@ -527,78 +539,91 @@ func _build_ui() -> void:
 	add_child(controls_dialog)
 
 
+## Header, steps and file buttons share one row to leave the height to the canvas.
 func _header() -> Control:
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 12)
+	h.add_theme_constant_override("separation", 6)
 	var title := Label.new()
 	title.text = "Glass Bench"
-	title.add_theme_font_size_override("font_size", 26)
+	title.tooltip_text = "Glass Bench: design core preview"
+	title.mouse_filter = Control.MOUSE_FILTER_PASS
+	title.add_theme_font_size_override("font_size", 19)
 	h.add_child(title)
-	var sub := Label.new()
-	sub.text = "Design core preview"
-	sub.theme_type_variation = "DimLabel"
-	h.add_child(sub)
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 4
+	h.add_child(gap)
+	h.add_child(_step_bar())
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(spacer)
-	var view_l := _small_label("View")
-	view_l.tooltip_text = "Look of the app: color theme and font"
-	view_l.mouse_filter = Control.MOUSE_FILTER_PASS
-	h.add_child(view_l)
+	ribbon_restore = icon_button("chevron_down", "▾", "Show the ribbon (Ctrl+0)")
+	ribbon_restore.visible = false
+	ribbon_restore.pressed.connect(func() -> void: ribbon.toggle_minimized())
+	h.add_child(ribbon_restore)
 	theme_option = OptionButton.new()
 	theme_option.tooltip_text = "Color theme (F10 cycles)"
 	theme_option.focus_mode = Control.FOCUS_NONE
+	theme_option.fit_to_longest_item = false
+	theme_option.theme_type_variation = "SmallOption"
+	var th_icon := Ribbon.icon("theme")
 	for tt in Themes.all():
 		theme_option.add_item(tt["name"])
+	if th_icon:
+		for i in theme_option.item_count:
+			theme_option.set_item_icon(i, th_icon)
 	theme_option.select(Themes.ids().find(theme_id))
 	theme_option.item_selected.connect(func(i: int) -> void: _choose_theme(Themes.ids()[i]))
 	h.add_child(theme_option)
 	custom_edit_button = Button.new()
 	custom_edit_button.text = "Edit"
 	custom_edit_button.tooltip_text = "Edit custom theme color"
+	custom_edit_button.theme_type_variation = "SmallButton"
 	custom_edit_button.focus_mode = Control.FOCUS_NONE
 	custom_edit_button.visible = theme_id == "custom"
 	custom_edit_button.pressed.connect(_open_custom_popup)
 	h.add_child(custom_edit_button)
-	font_option = OptionButton.new()
-	font_option.tooltip_text = "Font (Shift+F10 cycles)"
-	font_option.focus_mode = Control.FOCUS_NONE
-	for f in FONTS:
-		font_option.add_item(f[1])
-	font_option.select(_font_ids().find(font_id))
-	font_option.item_selected.connect(func(i: int) -> void: apply_font(FONTS[i][0]))
-	h.add_child(font_option)
 	var sep := VSeparator.new()
-	sep.custom_minimum_size.x = 8
 	h.add_child(sep)
-	for item in [["New", "New panel", _on_new], ["Open", "Open a project (Ctrl+O)", _on_open], ["Save", "Save the project (Ctrl+S)", _on_save]]:
-		var b := Button.new()
-		b.text = item[0]
-		b.tooltip_text = item[1]
-		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(item[2])
+	for item in FILE_BUTTONS:
+		var b := icon_button(item[0], item[1], item[2])
+		b.pressed.connect(Callable(self, item[3]))
+		file_buttons[item[0]] = b
 		h.add_child(b)
 	return h
 
 
+## Small square icon button (text fallback when the icon file is missing).
+func icon_button(icon_id: String, fallback: String, tip: String) -> Button:
+	var b := Button.new()
+	b.theme_type_variation = "IconButton"
+	var tex := Ribbon.icon(icon_id)
+	b.icon = tex
+	b.text = "" if tex else fallback
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(28, 28)
+	return b
+
+
 func _step_bar() -> Control:
 	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 6)
+	bar.add_theme_constant_override("separation", 3)
 	var group := ButtonGroup.new()
 	for i in STEPS.size():
 		var b := Button.new()
-		b.text = "%d  %s" % [i + 1, STEPS[i]]
+		b.text = "%d %s" % [i + 1, STEPS[i]]
 		b.toggle_mode = true
 		b.button_group = group
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.theme_type_variation = "SmallButton"
+		b.theme_type_variation = "StepButton"
 		b.focus_mode = Control.FOCUS_NONE
 		if i == 0:
 			b.button_pressed = true
 		if i > 2:
 			b.disabled = true
-			b.tooltip_text = "Coming in a later build"
+			b.tooltip_text = "%s: coming in a later build" % STEPS[i]
 		else:
+			b.tooltip_text = "Step %d: %s" % [i + 1, STEPS[i]]
 			b.pressed.connect(show_step.bind(i))
 		step_buttons.append(b)
 		bar.add_child(b)
@@ -644,6 +669,10 @@ func _side_panel() -> Control:
 	opt_rows["polar"] = _opt_row([["Count", 6, 2, 72, 1, func(x: float) -> void: canvas.polar_count = int(x)]])
 	opt_rows["offset"] = _opt_row([["Distance (in)", 0.25, 0.0625, 12, 0.0625, func(x: float) -> void: canvas.offset_dist = x]])
 	opt_rows["fillet"] = _opt_row([["Radius (in)", 0.25, 0.0, 12, 0.0625, func(x: float) -> void: canvas.fillet_radius = x]])
+	opt_rows["chamfer"] = _opt_row([["Distance (in)", 0.25, 0.0, 12, 0.0625, func(x: float) -> void: canvas.chamfer_dist = x]])
+	opt_rows["path_array"] = _opt_row([["Copies", 5, 2, 200, 1, func(x: float) -> void: canvas.path_count = int(x)]])
+	if "ttr_radius" in canvas:
+		opt_rows["circle_ttr"] = _opt_row([["Radius (in)", canvas.ttr_radius, 0.0625, 48, 0.0625, func(x: float) -> void: canvas.ttr_radius = x]])
 	for k in opt_rows:
 		opt_box.add_child(opt_rows[k])
 	opt_box.visible = false
@@ -661,15 +690,12 @@ func _side_panel() -> Control:
 	layers_box.add_theme_constant_override("separation", 6)
 	layers_body.add_child(layers_box)
 	var lbtns := HBoxContainer.new()
-	var add_b := Button.new()
-	add_b.text = "+ Layer"
-	add_b.theme_type_variation = "SmallButton"
-	add_b.tooltip_text = "Add a layer"
-	add_b.focus_mode = Control.FOCUS_NONE
+	var add_b := icon_button("expand_plus", "+", "Add a layer")
+	add_b.name = "AddLayer"
 	add_b.pressed.connect(func() -> void: canvas.add_layer("Layer %d" % (canvas.project.layers.size() + 1)))
 	lbtns.add_child(add_b)
 	var mv_b := Button.new()
-	mv_b.text = "Move selection here"
+	mv_b.text = "Move here"
 	mv_b.theme_type_variation = "SmallButton"
 	mv_b.tooltip_text = "Put the selected shapes on the current layer"
 	mv_b.focus_mode = Control.FOCUS_NONE
@@ -861,7 +887,8 @@ func _on_cursor_moved(p: Vector2, from_pt: Variant) -> void:
 
 
 func _on_option_changed(key: String, value: float) -> void:
-	var row := "offset" if key == "offset_dist" else ("fillet" if key == "fillet_radius" else "polar")
+	var row: String = {"offset_dist": "offset", "fillet_radius": "fillet", "chamfer_dist": "chamfer",
+		"path_count": "path_array", "ttr_radius": "circle_ttr", "polar_count": "polar"}.get(key, "")
 	if opt_rows.has(row):
 		((opt_rows[row] as Control).get_child(1) as SpinBox).set_value_no_signal(value)
 
@@ -871,6 +898,8 @@ func _on_tool_changed(t: String) -> void:
 	_cmd_refresh()
 	if tool_buttons.has(t):
 		tool_buttons[t].button_pressed = true
+	if ribbon:
+		ribbon.show_tool(t)
 	if t == "glass" and step != 1:
 		show_step(1)
 	opt_box.visible = step == 0 and opt_rows.has(t)
@@ -968,7 +997,10 @@ func _status_bar() -> Control:
 	_sb_toggle(row, "fill", "FILL", "Tint detected glass pieces (F6)", canvas.show_pieces, func(on: bool) -> void: canvas.show_pieces = on; canvas.queue_redraw())
 	_sb_toggle(row, "cmd", "CMD", "Command line (Ctrl+9)", cmdline_on, func(on: bool) -> void: _set_cmdline(on))
 	var help := Button.new()
-	help.text = " ? "
+	help.name = "Help"
+	help.icon = Ribbon.icon("help")
+	help.text = "" if help.icon else " ? "
+	help.add_theme_constant_override("icon_max_width", 16)
 	help.tooltip_text = "All controls and hotkeys (F1)"
 	help.focus_mode = Control.FOCUS_NONE
 	help.theme_type_variation = "StatusToggle"
@@ -1009,6 +1041,11 @@ func set_clock_visible(on: bool) -> void:
 ## Called by the ribbon for tool buttons.
 func ribbon_tool(id: String) -> void:
 	_pick_tool(id)
+
+
+func on_ribbon_minimized(on: bool) -> void:
+	if ribbon_restore:
+		ribbon_restore.visible = on
 
 
 func ribbon_note(text: String) -> void:
@@ -1089,17 +1126,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_sync_fields()
 			KEY_0: ribbon.toggle_minimized()
 			KEY_9: _set_cmdline(not cmdline_on)
-			KEY_S: _on_save()
+			KEY_S:
+				if k.shift_pressed:
+					_on_save_as()
+				else:
+					_on_save()
 			KEY_O: _on_open()
+			KEY_N: _on_new()
+			KEY_P: _on_export()
 			_: handled = false
 	else:
 		match k.keycode:
-			KEY_F10:
-				if k.shift_pressed:
-					var ids := _font_ids()
-					apply_font(ids[(ids.find(font_id) + 1) % ids.size()])
-				else:
-					_cycle_theme()
+			KEY_F10: _cycle_theme()
 			KEY_V: _pick_tool("select")
 			KEY_L: _pick_tool("line")
 			KEY_A: _pick_tool("arc")
@@ -1367,11 +1405,8 @@ func run_command(text: String) -> bool:
 				return arg == ""
 		"font":
 			var arg := String(args[0]) if not args.is_empty() else ""
-			if _font_ids().has(arg):
-				apply_font(arg)
-			else:
-				_cmd_log("Fonts: %s" % ", ".join(_font_ids()))
-				return arg == ""
+			_cmd_log("The font is Space Grotesk (the only UI font).")
+			return arg == ""
 		_:
 			_pick_tool(r["cmd"])
 	_sync_status_bar()
@@ -1451,6 +1486,18 @@ func _on_save() -> void:
 		current_path = path
 		_write(path)
 		d.queue_free())
+
+
+func _on_save_as() -> void:
+	var keep := current_path
+	current_path = ""
+	_on_save()
+	current_path = keep
+
+
+func _on_export() -> void:
+	show_step(2)
+	status.text = "Print pattern: choose paper, then Export PDF or SVG in the side panel."
 
 
 func _write(path: String) -> void:

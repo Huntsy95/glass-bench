@@ -20,13 +20,15 @@ signal measured(text: String)  ## a measure tool produced a result (for the comm
 const Trim := preload("res://scripts/modify/trim.gd")
 const Transform := preload("res://scripts/modify/transform.gd")
 const Pieces := preload("res://scripts/pieces.gd")
-const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset", "scale", "fillet"]
+const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset", "scale", "fillet", "chamfer", "path_array"]
 const Fillet := preload("res://scripts/modify/fillet.gd")
 const Coord := preload("res://scripts/coord_input.gd")
 const Measure := preload("res://scripts/measure.gd")
 const GlassAssign := preload("res://scripts/glass_assign.gd")
 const MEASURE_TOOLS := ["dist", "radius", "angle", "area"]  ## never change shapes
-const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar", "scale"]
+const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar", "scale", "path_array"]
+const DRAW_TOOLS := ["line", "box", "circle", "arc", "spline", "arc_sce", "arc_cse", "circle_d", "circle_2p", "circle_3p", "circle_ttr", "box_center", "box_3p"]
+const PICK_HOVER_TOOLS := ["trim", "offset", "fillet", "chamfer", "path_array", "circle_ttr"]
 
 const PX_PER_IN := 48.0
 const SNAP_RADIUS_PX := 12.0
@@ -81,6 +83,11 @@ var array_rows := 1
 var polar_count := 6
 var offset_dist := 0.25
 var fillet_radius := 0.25
+var chamfer_dist := 0.25  ## chamfer tool: equal distance cut back along both lines
+var path_count := 5  ## path array tool: number of copies along the path
+var path_align := true  ## path array tool: turn copies with the path tangent
+var ttr_radius := 0.5  ## circle_ttr tool radius (inches)
+var _ttr: Array = []  ## circle_ttr picks: {i = shape index, at = click point}
 var pieces: Array = []
 var current_glass := ""  ## glass id the glass tool paints with
 var current_grain := 0.0
@@ -470,6 +477,9 @@ func set_tool(t: String) -> void:
 		return
 	if t == "measure":
 		t = "dist"
+	var want_extend := t == "extend"
+	if want_extend:
+		t = "trim"
 	tool = t
 	_measure = {}
 	_mline.clear()
@@ -478,12 +488,14 @@ func set_tool(t: String) -> void:
 	_clicks.clear()
 	_press = {}
 	_mod_shape = -1
+	_ttr.clear()
 	var msg := ""
 	if t in SELECTION_TOOLS and selection.is_empty():
 		msg = "Select shapes first, then pick %s again." % t.capitalize()
 		tool = "select"
 	elif t != "select" and t not in SELECTION_TOOLS:
 		selection.clear()
+	extend_mode = want_extend and tool == "trim"
 	_apply_cursor()
 	tool_changed.emit(tool)
 	status_changed.emit(msg if msg != "" else _tool_hint())
@@ -621,6 +633,7 @@ func load_project(p: ProjectData) -> void:
 	selection.clear()
 	_clicks.clear()
 	_mod_shape = -1
+	_ttr.clear()
 	reset_view()
 	layer_list_changed.emit()
 	shapes_changed.emit()
@@ -698,7 +711,158 @@ func _draw_click(p: Vector2) -> void:
 		"spline":
 			if _clicks.is_empty() or not _clicks[_clicks.size() - 1].is_equal_approx(p):
 				_clicks.append(p)
+		"arc_sce", "arc_cse":
+			_clicks.append(p)
+			if _clicks.size() == 3:
+				var arc := _variant_arc(_clicks[0], _clicks[1], _clicks[2])
+				if not arc.is_empty():
+					add_shape(arc)
+				_clicks.clear()
+		"circle_d", "circle_2p":
+			_clicks.append(p)
+			if _clicks.size() == 2:
+				var circ := _variant_circle(_clicks[0], _clicks[1])
+				if not circ.is_empty():
+					add_shape(circ)
+				_clicks.clear()
+		"circle_3p":
+			_clicks.append(p)
+			if _clicks.size() == 3:
+				var cc: Variant = Geo.circumcenter(_clicks[0], _clicks[1], _clicks[2])
+				if cc != null:
+					add_shape({"type": "circle", "center": cc, "radius": Vector2(cc).distance_to(_clicks[0])})
+				else:
+					status_changed.emit("Circle 3P: the points are in a line.")
+				_clicks.clear()
+		"box_center":
+			_clicks.append(p)
+			if _clicks.size() == 2:
+				var bx := _variant_box_center(_clicks[0], _clicks[1])
+				if not bx.is_empty():
+					add_shape(bx)
+				_clicks.clear()
+		"box_3p":
+			_clicks.append(p)
+			if _clicks.size() == 3:
+				_add_shapes(_box3p_lines(_clicks[0], _clicks[1], _clicks[2]))
+				_clicks.clear()
 	status_changed.emit(_tool_hint())
+
+
+## Adds several shapes as one undo step (current layer unless they carry one).
+func _add_shapes(list: Array[Dictionary]) -> void:
+	if list.is_empty():
+		return
+	_push_undo()
+	for s in list:
+		if not s.has("layer"):
+			s["layer"] = project.current_layer
+		project.shapes.append(s)
+	shapes_changed.emit()
+	queue_redraw()
+
+
+## CCW arc around c from s to e (e on the end ray), or sweep_deg degrees when e is null.
+func _variant_arc(a: Vector2, b: Vector2, e: Variant, sweep_deg := 0.0) -> Dictionary:
+	var c := a if tool == "arc_cse" else b
+	var s := b if tool == "arc_cse" else a
+	if c.is_equal_approx(s):
+		return {}
+	var st := (s - c).angle()
+	var sweep := deg_to_rad(sweep_deg)
+	if e != null:
+		if c.is_equal_approx(e):
+			return {}
+		sweep = wrapf((Vector2(e) - c).angle() - st, 0.0, TAU)
+	if absf(sweep) < 1e-9:
+		return {}
+	return {"type": "arc", "center": c, "radius": c.distance_to(s), "start": st, "sweep": sweep}
+
+
+## circle_d (center + diameter point: diameter = their distance) or circle_2p (diameter ends).
+func _variant_circle(a: Vector2, b: Vector2) -> Dictionary:
+	var c := a
+	var r := a.distance_to(b) * 0.5
+	if tool == "circle_2p":
+		c = (a + b) * 0.5
+	if r <= 0.0:
+		return {}
+	return {"type": "circle", "center": c, "radius": r}
+
+
+func _variant_box_center(c: Vector2, corner: Vector2) -> Dictionary:
+	var h := (corner - c).abs()
+	if h.x <= 0.0 or h.y <= 0.0:
+		return {}
+	return {"type": "box", "a": c - h, "b": c + h}
+
+
+## Four lines of the rectangle with first edge a-b and the far side through h.
+func _box3p_lines(a: Vector2, b: Vector2, h: Vector2) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var d := b - a
+	if d.length() < 1e-9:
+		return out
+	var n := Vector2(-d.y, d.x).normalized()
+	var off := n * (h - a).dot(n)
+	if off.length() < 1e-9:
+		return out
+	var q := [a, b, b + off, a + off]
+	for i in 4:
+		out.append({"type": "line", "a": q[i], "b": q[(i + 1) % 4]})
+	return out
+
+
+## circle_ttr: pick a line or circle. After two picks, a click or typed radius makes the circle.
+func _ttr_click(raw: Vector2) -> void:
+	var cl: Dictionary = project.layers[clampi(project.current_layer, 0, project.layers.size() - 1)]
+	if not cl.visible or cl.locked:
+		status_changed.emit("Layer %s is hidden or locked. Pick another layer." % cl.name)
+		return
+	if _ttr.size() >= 2:
+		_ttr_finish()
+		return
+	var i := pick(raw)
+	if i < 0 or _ttr_shape(i, raw).is_empty():
+		status_changed.emit("Circle TTR: click a line, box side, arc or circle.")
+		return
+	_ttr.append({"i": i, "at": raw})
+	status_changed.emit(_tool_hint())
+	queue_redraw()
+
+
+func _ttr_shape(i: int, at: Vector2) -> Dictionary:
+	var s: Dictionary = project.shapes[i]
+	match s.get("type", ""):
+		"line", "circle", "arc":
+			return s
+		"box":
+			return Fillet.line_for(s, at)
+	return {}
+
+
+func _ttr_circle() -> Dictionary:
+	if _ttr.size() < 2 or _ttr[0].i >= project.shapes.size() or _ttr[1].i >= project.shapes.size():
+		return {}
+	var s1 := _ttr_shape(_ttr[0].i, _ttr[0].at)
+	var s2 := _ttr_shape(_ttr[1].i, _ttr[1].at)
+	if s1.is_empty() or s2.is_empty():
+		return {}
+	var r := Geo.ttr_circle(s1, s2, ttr_radius, _ttr[0].at, _ttr[1].at)
+	if r.is_empty():
+		return {}
+	return {"type": "circle", "center": r.center, "radius": r.radius}
+
+
+func _ttr_finish() -> bool:
+	var c := _ttr_circle()
+	if c.is_empty():
+		status_changed.emit("Circle TTR: no circle of radius %s in touches both." % String.num(ttr_radius, 4))
+		return false
+	add_shape(c)
+	_ttr.clear()
+	status_changed.emit(_tool_hint())
+	return true
 
 
 ## Spline tool: turn the clicked fit points into a spline shape.
@@ -724,6 +888,30 @@ func _tool_hint() -> String:
 			return "Circle: click the center." if _clicks.is_empty() else "Circle: click to set the radius."
 		"arc":
 			return ["Arc: click the start point.", "Arc: click the end point.", "Arc: click a point the arc passes through."][_clicks.size()]
+		"arc_sce":
+			return ["Arc SCE: click the start point.", "Arc SCE: click the center.", "Arc SCE: click the end point (or type the included angle in degrees)."][_clicks.size()]
+		"arc_cse":
+			return ["Arc CSE: click the center.", "Arc CSE: click the start point.", "Arc CSE: click the end point (or type the included angle in degrees)."][_clicks.size()]
+		"circle_d":
+			return "Circle D: click the center." if _clicks.is_empty() else "Circle D: click the diameter point (or type the diameter)."
+		"circle_2p":
+			return "Circle 2P: click the first diameter end." if _clicks.is_empty() else "Circle 2P: click the second diameter end."
+		"circle_3p":
+			return ["Circle 3P: click the first point.", "Circle 3P: click the second point.", "Circle 3P: click the third point."][_clicks.size()]
+		"circle_ttr":
+			if _ttr.size() >= 2:
+				return "Circle TTR: radius %s in. Type a radius, or click to accept." % String.num(ttr_radius, 4)
+			return "Circle TTR: click the %s line or circle (radius %s in, type a number to change)." % ["first" if _ttr.is_empty() else "second", String.num(ttr_radius, 4)]
+		"box_center":
+			return "Box C: click the center." if _clicks.is_empty() else "Box C: click a corner (or type the square side)."
+		"box_3p":
+			return ["Box 3P: click the first edge start.", "Box 3P: click the first edge end.", "Box 3P: click a point for the height (or type it)."][_clicks.size()]
+		"chamfer":
+			if _mod_shape < 0:
+				return "Chamfer: click the first line (distance %s in, type a number to change)" % String.num(chamfer_dist, 4)
+			return "Chamfer: click the second line"
+		"path_array":
+			return "Path array: click the path (line, arc, circle or spline) for %d copies (type a number to change)" % path_count
 		"spline":
 			return "Spline: click the first point." if _clicks.is_empty() else "Spline: click points (%d so far). Enter, Space or right-click finishes, Esc cancels." % _clicks.size()
 		"fillet":
@@ -786,6 +974,8 @@ func click_at(p_in: Vector2, shift := false, exact := false) -> void:
 		_measure_click(p_in, shift, exact)
 	elif tool in MODIFY_TOOLS:
 		_modify_click(p_in, shift, exact)
+	elif tool == "circle_ttr":
+		_ttr_click(p_in)
 	else:
 		var p := p_in if exact else snap(p_in)
 		if tool == "line" and _clicks.size() == 1 and not exact:
@@ -845,13 +1035,21 @@ func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
 					selection.clear()
 					_hover_shape = -1
 					shapes_changed.emit()
-		"fillet":
+		"path_array":
+			var pi := pick(raw)
+			if pi >= 0 and not selection.is_empty():
+				var copies := Transform.path_array(_selected_shapes(), _selection_center(), project.shapes[pi], path_count, path_align)
+				if not copies.is_empty():
+					_push_undo()
+					_append_shapes(copies)
+					shapes_changed.emit()
+		"fillet", "chamfer":
 			if _mod_shape < 0:
 				_mod_shape = pick(raw)
 				_clicks = [raw]
 			else:
 				var j := pick(raw)
-				var plan := Fillet.plan(project.shapes, _mod_shape, _clicks[0], j, raw, fillet_radius)
+				var plan := Fillet.plan(project.shapes, _mod_shape, _clicks[0], j, raw, chamfer_dist if tool == "chamfer" else fillet_radius, tool == "chamfer")
 				if plan.ok:
 					_push_undo()
 					var rm: Array = plan.remove.duplicate()
@@ -900,6 +1098,17 @@ func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
 				shapes_changed.emit()
 	status_changed.emit(_tool_hint())
 	queue_redraw()
+
+
+func _selection_center() -> Vector2:
+	var r := Rect2()
+	var first := true
+	for i in selection:
+		if i < project.shapes.size():
+			var b := Geo.bounds(project.shapes[i])
+			r = b if first else r.merge(b)
+			first = false
+	return r.get_center()
 
 
 ## Scales the selection in place about `base`. Undoable. Returns false for factor <= 0.
@@ -982,9 +1191,12 @@ func _ghost_shapes() -> Array[Dictionary]:
 				if f > 0.0:
 					for s in _selected_shapes():
 						out.append_array(Transform.scale(s, _clicks[0], f))
-		"fillet":
+		"path_array":
+			if _hover_shape >= 0 and _hover_shape < project.shapes.size() and not selection.is_empty():
+				out = Transform.path_array(_selected_shapes(), _selection_center(), project.shapes[_hover_shape], path_count, path_align)
+		"fillet", "chamfer":
 			if _mod_shape >= 0 and _mod_shape < project.shapes.size() and not _clicks.is_empty() and _hover_shape >= 0:
-				var plan := Fillet.plan(project.shapes, _mod_shape, _clicks[0], _hover_shape, _hover_raw, fillet_radius)
+				var plan := Fillet.plan(project.shapes, _mod_shape, _clicks[0], _hover_shape, _hover_raw, chamfer_dist if tool == "chamfer" else fillet_radius, tool == "chamfer")
 				if plan.ok:
 					for g in plan.add:
 						out.append(g)
@@ -1129,7 +1341,7 @@ func hover_at(p_in: Vector2) -> void:
 			_apply_cursor()
 	else:
 		_hover = snap(_hover_raw)
-		if tool in ["trim", "offset", "fillet"]:
+		if tool in PICK_HOVER_TOOLS:
 			_hover_shape = pick(_hover_raw)
 		if tool == "line" and _clicks.size() == 1:
 			_hover = _ortho_point(_hover)
@@ -1195,7 +1407,7 @@ func _draw() -> void:
 				var col: Color = PIECE_PALETTE[i % PIECE_PALETTE.size()]
 				_fill_tris(sp, _piece_tris[i], Color(col, piece_alpha))
 
-	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or tool in ["trim", "offset", "fillet"]):
+	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or tool in PICK_HOVER_TOOLS):
 		_draw_shape(project.shapes[_hover_shape], C_HOVER, maxf(9.0 * line_width, _layer_px(project.shapes[_hover_shape]) + 6.0), true)
 	for i in project.shapes.size():
 		var sh: Dictionary = project.shapes[i]
@@ -1333,6 +1545,11 @@ func _draw_preview() -> void:
 			draw_line(to_screen(_clicks[0]), to_screen(_hover), C_PREVIEW, 1.0)
 			draw_string(_font, to_screen(_hover) + Vector2(14, -12), "x%.2f" % _clicks[0].distance_to(_hover), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, C_PREVIEW)
 		return
+	if tool == "circle_ttr":
+		var tc := _ttr_circle()
+		if not tc.is_empty():
+			_draw_shape(tc, C_PREVIEW, 2.0)
+		return
 	if _clicks.is_empty() or tool == "select":
 		return
 	var a := _clicks[0]
@@ -1353,6 +1570,28 @@ func _draw_preview() -> void:
 				preview = {"type": "line", "a": a, "b": _hover}
 			else:
 				preview = Geo.arc_from_three_points(a, _clicks[1], _hover)
+		"arc_sce", "arc_cse":
+			if _clicks.size() == 1:
+				preview = {"type": "line", "a": a, "b": _hover}
+			else:
+				preview = _variant_arc(a, _clicks[1], _hover)
+		"circle_d", "circle_2p":
+			preview = _variant_circle(a, _hover)
+		"circle_3p":
+			if _clicks.size() == 1:
+				preview = {"type": "line", "a": a, "b": _hover}
+			else:
+				var pc: Variant = Geo.circumcenter(a, _clicks[1], _hover)
+				if pc != null:
+					preview = {"type": "circle", "center": pc, "radius": Vector2(pc).distance_to(a)}
+		"box_center":
+			preview = _variant_box_center(a, _hover)
+		"box_3p":
+			if _clicks.size() == 1:
+				preview = {"type": "line", "a": a, "b": _hover}
+			else:
+				for g in _box3p_lines(a, _clicks[1], _hover):
+					_draw_shape(g, C_PREVIEW, 2.0)
 	if not preview.is_empty():
 		_draw_shape(preview, C_PREVIEW, 2.0)
 	for c in _clicks:
@@ -1536,6 +1775,63 @@ func commit_input() -> bool:
 		option_changed.emit("fillet_radius", fillet_radius)
 		_buf = ""
 		status_changed.emit("Fillet radius %s in." % String.num(fillet_radius, 4))
+		queue_redraw()
+		return true
+	if plain != null and tool == "chamfer":
+		chamfer_dist = maxf(float(plain), 0.0)
+		option_changed.emit("chamfer_dist", chamfer_dist)
+		_buf = ""
+		status_changed.emit("Chamfer distance %s in." % String.num(chamfer_dist, 4))
+		queue_redraw()
+		return true
+	if plain != null and tool == "path_array":
+		path_count = clampi(int(round(float(plain))), 2, 500)
+		option_changed.emit("path_count", float(path_count))
+		_buf = ""
+		status_changed.emit(_tool_hint())
+		queue_redraw()
+		return true
+	if plain != null and tool == "circle_ttr":
+		ttr_radius = maxf(float(plain), 0.001)
+		option_changed.emit("ttr_radius", ttr_radius)
+		_buf = ""
+		if _ttr.size() >= 2:
+			_ttr_finish()
+		else:
+			status_changed.emit(_tool_hint())
+		queue_redraw()
+		return true
+	if plain != null and tool in ["arc_sce", "arc_cse"] and _clicks.size() == 2:
+		var arc := _variant_arc(_clicks[0], _clicks[1], null, float(plain))
+		_buf = ""
+		if not arc.is_empty():
+			add_shape(arc)
+		_clicks.clear()
+		status_changed.emit(_tool_hint())
+		queue_redraw()
+		return not arc.is_empty()
+	if plain != null and tool == "circle_d" and _clicks.size() == 1 and float(plain) > 0.0:
+		add_shape({"type": "circle", "center": _clicks[0], "radius": float(plain) * 0.5})
+		_clicks.clear()
+		_buf = ""
+		status_changed.emit(_tool_hint())
+		queue_redraw()
+		return true
+	if plain != null and tool == "box_center" and _clicks.size() == 1 and float(plain) > 0.0:
+		var hs := float(plain) * 0.5
+		add_shape({"type": "box", "a": _clicks[0] - Vector2(hs, hs), "b": _clicks[0] + Vector2(hs, hs)})
+		_clicks.clear()
+		_buf = ""
+		status_changed.emit(_tool_hint())
+		queue_redraw()
+		return true
+	if plain != null and tool == "box_3p" and _clicks.size() == 2 and float(plain) != 0.0:
+		var e := _clicks[1] - _clicks[0]
+		var nrm := Vector2(-e.y, e.x).normalized()
+		_add_shapes(_box3p_lines(_clicks[0], _clicks[1], _clicks[0] + nrm * float(plain)))
+		_clicks.clear()
+		_buf = ""
+		status_changed.emit(_tool_hint())
 		queue_redraw()
 		return true
 	if plain != null and tool == "scale":

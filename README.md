@@ -19,7 +19,9 @@ This first build covers the Design step only.
 | Window select | Drag right on empty paper (blue box, takes shapes fully inside) |
 | Crossing select | Drag left on empty paper (green dashed box, takes anything it touches) |
 | Select all | Ctrl+A |
+| Spline, Fillet | S, F |
 | Trim (Shift+click extends), Mirror, Rotate, Array, Polar array, Offset | T, M, Q, R, P, O |
+| More ways to draw or modify (Arc: 3-point, start-center-end, center-start-end; Circle: radius, diameter, 2-point, 3-point, tan-tan-radius; Box: corners, from center, rotated; Trim/Extend; Array: rectangular, polar, along a path; Fillet/Chamfer; Measure: distance, radius, angle, area) | Click the small + on a ribbon button, or right-click it, and pick one; the button then shows your pick |
 | Command line (LINE, L, TRIM, ZOOM, THEME name...; Enter or Space runs, empty Enter repeats) | Ctrl+9 or the CMD button |
 | Scale selection (base point, then a typed factor like 12/8 or a click: factor = inches from base; SCALE, SC) | K |
 | Rescale whole drawing and panel size | RESCALE factor (command line) |
@@ -28,17 +30,17 @@ This first build covers the Design step only.
 | Grid on/off | F7 or Shift+G |
 | Grid snap, ortho, object snaps | F9, F8, F3 |
 | Piece fill, origin and axes | F6, X |
-| Minimize ribbon to its tabs (dock, pin and customize are in the ribbon header; the gear lists every tool and the clock) | Ctrl+0 |
-| All controls | F1 or the "? Controls" button |
-| Cycle theme, cycle font | F10, Shift+F10 (or the header dropdowns) |
+| Minimize or restore the one-row ribbon (or the arrow at its right end) | Ctrl+0 |
+| All controls | F1 or the ? button in the status bar |
+| Cycle theme | F10 (or the theme dropdown) |
 | Zoom | Mouse wheel |
 | Pan | Middle or right drag |
 | Fit panel | Home |
 | Undo, redo | Ctrl+Z, Ctrl+Y |
 | Delete selection | Delete |
-| Save, open | Ctrl+S, Ctrl+O |
+| New, open, save, save as, export (print pattern); also the icons at the top right | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+P |
 
-Layers (side panel): each layer has a color, a weight (hairline, 1/8, 3/16, 7/32, 1/4, 3/8 in, drawn at that real width so foil-weight lines grow with zoom), a line type (solid, dashed, dotted, center), V (visible), L (locked) and Cut toggles. Only visible Cut layers form glass pieces; turn Cut off for reference or construction lines. New shapes go on the current layer; "Move selection here" reassigns the selection. Projects save as format 2; format 1 files still open (all shapes land on layer 0).
+Layers (side panel): each layer has a color, a weight (hairline, 1/8, 3/16, 7/32, 1/4, 3/8 in, drawn at that real width so foil-weight lines grow with zoom), a line type (solid, dashed, dotted, center), V (visible), L (locked) and Cut toggles. Only visible Cut layers form glass pieces; turn Cut off for reference or construction lines. New shapes go on the current layer; "Move here" reassigns the selection. Projects save as format 2; format 1 files still open (all shapes land on layer 0).
 
 Draw tools stay active until Esc, like CAD. Lines chain from the last point; right-click ends a chain. Arcs take three clicks: start, end, then a point the arc passes through.
 
@@ -68,4 +70,6 @@ Also `test_trim.gd`, `test_transform.gd`, `test_pieces.gd` and `test_modify_tool
 
 Fillet and spline; then the Glass step (assign sheets to detected pieces) and the Pattern step (numbered pieces, 1:1 Letter or Ledger print).
 
-Font: Pixelify Sans, SIL Open Font License (see `assets/fonts/OFL.txt`).
+The ribbon is one compact row of icon buttons (hover for name and hotkey) under a header that holds the title, the steps, the theme and the file icons. The older customizable ribbon (Customize dialog, docking, pinning) is archived in `scripts/ui/ribbon.gd` behind `ENABLE_CUSTOMIZE`.
+
+Font: Space Grotesk, SIL Open Font License (see `assets/fonts/OFL.txt`).
