@@ -53,6 +53,18 @@ func _init() -> void:
 	check(w.pins_root.get_child_count() == 4, "4 push pins at the pattern corners")
 	check(w.board != null and w.board.material_override == w.homasote_material, "default surface is Homasote")
 
+	# live refresh: a design edit while the bench is open rebuilds it
+	c.project.shapes.append({"type": "line", "a": Vector2(3, 0), "b": Vector2(3, 8)})
+	c.refresh_pieces()
+	c.shapes_changed.emit()
+	await process_frame
+	await process_frame
+	check(w.pieces_data.size() == 6, "bench refreshes after a design edit (got %d)" % w.pieces_data.size())
+	c.assign_glass(Vector2(1, 1), "wm-candy-apple")
+	await process_frame
+	await process_frame
+	check(w.glass_root.get_child_count() >= 3, "bench refreshes after a glass assignment")
+
 	w.snap_view(Vector3.UP)
 	var fwd := -w.camera.global_transform.basis.z
 	check(fwd.dot(Vector3.DOWN) > 0.999, "nav ball snap to top looks straight down")

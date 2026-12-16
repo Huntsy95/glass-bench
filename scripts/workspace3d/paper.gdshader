@@ -1,7 +1,7 @@
 shader_type spatial;
 // Printed pattern paper: white sheet; the panel area shows the pattern texture
 // (ink lines and piece numbers), placed by world position so any mesh works.
-uniform sampler2D pattern : source_color, filter_linear, repeat_disable;
+uniform sampler2D pattern : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform vec2 panel_origin = vec2(-4.0, -4.0);  // world XZ of the design's (0, 0)
 uniform vec2 panel_size = vec2(8.0, 8.0);
 uniform vec4 paper : source_color = vec4(0.93, 0.92, 0.88, 1.0);

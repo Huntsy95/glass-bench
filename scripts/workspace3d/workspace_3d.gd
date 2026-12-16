@@ -65,10 +65,36 @@ var _built := false
 
 ## Reads the design (pieces, numbers, glass) from a DesignCanvas. Call before or after adding.
 func setup(c: Node) -> void:
+	if canvas and canvas != c:
+		for sig in ["shapes_changed", "glass_changed", "project_resized", "layers_changed"]:
+			if canvas.has_signal(sig) and canvas.is_connected(sig, _queue_refresh):
+				canvas.disconnect(sig, _queue_refresh)
 	canvas = c
+	if canvas:
+		for sig in ["shapes_changed", "glass_changed", "project_resized", "layers_changed"]:
+			if canvas.has_signal(sig) and not canvas.is_connected(sig, _queue_refresh):
+				canvas.connect(sig, _queue_refresh)
 	_collect()
 	if _built:
 		_rebuild_design()
+
+
+var _refresh_queued := false
+
+## Design edits while the bench is open (command line, undo) rebuild the scene once per frame.
+func _queue_refresh() -> void:
+	if _refresh_queued or not _built:
+		return
+	_refresh_queued = true
+	_do_refresh.call_deferred()
+
+
+func _do_refresh() -> void:
+	_refresh_queued = false
+	if not is_inside_tree():
+		return
+	_collect()
+	_rebuild_design()
 
 
 func _ready() -> void:
@@ -287,6 +313,21 @@ func _update_pattern_texture() -> void:
 	pattern_art.numbers = pieces_data.map(func(pd: Dictionary) -> Dictionary: return {"text": pd.number, "at": pd.at})
 	pattern_art.queue_redraw()
 	pattern_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_bake_pattern_mips.call_deferred()
+
+
+## Copies the rendered pattern into a mipmapped texture so lines don't shimmer zoomed out.
+func _bake_pattern_mips() -> void:
+	await RenderingServer.frame_post_draw
+	if not is_inside_tree() or paper == null:
+		return
+	var img: Image = pattern_vp.get_texture().get_image()
+	if img == null or img.is_empty():
+		return
+	img.generate_mipmaps()
+	var mat := paper.material_override as ShaderMaterial
+	if mat:
+		mat.set_shader_parameter("pattern", ImageTexture.create_from_image(img))
 
 
 func _add_pin(at: Vector3, col: Color) -> void:
