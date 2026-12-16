@@ -1,15 +1,22 @@
 extends Control
 ## Builds the app window: step bar, tool rack, design canvas and side panel.
 
-const ACCENT := Color("f2b84b")
-const INK := Color("0e1117")
-const PANEL := Color("2b3242")
-const PANEL_DARK := Color("1f2430")
-const BUTTON := Color("3a4357")
-const BUTTON_HOVER := Color("46506a")
-const TEXT := Color("eef1f6")
-const TEXT_DIM := Color("a9b3c4")
-const FONT_PATH := "res://assets/fonts/PixelifySans-Medium.ttf"
+var ACCENT := Color("f2b84b")
+var INK := Color("0e1117")
+var PANEL := Color("2b3242")
+var PANEL_DARK := Color("1f2430")
+var BUTTON := Color("3a4357")
+var BUTTON_HOVER := Color("46506a")
+var TEXT := Color("eef1f6")
+var TEXT_DIM := Color("a9b3c4")
+const FONTS := [
+	["fredoka", "Fredoka (rounded)", "res://assets/fonts/Fredoka.ttf", 15],
+	["pixelify", "Pixelify (pixel)", "res://assets/fonts/PixelifySans-Medium.ttf", 15],
+	["nunito", "Nunito (soft)", "res://assets/fonts/Nunito.ttf", 15],
+	["grotesk", "Space Grotesk (CAD)", "res://assets/fonts/SpaceGrotesk.ttf", 14],
+	["atkinson", "Atkinson (readable)", "res://assets/fonts/AtkinsonHyperlegible.ttf", 15],
+	["vt323", "VT323 (terminal)", "res://assets/fonts/VT323.ttf", 19],
+]
 
 const STEPS := ["Design", "Glass", "Pattern", "Cut", "Grind", "Foil", "Solder", "Finish"]
 const DRAW_TOOLS := [
@@ -21,7 +28,15 @@ const MOD_TOOLS := [
 	["array", "Array", "R"], ["polar", "Polar array", "P"], ["offset", "Offset", "O"],
 ]
 const LATER_TOOLS := [["Spline", "S"], ["Fillet", "F"]]
-const SB_ON := Color("3e8ed0")
+var SB_ON := Color("3e8ed0")
+var TEXT_ON_ACCENT := Color("0e1117")
+var TEXT_DISABLED := Color("6b7385")
+var DISABLED_BORDER := Color("3a4357")
+var SB_OFF := Color("232836")
+var FRAME_COLOR := Color("23262d")
+var STATUS_COLOR := Color("161a22")
+const Themes := preload("res://scripts/themes.gd")
+const SETTINGS_PATH := "user://settings.cfg"
 const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nF1 all controls"
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
@@ -48,7 +63,7 @@ Wheel zooms. Middle or right drag pans. Home fits the panel.
 [b]Status bar toggles[/b]
 F7 or G grid (G cycles square, hex, polar; Shift+G off) · F9 grid snap
 F8 ortho (lock to horizontal or vertical) · F3 object snaps (pick kinds with the arrow)
-X origin and axes · F6 piece fill · F1 this window
+X origin and axes · F6 piece fill · F1 this window · F10 cycle theme · Shift+F10 cycle font
 
 [b]Files[/b]
 Ctrl+S save · Ctrl+O open · Delete or Backspace removes the selection"""
@@ -70,17 +85,26 @@ var tool_buttons := {}
 var current_path := ""
 var library: Array[Dictionary] = []
 var pixel_font: Font
+var theme_id := "workshop"
+var theme_option: OptionButton
+var font_option: OptionButton
+var font_id := "fredoka"
+var font_size := 15
+var bg_rect: ColorRect
 
 
 func _ready() -> void:
-	if ResourceLoader.exists(FONT_PATH):
-		pixel_font = load(FONT_PATH)
+	theme_id = _load_theme_id()
+	_set_font(_load_setting("font", "fredoka"))
+	_read_palette(Themes.get_theme(theme_id))
 	theme = _build_theme()
 	library = GlassLibrary.load_all()
 	_build_ui()
 	canvas.status_changed.connect(func(t: String) -> void: status.text = t)
 	canvas.shapes_changed.connect(_refresh_counts)
 	canvas.tool_changed.connect(_on_tool_changed)
+	canvas.apply_theme(Themes.get_theme(theme_id))
+	_sync_theme_option()
 	canvas.set_tool("select")
 	tool_buttons["select"].button_pressed = true
 	_setup_cursors()
@@ -90,6 +114,95 @@ func _ready() -> void:
 
 
 # ---------- theme ----------
+
+func _load_setting(key: String, fallback: String) -> String:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		return String(cf.get_value("ui", key, fallback))
+	return fallback
+
+
+func _save_setting(key: String, value: String) -> void:
+	var cf := ConfigFile.new()
+	cf.load(SETTINGS_PATH)
+	cf.set_value("ui", key, value)
+	cf.save(SETTINGS_PATH)
+
+
+func _font_ids() -> Array:
+	return FONTS.map(func(f: Array) -> String: return f[0])
+
+
+func _set_font(id: String) -> void:
+	var i := _font_ids().find(id)
+	if i < 0:
+		i = 0
+	font_id = FONTS[i][0]
+	font_size = FONTS[i][3]
+	pixel_font = load(FONTS[i][2]) if ResourceLoader.exists(FONTS[i][2]) else null
+
+
+func apply_font(id: String) -> void:
+	_set_font(id)
+	theme = _build_theme()
+	if canvas:
+		canvas._font = pixel_font
+		canvas.queue_redraw()
+	if font_option:
+		font_option.select(_font_ids().find(font_id))
+	_save_setting("font", font_id)
+
+
+func _load_theme_id() -> String:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		return Themes.get_theme(String(cf.get_value("ui", "theme", "workshop")))["id"]
+	return "workshop"
+
+
+func _read_palette(t: Dictionary) -> void:
+	ACCENT = t["accent"]
+	INK = t["ink"]
+	PANEL = t["panel"]
+	PANEL_DARK = t["panel_dark"]
+	BUTTON = t["button"]
+	BUTTON_HOVER = t["button_hover"]
+	TEXT = t["text"]
+	TEXT_DIM = t["text_dim"]
+	TEXT_DISABLED = t["text_disabled"]
+	DISABLED_BORDER = t["disabled_border"]
+	TEXT_ON_ACCENT = t["text_on_accent"]
+	SB_OFF = t["sb_off"]
+	SB_ON = t["sb_on"]
+	FRAME_COLOR = t["canvas_frame"]
+	STATUS_COLOR = t["status_bar"]
+
+
+func apply_theme(id: String) -> void:
+	var t := Themes.get_theme(id)
+	theme_id = t["id"]
+	_read_palette(t)
+	theme = _build_theme()
+	if bg_rect:
+		bg_rect.color = PANEL_DARK
+	if canvas:
+		canvas.apply_theme(t)
+	_sync_theme_option()
+	var cf := ConfigFile.new()
+	cf.load(SETTINGS_PATH)
+	cf.set_value("ui", "theme", theme_id)
+	cf.save(SETTINGS_PATH)
+
+
+func _cycle_theme() -> void:
+	var ids := Themes.ids()
+	apply_theme(ids[(ids.find(theme_id) + 1) % ids.size()])
+
+
+func _sync_theme_option() -> void:
+	if theme_option:
+		theme_option.select(Themes.ids().find(theme_id))
+
 
 func _box(bg: Color, border := INK, width := 3, shadow := 0) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -106,7 +219,7 @@ func _box(bg: Color, border := INK, width := 3, shadow := 0) -> StyleBoxFlat:
 
 func _build_theme() -> Theme:
 	var t := Theme.new()
-	t.default_font_size = 15
+	t.default_font_size = font_size
 	if pixel_font:
 		t.default_font = pixel_font
 	t.set_stylebox("panel", "PanelContainer", _box(PANEL, INK, 3, 4))
@@ -114,13 +227,13 @@ func _build_theme() -> Theme:
 	t.set_stylebox("hover", "Button", _box(BUTTON_HOVER, INK, 3, 3))
 	t.set_stylebox("pressed", "Button", _box(ACCENT, INK, 3, 1))
 	t.set_stylebox("hover_pressed", "Button", _box(ACCENT, INK, 3, 1))
-	t.set_stylebox("disabled", "Button", _box(PANEL_DARK, Color("3a4357"), 2))
+	t.set_stylebox("disabled", "Button", _box(PANEL_DARK, DISABLED_BORDER, 2))
 	t.set_stylebox("focus", "Button", _box(Color(0, 0, 0, 0), ACCENT, 2))
 	t.set_color("font_color", "Button", TEXT)
 	t.set_color("font_hover_color", "Button", TEXT)
-	t.set_color("font_pressed_color", "Button", INK)
-	t.set_color("font_hover_pressed_color", "Button", INK)
-	t.set_color("font_disabled_color", "Button", Color("6b7385"))
+	t.set_color("font_pressed_color", "Button", TEXT_ON_ACCENT)
+	t.set_color("font_hover_pressed_color", "Button", TEXT_ON_ACCENT)
+	t.set_color("font_disabled_color", "Button", TEXT_DISABLED)
 	t.set_color("font_color", "Label", TEXT)
 	for type in ["LineEdit", "SpinBox", "OptionButton"]:
 		t.set_stylebox("normal", type, _box(PANEL_DARK, INK, 2))
@@ -128,23 +241,43 @@ func _build_theme() -> Theme:
 	t.set_stylebox("hover", "OptionButton", _box(BUTTON_HOVER, INK, 3, 2))
 	t.set_stylebox("pressed", "OptionButton", _box(BUTTON_HOVER, INK, 3, 2))
 	t.set_type_variation("StatusToggle", "Button")
-	t.set_stylebox("normal", "StatusToggle", _box(Color("232836"), INK, 2))
+	t.set_stylebox("normal", "StatusToggle", _box(SB_OFF, INK, 2))
 	t.set_stylebox("hover", "StatusToggle", _box(BUTTON_HOVER, INK, 2))
 	t.set_stylebox("pressed", "StatusToggle", _box(SB_ON, INK, 2))
 	t.set_stylebox("hover_pressed", "StatusToggle", _box(SB_ON.lightened(0.15), INK, 2))
 	t.set_color("font_pressed_color", "StatusToggle", TEXT)
 	t.set_color("font_hover_pressed_color", "StatusToggle", TEXT)
 	t.set_font_size("font_size", "StatusToggle", 13)
+	for type in ["LineEdit", "OptionButton"]:
+		for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+			if type == "OptionButton" or c == "font_color":
+				t.set_color(c, type, TEXT)
+	t.set_color("caret_color", "LineEdit", TEXT)
+	t.set_color("font_selected_color", "LineEdit", TEXT_ON_ACCENT)
+	t.set_color("selection_color", "LineEdit", ACCENT)
+	t.set_type_variation("DimLabel", "Label")
+	t.set_color("font_color", "DimLabel", TEXT_DIM)
+	t.set_type_variation("CanvasFrame", "PanelContainer")
+	t.set_stylebox("panel", "CanvasFrame", _box(FRAME_COLOR, INK, 3, 4))
+	t.set_type_variation("StatusPanel", "PanelContainer")
+	t.set_stylebox("panel", "StatusPanel", _box(STATUS_COLOR, INK, 3, 0))
+	t.set_color("default_color", "RichTextLabel", TEXT)
+	t.set_stylebox("panel", "PopupMenu", _box(PANEL_DARK, INK, 2))
+	t.set_stylebox("hover", "PopupMenu", _box(BUTTON_HOVER, BUTTON_HOVER, 0))
+	for c in ["font_color", "font_hover_color", "font_accelerator_color"]:
+		t.set_color(c, "PopupMenu", TEXT)
+	t.set_color("font_separator_color", "PopupMenu", TEXT_DIM)
+	t.set_stylebox("panel", "AcceptDialog", _box(PANEL, INK, 3))
 	return t
 
 
 # ---------- layout ----------
 
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.color = PANEL_DARK
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+	bg_rect = ColorRect.new()
+	bg_rect.color = PANEL_DARK
+	bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg_rect)
 
 	var root := VBoxContainer.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -166,7 +299,7 @@ func _build_ui() -> void:
 
 	var canvas_frame := PanelContainer.new()
 	canvas_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	canvas_frame.add_theme_stylebox_override("panel", _box(Color("23262d"), INK, 3, 4))
+	canvas_frame.theme_type_variation = "CanvasFrame"
 	canvas = DesignCanvas.new()
 	canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -196,11 +329,27 @@ func _header() -> Control:
 	h.add_child(title)
 	var sub := Label.new()
 	sub.text = "Design core preview"
-	sub.add_theme_color_override("font_color", TEXT_DIM)
+	sub.theme_type_variation = "DimLabel"
 	h.add_child(sub)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(spacer)
+	theme_option = OptionButton.new()
+	theme_option.tooltip_text = "Color theme (F10 cycles)"
+	theme_option.focus_mode = Control.FOCUS_NONE
+	for tt in Themes.THEMES:
+		theme_option.add_item(tt["name"])
+	theme_option.select(Themes.ids().find(theme_id))
+	theme_option.item_selected.connect(func(i: int) -> void: apply_theme(Themes.ids()[i]))
+	h.add_child(theme_option)
+	font_option = OptionButton.new()
+	font_option.tooltip_text = "Font (Shift+F10 cycles)"
+	font_option.focus_mode = Control.FOCUS_NONE
+	for f in FONTS:
+		font_option.add_item(f[1])
+	font_option.select(_font_ids().find(font_id))
+	font_option.item_selected.connect(func(i: int) -> void: apply_font(FONTS[i][0]))
+	h.add_child(font_option)
 	for item in [["New", _on_new], ["Open (Ctrl+O)", _on_open], ["Save (Ctrl+S)", _on_save]]:
 		var b := Button.new()
 		b.text = item[0]
@@ -314,7 +463,7 @@ func _side_panel() -> Control:
 	v.add_child(opt_box)
 
 	shape_count = Label.new()
-	shape_count.add_theme_color_override("font_color", TEXT_DIM)
+	shape_count.theme_type_variation = "DimLabel"
 	v.add_child(shape_count)
 
 	var spacer := Control.new()
@@ -322,7 +471,7 @@ func _side_panel() -> Control:
 	v.add_child(spacer)
 
 	var keys := Label.new()
-	keys.add_theme_color_override("font_color", TEXT_DIM)
+	keys.theme_type_variation = "DimLabel"
 	keys.add_theme_font_size_override("font_size", 13)
 	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	keys.text = COMMON_KEYS
@@ -333,7 +482,7 @@ func _side_panel() -> Control:
 func _small_label(t: String) -> Label:
 	var l := Label.new()
 	l.text = t
-	l.add_theme_color_override("font_color", TEXT_DIM)
+	l.theme_type_variation = "DimLabel"
 	l.add_theme_font_size_override("font_size", 13)
 	return l
 
@@ -418,12 +567,12 @@ func _sb_arrow(row: HBoxContainer, tip: String) -> PopupMenu:
 
 func _status_bar() -> Control:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _box(Color("161a22"), INK, 3, 0))
+	panel.theme_type_variation = "StatusPanel"
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	panel.add_child(row)
 	status = Label.new()
-	status.add_theme_color_override("font_color", TEXT_DIM)
+	status.theme_type_variation = "DimLabel"
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status.clip_text = true
 	row.add_child(status)
@@ -512,6 +661,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_: handled = false
 	else:
 		match k.keycode:
+			KEY_F10:
+				if k.shift_pressed:
+					var ids := _font_ids()
+					apply_font(ids[(ids.find(font_id) + 1) % ids.size()])
+				else:
+					_cycle_theme()
 			KEY_V: _pick_tool("select")
 			KEY_L: _pick_tool("line")
 			KEY_A: _pick_tool("arc")

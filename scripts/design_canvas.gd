@@ -14,10 +14,6 @@ const Transform := preload("res://scripts/modify/transform.gd")
 const Pieces := preload("res://scripts/pieces.gd")
 const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset"]
 const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar"]
-const PIECE_PALETTE := [
-	Color(0.97, 0.60, 0.65), Color(0.60, 0.80, 0.97), Color(0.70, 0.93, 0.65),
-	Color(0.99, 0.86, 0.55), Color(0.80, 0.70, 0.96), Color(0.62, 0.92, 0.88),
-]
 
 const PX_PER_IN := 48.0
 const SNAP_RADIUS_PX := 12.0
@@ -27,23 +23,32 @@ const DRAG_START_PX := 4.0
 const GRID_MODES := ["off", "square", "hex", "polar"]
 const SNAP_KINDS := ["end", "mid", "center", "intersection", "tangent", "grid"]
 
-const C_BENCH := Color("23262d")
-const C_PAPER := Color("fbfaf6")
-const C_PAPER_EDGE := Color("0e1117")
-const C_GRID := Color(0.23, 0.63, 1.0, 0.35)
-const C_GRID_MAJOR := Color(0.23, 0.63, 1.0, 0.6)
-const C_LINE := Color("2a2d33")
-const C_HOVER := Color(0.95, 0.72, 0.29, 0.55)
-const C_SELECT := Color("f2b84b")
-const C_PREVIEW := Color("e9576b")
-const C_SNAP := Color("e9576b")
-const C_BOX := Color(0.23, 0.63, 1.0, 0.15)
-const C_CROSS := Color(0.19, 0.64, 0.42, 0.15)
-const C_CROSS_EDGE := Color("30a46c")
-const C_X := Color("e5484d")
-const C_Y := Color("30a46c")
-const C_Z := Color("3e63dd")
-const C_INK := Color("0e1117")
+var C_BENCH := Color("23262d")
+var C_PAPER := Color("fbfaf6")
+var C_PAPER_EDGE := Color("0e1117")
+var C_GRID := Color(0.23, 0.63, 1.0, 0.35)
+var C_GRID_MAJOR := Color(0.23, 0.63, 1.0, 0.6)
+var C_LINE := Color("2a2d33")
+var C_HOVER := Color(0.95, 0.72, 0.29, 0.55)
+var C_SELECT := Color("f2b84b")
+var C_PREVIEW := Color("e9576b")
+var C_SNAP := Color("e9576b")
+var C_BOX := Color(0.23, 0.63, 1.0, 0.15)
+var C_CROSS := Color(0.19, 0.64, 0.42, 0.15)
+var C_CROSS_EDGE := Color("30a46c")
+var C_X := Color("e5484d")
+var C_Y := Color("30a46c")
+var C_Z := Color("3e63dd")
+var C_INK := Color("0e1117")
+var C_PAPER_SHADOW := Color(0, 0, 0, 0.35)
+var C_PAPER_INNER := Color(0, 0, 0, 0.25)
+var C_HANDLE := Color.WHITE
+var PIECE_PALETTE: Array = [
+	Color(0.97, 0.60, 0.65), Color(0.60, 0.80, 0.97), Color(0.70, 0.93, 0.65),
+	Color(0.99, 0.86, 0.55), Color(0.80, 0.70, 0.96), Color(0.62, 0.92, 0.88),
+]
+var piece_alpha := 0.25
+var line_width := 1.0  ## theme scale for shape line widths
 
 var project := ProjectData.new()
 var tool := "select"
@@ -684,6 +689,19 @@ func _zoom_at(sp: Vector2, factor: float) -> void:
 	queue_redraw()
 
 
+func apply_theme(t: Dictionary) -> void:
+	for k in ["bench", "paper", "paper_edge", "paper_shadow", "paper_inner", "grid", "grid_major",
+			"line", "hover", "select", "preview", "snap", "box", "cross", "cross_edge", "x", "y", "z",
+			"ink", "handle"]:
+		if t.has("c_" + k):
+			set("C_" + k.to_upper(), t["c_" + k])
+	if t.has("piece_palette"):
+		PIECE_PALETTE = t["piece_palette"].duplicate()
+	piece_alpha = t.get("piece_alpha", 0.25)
+	line_width = t.get("line_width", 1.0)
+	queue_redraw()
+
+
 # ---------- drawing ----------
 
 func _draw() -> void:
@@ -693,11 +711,11 @@ func _draw() -> void:
 	var tl := to_screen(Vector2(-margin, project.height_in + margin))
 	var br := to_screen(Vector2(project.width_in + margin, -margin))
 	var paper := Rect2(tl, br - tl)
-	draw_rect(Rect2(paper.position + Vector2(5, 5), paper.size), Color(0, 0, 0, 0.35))
+	draw_rect(Rect2(paper.position + Vector2(5, 5), paper.size), C_PAPER_SHADOW)
 	draw_rect(paper, C_PAPER)
 	draw_rect(paper, C_PAPER_EDGE, false, 2.5)
 	var p0 := to_screen(Vector2(0, project.height_in))
-	draw_rect(Rect2(p0, Vector2(project.width_in, project.height_in) * s), Color(0, 0, 0, 0.25), false, 1.0)
+	draw_rect(Rect2(p0, Vector2(project.width_in, project.height_in) * s), C_PAPER_INNER, false, 1.0)
 
 	_draw_grid()
 	if show_pieces:
@@ -708,7 +726,7 @@ func _draw() -> void:
 				sp.append(to_screen(q))
 			if sp.size() >= 3 and not Geometry2D.triangulate_polygon(sp).is_empty():
 				var col: Color = PIECE_PALETTE[i % PIECE_PALETTE.size()]
-				draw_colored_polygon(sp, Color(col, 0.25))
+				draw_colored_polygon(sp, Color(col, piece_alpha))
 
 	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or tool in ["trim", "offset"]):
 		_draw_shape(project.shapes[_hover_shape], C_HOVER, 9.0)
@@ -725,7 +743,7 @@ func _draw() -> void:
 				var hot := _hover_handle == Vector2i(i, j)
 				var c := to_screen(hs[j])
 				var r := HANDLE_PX + (2.0 if hot else 0.0)
-				draw_rect(Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), C_SELECT if hot else Color.WHITE)
+				draw_rect(Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), C_SELECT if hot else C_HANDLE)
 				draw_rect(Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), C_INK, false, 2.0)
 
 	_draw_preview()
@@ -750,7 +768,7 @@ func _draw_shape(sh: Dictionary, color: Color, width: float) -> void:
 	for q in pts:
 		sp.append(to_screen(q))
 	if sp.size() >= 2:
-		draw_polyline(sp, color, width, true)
+		draw_polyline(sp, color, width * line_width, true)
 
 
 func _draw_preview() -> void:

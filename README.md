@@ -25,6 +25,7 @@ This first build covers the Design step only.
 | Grid snap, ortho, object snaps | F9, F8, F3 |
 | Piece fill, origin and axes | F6, X |
 | All controls | F1 or the "? Controls" button |
+| Cycle theme, cycle font | F10, Shift+F10 (or the header dropdowns) |
 | Zoom | Mouse wheel |
 | Pan | Middle or right drag |
 | Fit panel | Home |
