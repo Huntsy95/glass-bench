@@ -31,6 +31,12 @@ static func sheet_price(glass: Dictionary, size: String = SMALLEST_SIZE) -> floa
 	return snappedf(base * pow(ratio, SIZE_EXPONENT), 0.01)
 
 
+## Store price of one sheet after a discount fraction (0..MAX_DISCOUNT), e.g. the show dog's.
+const MAX_DISCOUNT := 0.5
+static func store_price(glass: Dictionary, size: String = SMALLEST_SIZE, discount := 0.0) -> float:
+	return snappedf(sheet_price(glass, size) * (1.0 - clampf(discount, 0.0, MAX_DISCOUNT)), 0.01)
+
+
 ## Cheapest size key whose area is at least `area_sq_in`, or the largest.
 static func size_for_area(area_sq_in: float) -> String:
 	var best := ""

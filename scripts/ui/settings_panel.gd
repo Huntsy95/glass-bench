@@ -2,7 +2,8 @@ class_name SettingsPanel
 extends PopupPanel
 ## Settings popover opened from a gear button. Changes apply immediately.
 ## Ribbon position goes through main.ribbon (saved as ribbon_pos).
-## Settings written here (section "ui" of user://settings.cfg): paper, foil_width, clock_24h
+## Settings written here (section "ui" of user://settings.cfg): paper, foil_width, clock_24h,
+## offcut_tier + offcut_little / offcut_more / offcut_most (see GlassStock offcut tiers)
 ## (plus main's own: theme, cmdline, show_clock).
 
 const Themes := preload("res://scripts/themes.gd")
@@ -25,6 +26,8 @@ var grid_style: OptionButton
 var grid_step: OptionButton
 var paper: OptionButton
 var foil: OptionButton
+var offcut_tier: OptionButton
+var offcut_spins := {}  ## "little" / "more" / "most" -> SpinBox (min square side, inches)
 var ribbon_btns := {}  ## position -> Button (segmented Top / Bottom / Left / Right)
 var mode_btns := {}  ## "designer" / "artisan" -> Button (segmented)
 var checks := {}  ## key -> CheckBox
@@ -132,6 +135,28 @@ func _build() -> void:
 	card = _card(root, "Units and print defaults")
 	paper = _option(card, "Default paper", ["Letter", "Ledger"], func(i: int) -> void: _save("paper", PAPERS[i]))
 	foil = _option(card, "Foil width", ["1/8 in", "3/16 in", "7/32 in", "1/4 in"], func(i: int) -> void: _save("foil_width", FOILS[i]))
+
+	card = _card(root, "Offcuts")
+	offcut_tier = _option(card, "Save offcuts", GlassStock.OFFCUT_TIER_NAMES, func(i: int) -> void: _save("offcut_tier", GlassStock.OFFCUT_TIERS[i]))
+	offcut_tier.tooltip_text = "Which leftovers go back to inventory after a cut"
+	var srow := HBoxContainer.new()
+	srow.add_theme_constant_override("separation", 4)
+	card.add_child(srow)
+	for k in GlassStock.DEFAULT_TIER_SIZES:
+		var l := Label.new()
+		l.text = String(k).capitalize()
+		srow.add_child(l)
+		var sp := SpinBox.new()
+		sp.min_value = GlassStock.TIER_SIZE_MIN
+		sp.max_value = GlassStock.TIER_SIZE_MAX
+		sp.step = 0.25
+		sp.suffix = "in"
+		sp.custom_minimum_size.x = 64
+		sp.tooltip_text = "%s keeps offcuts that can hold a square this many inches on a side" % String(k).capitalize()
+		sp.value_changed.connect(_on_offcut_size.bind(String(k)))
+		srow.add_child(sp)
+		offcut_spins[k] = sp
+	card.add_child(_dim("Offcuts that can hold a square of the tier's size are kept, in their real shape."))
 
 	card = _card(root, "About")
 	card.add_child(_dim("Glass Bench · design core preview"))
@@ -361,6 +386,28 @@ func _on_grid_style(i: int) -> void:
 		canvas.grid_mode = mode
 
 
+## Edit one tier size; the others shift to keep Little >= More >= Most. All three are saved.
+func _on_offcut_size(v: float, key: String) -> void:
+	if _syncing:
+		return
+	var cur: Dictionary = GlassStock.saved_offcut_tier().sizes
+	cur[key] = v
+	var sizes := GlassStock.ordered_tier_sizes(cur, key)
+	for k in sizes:
+		_save("offcut_" + k, str(sizes[k]))
+	_sync_offcuts()
+
+
+func _sync_offcuts() -> void:
+	var was := _syncing
+	_syncing = true
+	var t := GlassStock.saved_offcut_tier()
+	offcut_tier.select(maxi(0, GlassStock.OFFCUT_TIERS.find(t.tier)))
+	for k in offcut_spins:
+		(offcut_spins[k] as SpinBox).value = float(t.sizes[k])
+	_syncing = was
+
+
 func _on_grid_step(i: int) -> void:
 	canvas.grid_step_in = GRID_STEPS[i]
 
@@ -401,6 +448,7 @@ func refresh() -> void:
 	checks["ortho"].set_pressed_no_signal(canvas.ortho)
 	paper.select(maxi(0, PAPERS.find(_read("paper", "letter"))))
 	foil.select(maxi(0, FOILS.find(_read("foil_width", "7/32"))))
+	_sync_offcuts()
 	_syncing = false
 
 

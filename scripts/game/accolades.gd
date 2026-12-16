@@ -5,10 +5,12 @@ extends RefCounted
 ## Accolades sharing a "group" (the time tiers) are tiers: only the best earned one counts.
 ##
 ## job_summary keys:
-##   pieces: Array of per-piece dicts {grade, total, accuracy (0-100), perfect, cracked, time}
+##   pieces: Array of per-piece dicts {grade, total, accuracy (0-100), perfect, cracked, time,
+##           repaired (bool, optional), repair_quality ("great"/"good"/"bad", optional)}
 ##   waste_pct, grain_alignment_pct (0-100), offcuts_only (bool), factory_edge_in,
 ##   recuts, relief_missed, total_time (s), piece_count, cut_length_in
 ## Derived metrics: perfect_ratio, cracked_count, avg_accuracy, min_grade_rank, par_time,
+## repaired_count, great_repairs,
 ## time_ratio (total_time / par_time, par = piece_count * sec_per_piece + cut_length_in * sec_per_inch).
 
 const PATH := "res://data/accolades.json"
@@ -34,7 +36,13 @@ static func metrics(s: Dictionary, data: Dictionary = {}) -> Dictionary:
 	var cracked := 0
 	var acc := 0.0
 	var minrank := 99
+	var repaired := 0
+	var great := 0
 	for p in pcs:
+		if bool(p.get("repaired", false)):
+			repaired += 1
+			if String(p.get("repair_quality", "")) == "great":
+				great += 1
 		if bool(p.get("perfect", false)):
 			perfect += 1
 		if bool(p.get("cracked", false)):
@@ -45,6 +53,8 @@ static func metrics(s: Dictionary, data: Dictionary = {}) -> Dictionary:
 	var m := s.duplicate()
 	m["perfect_ratio"] = float(perfect) / float(pcs.size()) if not pcs.is_empty() else 0.0
 	m["cracked_count"] = cracked
+	m["repaired_count"] = repaired
+	m["great_repairs"] = great
 	m["avg_accuracy"] = acc / float(pcs.size()) if not pcs.is_empty() else 0.0
 	m["min_grade_rank"] = minrank if not pcs.is_empty() else 0
 	m["par_time"] = par

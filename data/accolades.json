@@ -232,6 +232,61 @@
     }
    ],
    "multiplier": 1.1
+  },
+  {
+   "id": "saved_it",
+   "name": "Saved It",
+   "color": "#e0b23a",
+   "icon": "glass",
+   "desc": "Repaired a blown-out piece with a great gold seam.",
+   "criteria": [
+    {
+     "metric": "great_repairs",
+     "op": ">=",
+     "value": 1
+    }
+   ],
+   "multiplier": 1.03
+  },
+  {
+   "id": "smooth_edges",
+   "name": "Smooth Edges",
+   "color": "#5fb3c9",
+   "icon": "bench",
+   "desc": "Edge runs (grind, foil, solder) averaged 85 or better.",
+   "criteria": [
+    {
+     "metric": "edge_runs",
+     "op": ">=",
+     "value": 1
+    },
+    {
+     "metric": "edge_avg_score",
+     "op": ">=",
+     "value": 85
+    }
+   ],
+   "multiplier": 1.05
+  },
+  {
+   "id": "steady_bench",
+   "name": "Steady Bench",
+   "color": "#b07cc6",
+   "icon": "bench",
+   "desc": "No slips on any edge run.",
+   "criteria": [
+    {
+     "metric": "edge_runs",
+     "op": ">=",
+     "value": 1
+    },
+    {
+     "metric": "edge_slips",
+     "op": "<=",
+     "value": 0
+    }
+   ],
+   "multiplier": 1.05
   }
  ]
 }

@@ -72,8 +72,9 @@ func tool_effects() -> Dictionary:
 
 
 ## Buy `count` sheets of `glass` (library entry) at `size`. Returns false if too poor.
-func buy_sheet(glass: Dictionary, size: String, count: int = 1) -> bool:
-	var cost := Economy.sheet_price(glass, size) * count
+## discount: store discount fraction, e.g. Pets.bonus(extra, "store_discount").
+func buy_sheet(glass: Dictionary, size: String, count: int = 1, discount := 0.0) -> bool:
+	var cost := Economy.store_price(glass, size, discount) * count
 	if count < 1 or money < cost:
 		return false
 	money -= cost
@@ -100,6 +101,20 @@ func add_stock(item: Dictionary) -> bool:
 		return false
 	stock.append(item)
 	return true
+
+
+## Store the leftovers of a cut, keeping only those that pass the offcut tier (GlassStock
+## keep_offcut). tier "" reads the player's setting. Returns the items actually kept.
+func store_offcuts(items: Array, tier := "", sizes: Dictionary = {}) -> Array:
+	if tier == "":
+		var t := GlassStock.saved_offcut_tier()
+		tier = t.tier
+		sizes = t.sizes
+	var kept: Array = []
+	for it in GlassStock.filter_offcuts(items, tier, sizes):
+		if add_stock(it):
+			kept.append(it)
+	return kept
 
 
 ## Stock items of `glass_id`, smallest usable area first.

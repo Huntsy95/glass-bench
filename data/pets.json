@@ -1,13 +1,15 @@
 {
- "format": 1,
- "note": "Food costs, adoption costs and bonus numbers are game-balance ESTIMATES.",
+ "format": 2,
+ "note": "Food costs, adoption costs and bonus numbers are game-balance ESTIMATES. Each pet gives ONE passive bonus (see Pets.BONUS_KEYS); food is cheap on purpose.",
  "leave_after_days": 4,
  "pets": [
-  {"id": "shop_cat", "name": "Biscuit the Shop Cat", "desc": "Sleeps on the warm light box. Judges your cuts.", "unlock": {"type": "contracts_completed", "count": 3}, "adopt_cost": 20, "food_cost": 1.5, "bonuses": {"calm_qte": 0.10, "client_rep": {"homeowner": 1}}},
-  {"id": "bench_gecko", "name": "Kiln the Bench Gecko", "desc": "Likes the heat of the soldering iron.", "unlock": {"type": "perfect_grades", "count": 2}, "adopt_cost": 35, "food_cost": 0.75, "bonuses": {"accuracy_band": 0.04}},
-  {"id": "magpie_crow", "name": "Fenwick the Crow", "desc": "Brings shiny scraps. Some are even glass.", "unlock": {"type": "reputation", "count": 8}, "adopt_cost": 0, "food_cost": 1.0, "bonuses": {"scrap_find_chance": 0.30}},
-  {"id": "studio_dog", "name": "Pane the Studio Dog", "desc": "Greets every client. Clients tip in belly rubs and reputation.", "unlock": {"type": "contracts_completed", "count": 10}, "adopt_cost": 60, "food_cost": 3.0, "bonuses": {"calm_qte": 0.20, "client_rep": {"homeowner": 1, "church": 1, "business": 1}}},
-  {"id": "lamp_moth", "name": "Lumen the Moth", "desc": "Lives at the light box and shows you which pieces glow.", "unlock": {"type": "perfect_grades", "count": 5}, "adopt_cost": 0, "food_cost": 0.25, "bonuses": {"accuracy_band": 0.03, "calm_qte": 0.05}},
-  {"id": "goldfish", "name": "Cullet the Goldfish", "desc": "Blub. Weirdly calming under pressure.", "unlock": {"type": "low_waste_jobs", "count": 3}, "adopt_cost": 8, "food_cost": 0.4, "bonuses": {"calm_qte": 0.15}}
+  {"id": "shop_cat", "name": "Biscuit the Workshop Cat", "desc": "Purrs in time with the grinder. Corner beats feel easier to catch.", "unlock": {"type": "contracts_completed", "count": 3}, "adopt_cost": 20, "food_cost": 0.5, "bonus_label": "Wider corner-beat window while grinding (+25%)", "bonuses": {"beat_window": 0.25}},
+  {"id": "songbird", "name": "Trill the Songbird", "desc": "Sings while you work. A calm mind keeps a steadier hand.", "unlock": {"type": "contracts_completed", "count": 1}, "adopt_cost": 15, "food_cost": 0.3, "bonus_label": "Pressure band drifts less (-30%)", "bonuses": {"band_drift": 0.30}},
+  {"id": "studio_dog", "name": "Pane the Shop Dog", "desc": "Whines when the grinder bites too deep. Good dog.", "unlock": {"type": "contracts_completed", "count": 6}, "adopt_cost": 40, "food_cost": 0.75, "bonus_label": "Warns you before you over-grind", "bonuses": {"overgrind_warn": 1.0}},
+  {"id": "show_dog", "name": "Duchess the Show Dog", "desc": "Best in show, three years running. Her tournament winnings cover a slice of every glass order.", "unlock": {"type": "reputation", "count": 15}, "adopt_cost": 80, "food_cost": 1.0, "bonus_label": "10% off store glass", "bonuses": {"store_discount": 0.10}},
+  {"id": "bearded_dragon", "name": "Sir Basks-a-Lot the Bearded Dragon", "desc": "Unbothered. Watching him makes the first slip of the day sting less.", "unlock": {"type": "low_waste_jobs", "count": 2}, "adopt_cost": 30, "food_cost": 0.5, "bonus_label": "First slip of a job does 20% less damage", "bonuses": {"first_slip_reduction": 0.20}},
+  {"id": "magpie_crow", "name": "Fenwick the Crow", "desc": "Brings shiny scraps. Some are even glass.", "unlock": {"type": "reputation", "count": 8}, "adopt_cost": 0, "food_cost": 1.0, "bonus_label": "Sometimes brings a glass scrap (30% a day)", "bonuses": {"scrap_find_chance": 0.30}},
+  {"id": "bench_gecko", "name": "Kiln the Bench Gecko", "desc": "Likes the heat of the soldering iron. Sits very still, so you do too.", "unlock": {"type": "perfect_grades", "count": 2}, "adopt_cost": 25, "food_cost": 0.4, "bonus_label": "Wider score-line accuracy band (+0.04)", "bonuses": {"accuracy_band": 0.04}},
+  {"id": "goldfish", "name": "Cullet the Goldfish", "desc": "Blub. Weirdly calming under pressure.", "unlock": {"type": "low_waste_jobs", "count": 3}, "adopt_cost": 8, "food_cost": 0.25, "bonus_label": "Calmer quick-time prompts (-15% speed)", "bonuses": {"calm_qte": 0.15}}
  ]
 }

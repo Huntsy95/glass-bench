@@ -1,5 +1,6 @@
 class_name Pets
-## Shop pets (data/pets.json): bonuses, daily food cost, hunger/happiness, leaving when neglected.
+## Shop pets (data/pets.json): one passive bonus each (Pets.bonus), a tiny daily food cost,
+## hunger/happiness, leaving when neglected.
 ## SAVE: extra.pets {pet_id: {days_unfed:int, happiness:int(0..100), days_owned:int}} in the
 ## "business" save section. Numbers are game-balance ESTIMATES.
 
@@ -67,19 +68,57 @@ static func strength(state: Dictionary) -> float:
 	return base
 
 
-## Aggregate bonuses: {accuracy_band, scrap_find_chance, calm_qte, client_rep:{type:int}}.
-static func bonuses(extra: Dictionary) -> Dictionary:
-	var out := {"accuracy_band": 0.0, "scrap_find_chance": 0.0, "calm_qte": 0.0, "client_rep": {}}
+## Passive bonus keys (each pet carries ONE, see data/pets.json). Values are fractions unless noted:
+##   beat_window          Grind: corner-beat window widened by this fraction (workshop cat)
+##   band_drift           Score: pressure-band drift reduced by this fraction (songbird)
+##   overgrind_warn       Grind: > 0 means warn before over-grinding (shop dog)
+##   store_discount       Store glass price cut by this fraction (show dog), see Economy.store_price
+##   first_slip_reduction First slip of a job does this fraction less damage (bearded dragon)
+##   scrap_find_chance    Daily chance of a scrap find (crow)
+##   accuracy_band        Score: wider accuracy band, inches (gecko)
+##   calm_qte             Quick-time prompts slowed by this fraction (goldfish)
+const BONUS_KEYS := ["beat_window", "band_drift", "overgrind_warn", "store_discount", "first_slip_reduction",
+	"scrap_find_chance", "accuracy_band", "calm_qte"]
+## Upper bound for any summed fractional bonus.
+const BONUS_CAP := 0.5
+
+
+## One passive bonus summed over owned pets, scaled by each pet's strength (fed/happy). Fraction
+## bonuses are capped at BONUS_CAP. Minigames read this, e.g. Pets.bonus(extra, "band_drift").
+static func bonus(extra: Dictionary, key: String) -> float:
+	var t := 0.0
 	var pets: Dictionary = extra.get("pets", {})
 	for id in pets:
 		var s := strength(pets[id])
-		if s <= 0.0:
-			continue
-		var b: Dictionary = pet(str(id)).get("bonuses", {})
-		out.accuracy_band += float(b.get("accuracy_band", 0.0)) * s
-		out.scrap_find_chance += float(b.get("scrap_find_chance", 0.0)) * s
-		out.calm_qte += float(b.get("calm_qte", 0.0)) * s
-		if s >= 1.0:
+		if s > 0.0:
+			t += float(pet(str(id)).get("bonuses", {}).get(key, 0.0)) * s
+	return minf(t, BONUS_CAP) if key != "overgrind_warn" else t
+
+
+## True when some owned pet's bonus `key` is active at all (for on/off bonuses like overgrind_warn).
+static func has_bonus(extra: Dictionary, key: String) -> bool:
+	return bonus(extra, key) > 0.0
+
+
+## Store price of a sheet with the pets' store_discount applied.
+static func store_price(extra: Dictionary, glass: Dictionary, size: String = Economy.SMALLEST_SIZE) -> float:
+	return Economy.store_price(glass, size, bonus(extra, "store_discount"))
+
+
+## Short line describing a pet's one bonus, for shop/adoption UI.
+static func bonus_label(id: String) -> String:
+	return String(pet(id).get("bonus_label", ""))
+
+
+## Aggregate bonuses: every BONUS_KEYS entry plus client_rep:{type:int} (legacy, data may omit it).
+static func bonuses(extra: Dictionary) -> Dictionary:
+	var out := {"client_rep": {}}
+	for k in BONUS_KEYS:
+		out[k] = bonus(extra, k)
+	var pets: Dictionary = extra.get("pets", {})
+	for id in pets:
+		if strength(pets[id]) >= 1.0:
+			var b: Dictionary = pet(str(id)).get("bonuses", {})
 			for ct in b.get("client_rep", {}):
 				out.client_rep[ct] = int(out.client_rep.get(ct, 0)) + int(b.client_rep[ct])
 	return out

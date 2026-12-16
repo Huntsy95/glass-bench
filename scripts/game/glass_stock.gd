@@ -167,6 +167,100 @@ static func _make_offcut(parent: Dictionary, outline: PackedVector2Array, holes:
 		"origin": "offcut", "created_day": parent.created_day if day < 0 else day}
 
 
+## --- Offcut saving tiers -------------------------------------------------------------------
+## Which leftovers go back to inventory after a cut. Each tier keeps offcuts whose shape can hold
+## an NxN-inch square: Little 3x3, More 2x2, Most 1x1 by default (sizes are user-editable and kept
+## ordered Little >= More >= Most). "off" keeps nothing. Settings: section "ui" of
+## user://settings.cfg, keys offcut_tier, offcut_little, offcut_more, offcut_most.
+const OFFCUT_TIERS := ["off", "little", "more", "most"]
+const OFFCUT_TIER_NAMES := ["Off", "Little", "More", "Most"]
+const DEFAULT_OFFCUT_TIER := "more"
+const DEFAULT_TIER_SIZES := {"little": 3.0, "more": 2.0, "most": 1.0}
+const TIER_SIZE_MIN := 0.25
+const TIER_SIZE_MAX := 12.0
+const SETTINGS_PATH := "user://settings.cfg"
+
+
+## Clamp sizes into range and force Little >= More >= Most. `changed` names the key the user
+## just edited, which wins; the others move to keep the order.
+static func ordered_tier_sizes(sizes: Dictionary, changed := "") -> Dictionary:
+	var out := {}
+	for k in DEFAULT_TIER_SIZES:
+		out[k] = clampf(float(sizes.get(k, DEFAULT_TIER_SIZES[k])), TIER_SIZE_MIN, TIER_SIZE_MAX)
+	match changed:
+		"little":
+			out.more = minf(out.more, out.little)
+			out.most = minf(out.most, out.more)
+		"most":
+			out.more = maxf(out.more, out.most)
+			out.little = maxf(out.little, out.more)
+		_:
+			out.little = maxf(out.little, out.more)
+			out.most = minf(out.most, out.more)
+	return out
+
+
+## Side of the square a tier requires, or INF for "off" / unknown tiers.
+static func tier_square(tier: String, sizes: Dictionary = {}) -> float:
+	if not DEFAULT_TIER_SIZES.has(tier):
+		return INF
+	return float(ordered_tier_sizes(sizes)[tier])
+
+
+## True when the stock item's shape (holes respected) can hold an axis-aligned n x n square.
+## Cheap test: bounding box and area first, then try square centres on the inward offset.
+static func holds_square(stock: Dictionary, n: float) -> bool:
+	if n <= 0.0:
+		return true
+	var bb := bounds(stock)
+	if minf(bb.size.x, bb.size.y) < n - EPS or usable_area(stock) < n * n - EPS:
+		return false
+	var s := n - 0.01  # a hair of slack so an exact n x n leftover still counts
+	var half := Vector2(s, s) * 0.5
+	var centres: Array = []
+	for inner in Geometry2D.offset_polygon(stock.outline, -(n * 0.5 - 0.004), Geometry2D.JOIN_MITER):
+		var c := Vector2.ZERO
+		for p in inner:
+			centres.append(p)
+			c += p
+		centres.append(c / inner.size())
+		var ib := SheetLayout.bounds_of(inner)
+		for i in 5:
+			for j in 5:
+				centres.append(ib.position + ib.size * Vector2(i / 4.0, j / 4.0))
+	for c in centres:
+		var sq := rect_poly(Vector2(s, s))
+		for i in sq.size():
+			sq[i] += c - half
+		if fits(stock, sq):
+			return true
+	return false
+
+
+## True when an offcut should be kept under `tier` ("off", "little", "more", "most").
+static func keep_offcut(stock: Dictionary, tier: String, sizes: Dictionary = {}) -> bool:
+	var n := tier_square(tier, sizes)
+	return n < INF and holds_square(stock, n)
+
+
+static func filter_offcuts(items: Array, tier: String, sizes: Dictionary = {}) -> Array:
+	return items.filter(func(it: Dictionary) -> bool: return keep_offcut(it, tier, sizes))
+
+
+## Current tier and sizes from user://settings.cfg -> {tier, sizes}.
+static func saved_offcut_tier(path := SETTINGS_PATH) -> Dictionary:
+	var cf := ConfigFile.new()
+	var tier := DEFAULT_OFFCUT_TIER
+	var sizes := DEFAULT_TIER_SIZES.duplicate()
+	if cf.load(path) == OK:
+		tier = String(cf.get_value("ui", "offcut_tier", tier))
+		for k in sizes:
+			sizes[k] = float(String(cf.get_value("ui", "offcut_" + k, str(sizes[k]))))
+	if not OFFCUT_TIERS.has(tier):
+		tier = DEFAULT_OFFCUT_TIER
+	return {"tier": tier, "sizes": ordered_tier_sizes(sizes)}
+
+
 ## Length of segment a-b lying along segment f (collinear within tol), or 0.
 static func _along(f: Array, a: Vector2, b: Vector2, tol: float) -> float:
 	var d: Vector2 = f[1] - f[0]

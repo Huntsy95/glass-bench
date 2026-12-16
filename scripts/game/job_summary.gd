@@ -2,7 +2,8 @@ class_name JobSummary
 extends RefCounted
 ## Builds the job_summary dict documented in accolades.gd from the Cut step's data.
 ## layout: LayoutView.layout() (glass_id -> sheets with placements); stats: LayoutView.stats();
-## results: piece index -> {grade, total, accuracy, perfect, cracked, time, relief_missed, recuts}.
+## results: piece index -> {grade, total, accuracy, perfect, cracked, time, relief_missed, recuts,
+## repaired, repair_quality}.
 
 
 static func perimeter(poly: PackedVector2Array) -> float:
@@ -56,7 +57,8 @@ static func build(layout: Dictionary, stats: Dictionary, results: Dictionary, _i
 			continue
 		pieces.append({"grade": String(r.get("grade", "C")), "total": float(r.get("total", 0.0)),
 			"accuracy": float(r.get("accuracy", 0.0)), "perfect": bool(r.get("perfect", false)),
-			"cracked": bool(r.get("cracked", false)), "time": float(r.get("time", 0.0))})
+			"cracked": bool(r.get("cracked", false)), "time": float(r.get("time", 0.0)),
+			"repaired": bool(r.get("repaired", false)), "repair_quality": String(r.get("repair_quality", ""))})
 		recuts += int(r.get("recuts", 0))
 		missed += int(r.get("relief_missed", 0))
 		time += float(r.get("time", 0.0))

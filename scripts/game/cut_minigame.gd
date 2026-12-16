@@ -12,17 +12,21 @@ extends Control
 ##
 ## Mount: instance res://scenes/game/cut_minigame.tscn, set autostart_demo = false, add it, then
 ## call start(piece_poly_inches, glass_info). Listen to finished / blowout / kintsugi_requested.
+## REPAIR (after a blowout): "Repair and use it" lays REPAIR_BEADS gold beads along the crack, one
+## click each, no timer. Distance from the crack grades it great / good / bad (repair_quality_for);
+## great and good cost nothing (great earns the "Saved it" ribbon), bad costs REPAIR_BAD_PENALTY.
+## The repaired piece finishes with result.repaired = true and result.repair_quality.
 ## All game logic runs through public methods (cutter_press/move/release, set_pressure_held,
 ## choose_relief, choose_tool, tension_hold, step) so tests can drive it without a window.
 
 signal finished(result: Dictionary)
 signal blowout(result: Dictionary)
-signal kintsugi_requested(result: Dictionary)  ## stub: repair flow comes later
+signal kintsugi_requested(result: Dictionary)  ## the player chose "Repair and use it" (repair starts)
 signal cancelled
 signal dismissed(result: Dictionary)
 signal sfx(name: String)  ## audio stub: "tink", "snap", "crunch", "crack", "score_done"
 
-enum Phase { IDLE, RELIEF, SCORE, BREAK_TOOL, BREAK_TENSION, BREAK_FX, RESULT, CRACKED }
+enum Phase { IDLE, RELIEF, SCORE, BREAK_TOOL, BREAK_TENSION, BREAK_FX, RESULT, CRACKED, REPAIR }
 
 const DIFFICULTY := {
 	"apprentice": {"band": 0.15, "vmax": 4.5, "tol": 3.0 / 32.0, "drift": 0.04, "rise": 1.3, "decay": 0.8, "qte": 0.8, "label": "APPRENTICE"},
@@ -34,6 +38,12 @@ const CONTINUE_RADIUS := 0.2
 const SUBSTEP := 0.04
 const PEAK_ZONE := 0.9
 const HUD_W := 340.0
+const REPAIR_BEADS := 5
+const REPAIR_RING := 0.35   ## in; a bead dropped farther than this from its spot misses
+const REPAIR_GREAT := 1.0 / 16.0  ## in; mean bead distance from the crack for a great repair
+const REPAIR_GOOD := 0.14         ## in; ... for a good one (worse is bad)
+const REPAIR_BAD_PENALTY := 6.0   ## points off the piece score for a bad repair
+const SEAM_GOLD := Color("e0b23a")
 const TOP := 72.0
 const BOTTOM := 60.0
 
@@ -88,6 +98,8 @@ var tension_held := false
 var breaks: Array = []
 var result: Dictionary = {}
 var crack_lines: Array = []
+var repair_targets := PackedVector2Array()  ## where each bead should go (inches)
+var repair_beads: Array = []  ## [{p: Vector2, err: float}]
 
 var rng := RandomNumberGenerator.new()
 var fx := RandomNumberGenerator.new()
@@ -192,6 +204,8 @@ func start(piece_poly: PackedVector2Array, glass_info: Dictionary = {}, difficul
 	breaks.clear()
 	break_queue.clear()
 	crack_lines.clear()
+	repair_targets = PackedVector2Array()
+	repair_beads.clear()
 	_particles.clear()
 	result = {}
 	bi = 0
@@ -299,6 +313,103 @@ func tension_hold(down: bool) -> void:
 	elif tension_held:
 		tension_held = false
 		_snap()
+
+
+## Start the repair of a blown-out piece. Returns false unless the piece is cracked.
+func begin_repair() -> bool:
+	if phase != Phase.CRACKED:
+		return false
+	if crack_lines.is_empty() or (crack_lines[0] as PackedVector2Array).size() < 2:
+		var c := _centroid(piece)
+		crack_lines = [PackedVector2Array([c - Vector2(0.6, 0.2), c + Vector2(0.6, 0.2)])]
+	var main_crack: PackedVector2Array = crack_lines[0]
+	var length := ScoreLine.polyline_length(main_crack)
+	repair_targets = PackedVector2Array()
+	for i in REPAIR_BEADS:
+		repair_targets.append(ScoreLine.point_at(main_crack, length * (i + 0.5) / REPAIR_BEADS))
+	repair_beads.clear()
+	phase = Phase.REPAIR
+	kintsugi_requested.emit(result)
+	_flash("Lay the seam: click along the crack", SEAM_GOLD)
+	queue_redraw()
+	return true
+
+
+## Next bead spot, or Vector2.INF when the seam is done.
+func repair_target() -> Vector2:
+	return repair_targets[repair_beads.size()] if repair_beads.size() < repair_targets.size() else Vector2.INF
+
+
+## Drop the next bead at `p` (inches). Error = distance to the nearest crack line, or REPAIR_RING
+## when the click misses the bead's spot. Returns the bead dict, {} outside the repair.
+func repair_press(p: Vector2) -> Dictionary:
+	if phase != Phase.REPAIR or repair_beads.size() >= repair_targets.size():
+		return {}
+	var err := REPAIR_RING
+	if p.distance_to(repair_target()) <= REPAIR_RING:
+		err = INF
+		for cl in crack_lines:
+			if (cl as PackedVector2Array).size() >= 2:
+				err = minf(err, ScoreLine.distance_to_polyline(p, cl))
+		err = minf(err, REPAIR_RING)
+	var bead := {"p": p, "err": err}
+	repair_beads.append(bead)
+	_spawn_chips(p, 3, 120.0, SEAM_GOLD)
+	sfx.emit("tink")
+	if err <= REPAIR_GREAT:
+		_flash("Right on the line", SEAM_GOLD)
+	elif err < REPAIR_RING:
+		_flash("A little off", ACCENT)
+	else:
+		_flash("Missed the crack", ORANGE)
+	if repair_beads.size() >= repair_targets.size():
+		_finish_repair()
+	queue_redraw()
+	return bead
+
+
+## Quality from bead errors (inches): mean within REPAIR_GREAT and no miss = great,
+## mean within REPAIR_GOOD = good, else bad.
+static func repair_quality_for(errors: Array) -> String:
+	if errors.is_empty():
+		return "bad"
+	var sum := 0.0
+	var worst := 0.0
+	for e in errors:
+		sum += float(e)
+		worst = maxf(worst, float(e))
+	var mean := sum / errors.size()
+	if mean <= REPAIR_GREAT and worst < REPAIR_RING:
+		return "great"
+	if mean <= REPAIR_GOOD:
+		return "good"
+	return "bad"
+
+
+func _finish_repair() -> void:
+	var errs: Array = repair_beads.map(func(b: Dictionary) -> float: return float(b["err"]))
+	var q := repair_quality_for(errs)
+	for b in breaks:
+		if not bool(b["clean"]):
+			b["clean"] = true  # the seam holds the break together
+			b["repaired"] = true
+	result = _make_result(false)
+	var mean := 0.0
+	for e in errs:
+		mean += float(e)
+	var pen := REPAIR_BAD_PENALTY if q == "bad" else 0.0
+	result.merge({"repaired": true, "repair_quality": q, "repair_error": snappedf(mean / maxf(1.0, errs.size()), 0.001),
+		"repair_penalty": pen, "saved_it": q == "great", "perfect": false}, true)
+	if pen > 0.0:
+		result["total"] = maxf(0.0, float(result["total"]) - pen)
+		result["grade"] = ScoreLine.grade_for(float(result["total"]))
+	phase = Phase.RESULT
+	_result_t = 0.0
+	match q:
+		"great": _flash("Saved it! Gold seam", SEAM_GOLD)
+		"good": _flash("Repaired: solid seam", GREEN)
+		_: _flash("Repaired, but the seam is rough  -%d" % roundi(pen), ORANGE)
+	finished.emit(result)
 
 
 ## Blowout factors for breaking `sc` with the current tool at the given timing.
@@ -579,7 +690,7 @@ func _make_result(cracked: bool) -> Dictionary:
 		"gap_in": snappedf(gap_in, 0.01), "time": snappedf(score_time, 0.1), "par": snappedf(par, 0.1),
 		"relief_needed": relief_needed, "relief_used": relief_used, "relief_ok": relief_used or not relief_needed,
 		"min_timing": min_q if not breaks.is_empty() else 0.0, "difficulty": diff_id,
-		"glass": glass.duplicate(), "piece": piece,
+		"glass": glass.duplicate(), "piece": piece, "repaired": false, "repair_quality": "",
 	}, true)
 	if cracked:
 		r["grade"] = "C"
@@ -611,6 +722,8 @@ func _gui_input(event: InputEvent) -> void:
 					cutter_press(to_in(mb.position))
 				elif phase == Phase.BREAK_TENSION:
 					tension_hold(true)
+				elif phase == Phase.REPAIR:
+					repair_press(to_in(mb.position))
 			else:
 				if phase == Phase.SCORE:
 					cutter_release()
@@ -644,7 +757,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if k.pressed:
 				if phase == Phase.RELIEF:
 					choose_relief(true)
-				elif phase == Phase.RESULT or phase == Phase.CRACKED:
+				elif phase == Phase.RESULT or phase == Phase.CRACKED or phase == Phase.REPAIR:
 					recut()
 		KEY_S:
 			if k.pressed and phase == Phase.RELIEF:
@@ -679,9 +792,8 @@ func _on_button(id: String) -> void:
 			choose_tool(ScoreLine.TOOL_GROZING)
 		"again", "recut":
 			recut()
-		"kintsugi":
-			kintsugi_requested.emit(result)
-			_flash("Kintsugi repair: coming soon", ACCENT)
+		"kintsugi", "repair":
+			begin_repair()
 		"done":
 			dismissed.emit(result)
 			if autostart_demo:
@@ -825,6 +937,8 @@ func _draw() -> void:
 	_draw_scores()
 	_draw_guides()
 	_draw_crack()
+	if phase == Phase.REPAIR:
+		_draw_repair()
 	_draw_particles()
 	draw_set_transform(Vector2.ZERO)
 	_draw_title()
@@ -1142,6 +1256,9 @@ func _warn_badge(c: Vector2, r: float) -> void:
 
 
 func _draw_crack() -> void:
+	if bool(result.get("repaired", false)):
+		_draw_seam()
+		return
 	for cl in crack_lines:
 		var pl := _px_poly(cl)
 		if pl.size() < 2:
@@ -1150,6 +1267,47 @@ func _draw_crack() -> void:
 		draw_polyline(pl, Color.WHITE, 2.5)
 		for p in pl:
 			draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), Color.WHITE)
+
+
+## Finished repair seam: gold for great, brass for good, rough grey for bad.
+func _draw_seam() -> void:
+	var q := String(result.get("repair_quality", "good"))
+	var col: Color = {"great": SEAM_GOLD, "good": Color("b8955a"), "bad": Color("8d8f96")}.get(q, SEAM_GOLD)
+	var w := 4.0 if q == "great" else (3.5 if q == "good" else 5.0)
+	for cl in crack_lines:
+		var pl := _px_poly(cl)
+		if pl.size() < 2:
+			continue
+		draw_polyline(pl, INK, w + 3.0)
+		draw_polyline(pl, col, w)
+		if q == "great":
+			draw_polyline(pl, Color(1, 0.95, 0.75, 0.7), 1.2)
+	if q == "great" and not crack_lines.is_empty() and (crack_lines[0] as PackedVector2Array).size() > 0:
+		var cl0: PackedVector2Array = crack_lines[0]
+		_sparkle(to_px(cl0[cl0.size() / 2]), 4.0 + 1.5 * sin(_time * 6.0), Color(1, 1, 0.85))
+
+
+## Repair guides: placed beads joined by gold, and a ring where the next bead goes.
+func _draw_repair() -> void:
+	var prev := Vector2.INF
+	for b in repair_beads:
+		var p := to_px(b["p"])
+		if prev != Vector2.INF:
+			draw_line(prev, p, INK, 6.0)
+			draw_line(prev, p, SEAM_GOLD, 3.0)
+		prev = p
+	for b in repair_beads:
+		var p := to_px(b["p"])
+		var ok := float(b["err"]) < REPAIR_RING
+		draw_circle(p, 6.0, INK)
+		draw_circle(p, 4.0, SEAM_GOLD if ok else ORANGE)
+	var t := repair_target()
+	if t != Vector2.INF:
+		var c := to_px(t)
+		var r := REPAIR_RING * _sc
+		draw_arc(c, r, 0.0, TAU, 40, Color(INK, 0.8), 4.0)
+		draw_arc(c, r, 0.0, TAU, 40, Color(SEAM_GOLD, 0.55 + 0.25 * sin(_time * 3.0)), 2.0)
+		_txt(c + Vector2(-20, -r - 8), "%d / %d" % [repair_beads.size() + 1, repair_targets.size()], 13, SEAM_GOLD, HORIZONTAL_ALIGNMENT_CENTER, 40, 4)
 
 
 func _draw_particles() -> void:
@@ -1213,7 +1371,7 @@ func _draw_hud() -> void:
 	var active := 0
 	if phase in [Phase.BREAK_TOOL, Phase.BREAK_TENSION, Phase.BREAK_FX]:
 		active = 1
-	elif phase in [Phase.RESULT, Phase.CRACKED]:
+	elif phase in [Phase.RESULT, Phase.CRACKED, Phase.REPAIR]:
 		active = 2
 	var tw := (HUD_W - 32 - 16) / 3.0
 	for i in 3:
@@ -1378,7 +1536,9 @@ func _draw_hint() -> void:
 		Phase.RESULT:
 			hint = "R: cut another      Enter: done"
 		Phase.CRACKED:
-			hint = "R: recut the piece      K: kintsugi repair (coming soon)      Enter: done"
+			hint = "K: repair and use it      R: recut the piece      Enter: done"
+		Phase.REPAIR:
+			hint = "Click on the crack inside each gold ring to lay a bead      No rush: stay on the line      R: recut instead"
 	_txt(r.position + Vector2(14, 25), hint, 15, DIM)
 
 
@@ -1546,8 +1706,19 @@ func _draw_result_hud(x: float, y: float) -> void:
 		_txt(Vector2(x, y), "Breaks before the crack", 15, DIM)
 		_txt(Vector2(x, y), "%d / %d" % [maxi(0, breaks.size() - 1), break_queue.size()], 17, TEXT, HORIZONTAL_ALIGNMENT_RIGHT, w)
 		var by := _hud.end.y - 160
-		_btn("kintsugi", Rect2(x, by, w, 62), "Kintsugi repair (soon)", "K", Color("c9a14a"))
+		_btn("repair", Rect2(x, by, w, 62), "Repair and use it", "K", Color("c9a14a"))
 		_btn("recut", Rect2(x, by + 78, w, 62), "Recut the piece", "R", BUTTON, TEXT)
+		return
+	if phase == Phase.REPAIR:
+		_box(Rect2(x, y, w, 64), Color("6b5520"), INK, 3.0, 4.0)
+		_txt(Vector2(x, y + 46), "REPAIR", 36, SEAM_GOLD, HORIZONTAL_ALIGNMENT_CENTER, w, 6)
+		y += 96
+		draw_multiline_string(FONT, Vector2(x, y), "Lay %d beads of seam along the crack, one click each. No timer. Stay on the line: a great seam costs nothing and earns a ribbon, a sloppy one costs %d points." % [REPAIR_BEADS, roundi(REPAIR_BAD_PENALTY)], HORIZONTAL_ALIGNMENT_LEFT, w, 17, -1, TEXT)
+		y += 150
+		_txt(Vector2(x, y), "Beads laid", 15, DIM)
+		_txt(Vector2(x, y), "%d / %d" % [repair_beads.size(), repair_targets.size()], 17, TEXT, HORIZONTAL_ALIGNMENT_RIGHT, w)
+		var by2 := _hud.end.y - 82
+		_btn("recut", Rect2(x, by2, w, 62), "Recut instead", "R", BUTTON, TEXT)
 		return
 	var g := String(result.get("grade", "C"))
 	var badge := Rect2(x, y, 110, 110)
@@ -1570,6 +1741,9 @@ func _draw_result_hud(x: float, y: float) -> void:
 		["Re-scores", str(int(result["restarts"]) + int(result["backtracks"])), ""],
 		["Relief cuts", "yes" if bool(result["relief_used"]) else ("skipped" if bool(result["relief_needed"]) else "n/a"), ""],
 	]
+	if bool(result.get("repaired", false)):
+		var pen := float(result.get("repair_penalty", 0.0))
+		rows.append(["Repair", String(result.get("repair_quality", "")).capitalize() + (" (saved it!)" if bool(result.get("saved_it", false)) else ""), "-%d" % roundi(pen) if pen > 0.0 else ""])
 	for row in rows:
 		_txt(Vector2(x, y), String(row[0]), 16, DIM)
 		_txt(Vector2(x + 150, y), String(row[1]), 17, TEXT)

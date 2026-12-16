@@ -31,6 +31,8 @@ var _sheet_label: Label
 var _board: Board
 var _info: Label
 var use_offcuts := true  ## auto_layout fills stock offcuts before new sheets
+var offcut_tier := ""  ## "" = the saved setting; else "off"/"little"/"more"/"most" (see GlassStock)
+var offcut_sizes: Dictionary = {}
 var _stock: Array = []  ## GlassStock items available to lay out on
 var consumed_ids: Array = []  ## stock ids used up by the last cut_pieces()
 var _bench := Color("1b1e27")
@@ -552,7 +554,7 @@ func factory_edge_length_used(placement: Dictionary) -> float:
 
 
 ## Commit: cut every placed piece out of its sheet/offcut with GlassStock.cut. Returns (and
-## emits stock_changed with) the remaining stock items. consumed_ids lists the offcuts used up.
+## emits stock_changed with) the remaining stock items the offcut tier keeps. consumed_ids lists the offcuts used up.
 func cut_pieces() -> Array:
 	var remaining: Array = []
 	consumed_ids = []
@@ -572,6 +574,8 @@ func cut_pieces() -> Array:
 				continue
 			var polys: Array = sh.placements.map(func(p): return p.poly_world)
 			remaining.append_array(GlassStock.cut(item, polys, 0.0).remaining)  # shapes already include kerf
+	var t := GlassStock.saved_offcut_tier() if offcut_tier == "" else {"tier": offcut_tier, "sizes": offcut_sizes}
+	remaining = GlassStock.filter_offcuts(remaining, t.tier, t.sizes)  # offcut saving tier
 	_cut_btn.disabled = true
 	stock_changed.emit(remaining)
 	return remaining

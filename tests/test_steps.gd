@@ -18,6 +18,8 @@ func _init() -> void:
 	# Restore settings defaults.
 	if m.cut_game != null:
 		m.cut_close()
+	if m.edge_game != null:
+		m.edge_close()
 	m.set_mode("designer")
 	m.apply_theme("workshop")
 	m.ribbon.reset_layout()
@@ -158,7 +160,39 @@ func _run(m: Node) -> void:
 	check(m.cut_progress.text == "1 / 4 cut", "cracked does not count as cut")
 	# Placeholder steps.
 	m.step_buttons[5].pressed.emit()
-	check(m.step == 5 and m.soon_card.visible and m.soon_text.text.contains("Coming soon"), "Grind shows the coming-soon card")
+	check(m.step == 5 and m.edge_card.visible and not m.soon_card.visible, "Grind shows the Edge Run queue")
+	check(m.edge_progress.text == "0 / 4 ground" and m.edge_list.get_child_count() == 4, "grind queue lists 4 pieces (%s)" % m.edge_progress.text)
+	(m.edge_list.get_child(0) as Control).get_child(1).pressed.emit()
+	await process_frame
+	var eg: EdgeRun = m.edge_game
+	check(eg != null and eg.is_inside_tree() and m.overlay_active and eg.mode == "grind", "clicking a row opens Edge Run in the grind skin")
+	if eg != null:
+		check(eg.piece.size() >= 3 and String(eg.glass["piece_label"]) == str(first.number), "Edge Run got the piece")
+		m._unhandled_key_input(_key(KEY_R))
+		check(c.tool == "select", "keys do not reach the canvas during Edge Run")
+		eg.finished.emit({"mode": "grind", "grade": "A", "score": 88.0, "slips": 1, "notches": 0})
+		check(m.edge_progress.text == "1 / 4 ground", "edge result stored (%s)" % m.edge_progress.text)
+		check(((m.edge_list.get_child(0) as Control).get_child(2) as Label).text == "A", "edge queue shows the grade")
+		root.push_input(_key(KEY_ESCAPE))
+		await process_frame
+		await process_frame
+		check(m.edge_game == null and not m.overlay_active and m.step == 5, "Esc closes Edge Run back to the queue")
+	m.step_buttons[6].pressed.emit()
+	check(m.edge_card.visible and m.edge_progress.text == "0 / 4 foiled", "Foil uses the same queue, own results")
+	var fg: EdgeRun = m.edge_piece_start(int(first.index))
+	check(fg != null and fg.mode == "foil", "Foil opens the foil skin")
+	fg.dismissed.emit({})
+	await process_frame
+	check(m.edge_game == null and not m.overlay_active, "Done closes Edge Run")
+	m.step_buttons[7].pressed.emit()
+	var sg: EdgeRun = m.edge_piece_start(int(first.index))
+	check(sg != null and sg.mode == "solder", "Solder opens the solder skin")
+	m.edge_close()
+	(m.edge_card.find_child("SkipStep", true, false) as Button).pressed.emit()
+	check(m.step == 8, "Skip moves on to the next step")
+	var sm := EdgeRun.summary(m.edge_results)
+	check(sm.edge_runs == 1, "edge results feed the accolade summary")
+	m.step_buttons[5].pressed.emit()
 	m.step_buttons[8].pressed.emit()
 	check(m.finish_card.visible and m.finish_view != null and m.finish_view.visible, "Finish opens the hardware designer")
 	m.set_mode("designer", false)

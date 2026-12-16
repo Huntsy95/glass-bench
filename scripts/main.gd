@@ -18,6 +18,9 @@ const STEP_CUT := 4  ## Cut and every step after it are Artisan-only (bench work
 const STEP_FINISH := 8  ## ...except Finish, which Designer mode opens for hardware design only.
 const MODES := ["designer", "artisan"]
 const CUT_SCENE := "res://scenes/game/cut_minigame.tscn"
+const EDGE_SCENE := "res://scenes/game/edge_run.tscn"
+## Grind / Foil / Solder share the Edge Run minigame, one skin each.
+const EDGE_STEPS := {5: "grind", 6: "foil", 7: "solder"}
 const GALLERY_SCENE := "res://scenes/gallery/gallery_view.tscn"
 const BENCH3D_SCENE := "res://scenes/workspace3d/workspace_3d.tscn"
 ## Grind / Foil / Solder / Finish placeholders: [icon glyph, what the minigame will be].
@@ -207,6 +210,14 @@ var cut_summary := {}  ## last JobSummary + Accolades.evaluate shown on the Job 
 ## Cut results per piece index: {grade, total, cracked}. In memory only for now: ProjectData has no
 ## free-form field, so they are not saved with the project file.
 var cut_results := {}
+var edge_card: Control  ## Grind / Foil / Solder queue card
+var edge_list: VBoxContainer
+var edge_progress: Label
+var edge_hint: Label
+var edge_game: EdgeRun
+var edge_piece := -1
+## Edge Run results: {"grind" | "foil" | "solder": {piece index: result}}. In memory only, like cut_results.
+var edge_results := {}
 var soon_card: Control
 var soon_icon: Label
 var soon_text: Label
@@ -926,8 +937,9 @@ func _side_panel() -> Control:
 	layout_card = _layout_card()
 	cut_card = _cut_card()
 	soon_card = _soon_card()
+	edge_card = _edge_card()
 	finish_card = _finish_card()
-	for n in [layout_card, cut_card, soon_card, finish_card]:
+	for n in [layout_card, cut_card, edge_card, soon_card, finish_card]:
 		n.visible = false
 		v.add_child(n)
 		v.move_child(n, 1)
@@ -2161,7 +2173,8 @@ func show_step(i: int) -> void:
 	_photo_card_sync()
 	layout_card.visible = step == STEP_LAYOUT
 	cut_card.visible = step == STEP_CUT
-	soon_card.visible = STEP_SOON.has(step)
+	edge_card.visible = EDGE_STEPS.has(step)
+	soon_card.visible = STEP_SOON.has(step) and not EDGE_STEPS.has(step)
 	finish_card.visible = step == STEP_FINISH
 	if (step != 0 and not (step == 1 and canvas.tool == "glass")) or (step == 0 and canvas.tool == "glass"):
 		canvas.set_tool("select")
@@ -2192,6 +2205,8 @@ func show_step(i: int) -> void:
 		_pat_refresh()
 	elif step == STEP_CUT:
 		cut_refresh()
+	elif EDGE_STEPS.has(step):
+		edge_refresh()
 	elif STEP_SOON.has(step):
 		soon_icon.text = STEP_SOON[step][0]
 		soon_text.text = "Coming soon: %s minigame\n\n%s" % [STEPS[step], STEP_SOON[step][1]]
@@ -2508,7 +2523,7 @@ func cut_piece_start(index: int) -> CutMinigame:
 	g.blowout.connect(_on_cut_result)
 	g.dismissed.connect(func(_r: Dictionary) -> void: cut_close())
 	g.cancelled.connect(cut_close)
-	g.kintsugi_requested.connect(func(_r: Dictionary) -> void: ribbon_note("Kintsugi repair: coming soon"))
+	g.kintsugi_requested.connect(func(_r: Dictionary) -> void: ribbon_note("Repairing the break: lay the seam along the crack"))
 	return g
 
 
@@ -2516,12 +2531,12 @@ func _on_cut_result(r: Dictionary) -> void:
 	if cut_piece < 0:
 		return
 	var prev: Dictionary = cut_results.get(cut_piece, {})
-	var recuts := int(prev.get("recuts", 0)) + (1 if bool(prev.get("cracked", false)) else 0)
+	var recuts := int(prev.get("recuts", 0)) + (1 if bool(prev.get("cracked", false)) and not bool(r.get("repaired", false)) else 0)
 	cut_results[cut_piece] = {"grade": String(r.get("grade", "?")), "total": float(r.get("total", 0.0)),
 		"accuracy": float(r.get("accuracy", 0.0)), "perfect": bool(r.get("perfect", false)),
 		"cracked": bool(r.get("cracked", false)), "time": float(r.get("time", 0.0)),
 		"relief_missed": 1 if bool(r.get("relief_needed", false)) and not bool(r.get("relief_ok", true)) else 0,
-		"recuts": recuts}
+		"recuts": recuts, "repaired": bool(r.get("repaired", false)), "repair_quality": String(r.get("repair_quality", ""))}
 	cut_refresh()
 
 
@@ -2534,6 +2549,7 @@ func _cut_done_refresh(q: Array, done: int) -> void:
 	if q.is_empty() or done < q.size():
 		return
 	var js := JobSummary.build(layout_view.layout(), layout_view.stats(), cut_results, canvas.safety_issues)
+	js.merge(EdgeRun.summary(edge_results), true)  # edge_* metrics for the bench ribbons
 	var ev := Accolades.evaluate(js)
 	cut_summary = {"summary": js, "eval": ev}
 	var t := Label.new()
@@ -2569,6 +2585,142 @@ func cut_close() -> void:
 	overlay_active = false
 	if step == STEP_CUT:
 		cut_refresh()
+
+
+# ---------- Grind / Foil / Solder: queue + Edge Run ----------
+
+func _edge_card() -> Control:
+	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	card.add_child(box)
+	edge_progress = Label.new()
+	edge_progress.add_theme_font_size_override("font_size", 16)
+	box.add_child(edge_progress)
+	edge_hint = Label.new()
+	edge_hint.theme_type_variation = "DimLabel"
+	edge_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(edge_hint)
+	edge_list = VBoxContainer.new()
+	edge_list.add_theme_constant_override("separation", 3)
+	box.add_child(edge_list)
+	var skip := Button.new()
+	skip.name = "SkipStep"
+	skip.theme_type_variation = "SmallButton"
+	skip.focus_mode = Control.FOCUS_NONE
+	skip.text = "Skip this step"
+	skip.tooltip_text = "Move on without the minigame (no grades for this step)"
+	skip.pressed.connect(func() -> void: show_step(step + 1))
+	box.add_child(skip)
+	return card
+
+
+func edge_refresh() -> void:
+	if edge_list == null or not EDGE_STEPS.has(step):
+		return
+	var m := String(EDGE_STEPS[step])
+	for c in edge_list.get_children():
+		edge_list.remove_child(c)
+		c.queue_free()
+	var q := cut_queue()
+	var per: Dictionary = edge_results.get(m, {})
+	var done := 0
+	for it in q:
+		if per.has(it.index):
+			done += 1
+		edge_list.add_child(_edge_row(it, per.get(it.index, {}), m))
+	var verb := {"grind": "ground", "foil": "foiled", "solder": "soldered"}
+	edge_progress.text = "%d / %d %s" % [done, q.size(), verb[m]]
+	edge_hint.text = "%s\nClick a piece. Hold Space / LMB to work the edge, A / D or the wheel steers, E or click on each corner. No timer." % STEP_SOON[step][1]
+	if q.is_empty():
+		var l := Label.new()
+		l.theme_type_variation = "DimLabel"
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.text = "Nothing on the bench yet: assign glass, then place pieces in Layout."
+		edge_list.add_child(l)
+
+
+func _edge_row(it: Dictionary, res: Dictionary, m: String) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var sw := ColorRect.new()
+	sw.custom_minimum_size = Vector2(18, 18)
+	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sw.color = layout_view.glass_color(it.glass_id)
+	sw.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.add_child(sw)
+	var b := Button.new()
+	b.theme_type_variation = "SmallButton"
+	b.focus_mode = Control.FOCUS_NONE
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.clip_text = true
+	var gname := layout_view.glass_name(it.glass_id)
+	b.text = "#%d  %s" % [it.number, gname]
+	b.tooltip_text = "%s piece %d (%s)" % [m.capitalize(), it.number, gname]
+	b.pressed.connect(edge_piece_start.bind(int(it.index)))
+	row.add_child(b)
+	var tag := Label.new()
+	tag.custom_minimum_size.x = 34
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if res.is_empty():
+		tag.text = "-"
+		tag.theme_type_variation = "DimLabel"
+	else:
+		tag.text = String(res.get("grade", "?"))
+		tag.tooltip_text = "Grade %s, score %d / 100, %d slip(s)" % [tag.text, roundi(float(res.get("score", 0))), int(res.get("slips", 0))]
+		tag.add_theme_color_override("font_color", ACCENT)
+	row.add_child(tag)
+	row.set_meta("piece", int(it.index))
+	return row
+
+
+## Opens Edge Run full-window for one placed piece, in the current step's skin.
+func edge_piece_start(index: int) -> EdgeRun:
+	if edge_game != null:
+		return edge_game
+	if not EDGE_STEPS.has(step):
+		return null
+	var it: Dictionary = {}
+	for q in cut_queue():
+		if int(q.index) == index:
+			it = q
+	if it.is_empty():
+		return null
+	var g := (load(EDGE_SCENE) as PackedScene).instantiate() as EdgeRun
+	g.autostart_demo = false
+	add_child(g)
+	edge_game = g
+	edge_piece = index
+	overlay_active = true
+	var m := String(EDGE_STEPS[step])
+	g.start(it.poly, {"name": layout_view.glass_name(it.glass_id), "color": layout_view.glass_color(it.glass_id),
+		"piece_label": str(it.number)}, m)
+	g.finished.connect(_on_edge_result)
+	g.dismissed.connect(func(_r: Dictionary) -> void: edge_close())
+	g.cancelled.connect(edge_close)
+	return g
+
+
+func _on_edge_result(r: Dictionary) -> void:
+	if edge_piece < 0:
+		return
+	var m := String(r.get("mode", ""))
+	if not edge_results.has(m):
+		edge_results[m] = {}
+	edge_results[m][edge_piece] = r.duplicate()
+	edge_refresh()
+
+
+func edge_close() -> void:
+	if edge_game != null:
+		edge_game.hide()  # freed at frame end: it may still be inside its own input handler
+		edge_game.queue_free()
+	edge_game = null
+	edge_piece = -1
+	overlay_active = false
+	edge_refresh()
 
 
 func _soon_card() -> Control:
@@ -2753,7 +2905,7 @@ func open_gallery() -> GalleryView:
 	overlay_active = true
 	gallery.closed.connect(func() -> void:
 		gallery = null
-		overlay_active = cut_game != null)
+		overlay_active = cut_game != null or edge_game != null)
 	_cmd_log("Gallery: drag the time of day, toggle god rays, Snapshot saves a PNG. Esc closes.")
 	return gallery
 
@@ -2771,6 +2923,6 @@ func toggle_bench3d() -> Control:
 	overlay_active = true
 	bench3d.closed.connect(func() -> void:
 		bench3d = null
-		overlay_active = cut_game != null or gallery != null)
+		overlay_active = cut_game != null or edge_game != null or gallery != null)
 	_cmd_log("3D bench: RMB/MMB orbit, Shift+drag pan, wheel zoom, X axes, click the nav ball to snap. Esc returns to 2D.")
 	return bench3d
