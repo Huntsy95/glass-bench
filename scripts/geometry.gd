@@ -313,3 +313,17 @@ static func bounds(s: Dictionary) -> Rect2:
 	for p in pts:
 		r = r.expand(p)
 	return r
+
+
+## True when any part of the shape's outline lies inside or crosses the rectangle.
+static func touches_rect(s: Dictionary, r: Rect2) -> bool:
+	var pts := shape_points(s)
+	for p in pts:
+		if r.has_point(p):
+			return true
+	var c := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+	for i in pts.size() - 1:
+		for k in 4:
+			if Geometry2D.segment_intersects_segment(pts[i], pts[i + 1], c[k], c[(k + 1) % 4]) != null:
+				return true
+	return false

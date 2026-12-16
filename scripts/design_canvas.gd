@@ -27,6 +27,8 @@ const C_SELECT := Color("f2b84b")
 const C_PREVIEW := Color("e9576b")
 const C_SNAP := Color("e9576b")
 const C_BOX := Color(0.23, 0.63, 1.0, 0.15)
+const C_CROSS := Color(0.19, 0.64, 0.42, 0.15)
+const C_CROSS_EDGE := Color("30a46c")
 const C_X := Color("e5484d")
 const C_Y := Color("30a46c")
 const C_Z := Color("3e63dd")
@@ -343,7 +345,7 @@ func _draw_click(p: Vector2) -> void:
 func _tool_hint() -> String:
 	match tool:
 		"select":
-			return "Glass cutter: click to select, Shift or Ctrl adds, drag to move, drag a dot to reshape."
+			return "Glass cutter: click to select, Shift or Ctrl adds. Drag right to window select, left to crossing select."
 		"line":
 			return "Line: click the start. Keeps chaining. Esc goes back to the cutter." if _clicks.is_empty() else "Line: click the end point."
 		"box":
@@ -379,7 +381,7 @@ func _select_press(sp: Vector2, additive: bool) -> void:
 	else:
 		if not additive:
 			selection.clear()
-		_press = {"mode": "box", "start": sp, "end": sp, "additive": additive}
+		_press = {"mode": "box", "start": sp, "end": sp, "additive": additive, "moved": false}
 	queue_redraw()
 
 
@@ -411,9 +413,13 @@ func _select_release() -> void:
 	if _press.is_empty():
 		return
 	if _press.mode == "box" and _press.moved:
+		# CAD habit: drag right for a window (fully inside), left for crossing (touching).
+		var crossing: bool = _press.end.x < _press.start.x
 		var r := Rect2(to_inches(_press.start), Vector2.ZERO).expand(to_inches(_press.end))
 		for i in project.shapes.size():
-			if r.encloses(Geo.bounds(project.shapes[i])) and not i in selection:
+			var sh: Dictionary = project.shapes[i]
+			var hit := Geo.touches_rect(sh, r) if crossing else r.encloses(Geo.bounds(sh))
+			if hit and not i in selection:
 				selection.append(i)
 	elif _press.mode in ["move", "handle"] and _press.moved:
 		shapes_changed.emit()
@@ -515,8 +521,14 @@ func _draw() -> void:
 	_draw_preview()
 	if _press.get("mode", "") == "box" and _press.moved:
 		var r := Rect2(_press.start, Vector2.ZERO).expand(_press.end)
-		draw_rect(r, C_BOX)
-		draw_rect(r, C_GRID_MAJOR, false, 1.5)
+		var crossing: bool = _press.end.x < _press.start.x
+		draw_rect(r, C_CROSS if crossing else C_BOX)
+		if crossing:
+			var c := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y), r.position]
+			for k in 4:
+				draw_dashed_line(c[k], c[k + 1], C_CROSS_EDGE, 1.5, 6.0)
+		else:
+			draw_rect(r, C_GRID_MAJOR, false, 1.5)
 	if show_axes:
 		_draw_axes()
 	_draw_snap_marker()

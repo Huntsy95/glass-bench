@@ -16,6 +16,7 @@ func _init() -> void:
 	_test_tangent()
 	_test_editing()
 	_test_selection()
+	_test_box_select()
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)
 
@@ -145,4 +146,21 @@ func _test_selection() -> void:
 	c.tool = "line"
 	c.cancel()
 	check(c.tool == "select", "Esc returns to the cutter")
+	c.free()
+
+
+func _test_box_select() -> void:
+	var c := DesignCanvas.new()
+	c.project.shapes.append({"type": "line", "a": Vector2(1, 1), "b": Vector2(2, 1)})
+	c.project.shapes.append({"type": "line", "a": Vector2(1, 3), "b": Vector2(6, 3)})
+	# Window, dragged left to right: only the short line is fully inside.
+	c._select_press(c.to_screen(Vector2(0.5, 3.5)), false)
+	c._select_drag(c.to_screen(Vector2(3, 0.5)))
+	c._select_release()
+	check(c.selection == [0], "window select takes only shapes fully inside")
+	# Crossing, dragged right to left: both lines touch the box.
+	c._select_press(c.to_screen(Vector2(3, 3.5)), false)
+	c._select_drag(c.to_screen(Vector2(0.5, 0.5)))
+	c._select_release()
+	check(c.selection.size() == 2, "crossing select takes shapes that touch")
 	c.free()

@@ -16,7 +16,8 @@ This first build covers the Design step only.
 | Cutter (select), Line, Arc, Circle, Box | V, L, A, C, B |
 | Back to the cutter | Esc |
 | Add to selection | Shift or Ctrl click |
-| Box select | Drag on empty paper |
+| Window select | Drag right on empty paper (blue box, takes shapes fully inside) |
+| Crossing select | Drag left on empty paper (green dashed box, takes anything it touches) |
 | Select all | Ctrl+A |
 | Cycle grid (square, hex, polar, off) | G |
 | Hide grid | Shift+G |
