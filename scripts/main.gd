@@ -29,6 +29,8 @@ var STATUS_COLOR := Color("161a22")
 const Themes := preload("res://scripts/themes.gd")
 const Commands := preload("res://scripts/commands.gd")
 const Coord := preload("res://scripts/coord_input.gd")
+const PE := preload("res://scripts/export/pattern_export.gd")
+const PiecesLib := preload("res://scripts/pieces.gd")
 const CMD_INPUT_START := "0123456789.-@("
 const SETTINGS_PATH := "user://settings.cfg"
 const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line · Ctrl+0 ribbon\nF1 all controls"
@@ -131,6 +133,15 @@ var custom_edit_button: Button
 var custom_popup: PopupPanel
 var custom_picker: ColorPicker
 var custom_dark_check: CheckButton
+var step := 0
+var step_buttons: Array[Button] = []
+var side_title: Label
+var design_nodes: Array[Control] = []
+var glass_card: Control
+var picker: GlassPicker
+var pattern_card: Control
+var pat := {}
+var new_dialog: ConfirmationDialog
 
 
 func _ready() -> void:
@@ -145,6 +156,7 @@ func _ready() -> void:
 	_build_ui()
 	canvas.status_changed.connect(_on_status)
 	canvas.shapes_changed.connect(_refresh_counts)
+	canvas.shapes_changed.connect(_sync_fields)
 	canvas.cursor_moved.connect(_on_cursor_moved)
 	canvas.option_changed.connect(_on_option_changed)
 	canvas.tool_changed.connect(_on_tool_changed)
@@ -233,7 +245,7 @@ func _theme_dict(id: String) -> Dictionary:
 	return Themes.get_theme(id)
 
 
-func apply_theme(id: String) -> void:
+func apply_theme(id: String, persist := true) -> void:
 	var t := _theme_dict(id)
 	theme_id = t["id"]
 	_read_palette(t)
@@ -245,16 +257,21 @@ func apply_theme(id: String) -> void:
 		canvas.apply_theme(t)
 		_rebuild_layers_ui()
 	_sync_theme_option()
+	if persist:
+		_persist_theme()
+	if custom_edit_button:
+		custom_edit_button.visible = theme_id == "custom"
+	if theme_id != "custom" and custom_popup:
+		custom_popup.hide()
+
+
+func _persist_theme() -> void:
 	var cf := ConfigFile.new()
 	cf.load(SETTINGS_PATH)
 	cf.set_value("ui", "theme", theme_id)
 	cf.set_value("ui", "custom_color", custom_color.to_html(false))
 	cf.set_value("ui", "custom_dark", "true" if custom_dark else "false")
 	cf.save(SETTINGS_PATH)
-	if custom_edit_button:
-		custom_edit_button.visible = theme_id == "custom"
-	if theme_id != "custom" and custom_popup:
-		custom_popup.hide()
 
 
 func _choose_theme(id: String) -> void:
@@ -278,16 +295,17 @@ func _ensure_custom_popup() -> void:
 	custom_picker.hex_visible = false
 	custom_picker.color_changed.connect(func(c: Color) -> void:
 		custom_color = c
-		apply_theme("custom"))
+		apply_theme("custom", false))
 	v.add_child(custom_picker)
 	custom_dark_check = CheckButton.new()
 	custom_dark_check.text = "Dark"
 	custom_dark_check.focus_mode = Control.FOCUS_NONE
 	custom_dark_check.toggled.connect(func(on: bool) -> void:
 		custom_dark = on
-		apply_theme("custom"))
+		apply_theme("custom", false))
 	v.add_child(custom_dark_check)
 	custom_popup.add_child(v)
+	custom_popup.popup_hide.connect(_persist_theme)
 	add_child(custom_popup)
 
 
@@ -302,7 +320,7 @@ func _open_custom_popup() -> void:
 
 func _cycle_theme() -> void:
 	var ids := Themes.ids()
-	_choose_theme(ids[(ids.find(theme_id) + 1) % ids.size()])
+	apply_theme(ids[(ids.find(theme_id) + 1) % ids.size()])
 
 
 func _sync_theme_option() -> void:
@@ -577,9 +595,12 @@ func _step_bar() -> Control:
 		b.focus_mode = Control.FOCUS_NONE
 		if i == 0:
 			b.button_pressed = true
-		else:
+		if i > 2:
 			b.disabled = true
 			b.tooltip_text = "Coming in a later build"
+		else:
+			b.pressed.connect(show_step.bind(i))
+		step_buttons.append(b)
 		bar.add_child(b)
 	return bar
 
@@ -595,6 +616,7 @@ func _side_panel() -> Control:
 	h.text = "Design"
 	h.add_theme_font_size_override("font_size", 22)
 	v.add_child(h)
+	side_title = h
 
 	v.add_child(_small_label("Project name"))
 	name_edit = LineEdit.new()
@@ -606,8 +628,8 @@ func _side_panel() -> Control:
 	var size_row := HBoxContainer.new()
 	width_spin = _spin(8.0)
 	height_spin = _spin(8.0)
-	width_spin.value_changed.connect(func(x: float) -> void: canvas.project.width_in = x; canvas.refresh_pieces(); canvas.queue_redraw())
-	height_spin.value_changed.connect(func(y: float) -> void: canvas.project.height_in = y; canvas.refresh_pieces(); canvas.queue_redraw())
+	width_spin.value_changed.connect(func(x: float) -> void: canvas.project.width_in = x; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh())
+	height_spin.value_changed.connect(func(y: float) -> void: canvas.project.height_in = y; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh())
 	size_row.add_child(width_spin)
 	var times := Label.new()
 	times.text = "×"
@@ -621,6 +643,7 @@ func _side_panel() -> Control:
 	opt_rows["array"] = _opt_row([["Columns", 3, 1, 50, 1, func(x: float) -> void: canvas.array_cols = int(x)], ["Rows", 1, 1, 50, 1, func(x: float) -> void: canvas.array_rows = int(x)]])
 	opt_rows["polar"] = _opt_row([["Count", 6, 2, 72, 1, func(x: float) -> void: canvas.polar_count = int(x)]])
 	opt_rows["offset"] = _opt_row([["Distance (in)", 0.25, 0.0625, 12, 0.0625, func(x: float) -> void: canvas.offset_dist = x]])
+	opt_rows["fillet"] = _opt_row([["Radius (in)", 0.25, 0.0, 12, 0.0625, func(x: float) -> void: canvas.fillet_radius = x]])
 	for k in opt_rows:
 		opt_box.add_child(opt_rows[k])
 	opt_box.visible = false
@@ -657,6 +680,7 @@ func _side_panel() -> Control:
 	layers_body.add_child(lbtns)
 	layers_nodes = [layers_body.get_parent().get_parent() as Control]
 	info_panel.setup.call_deferred(canvas)
+	_no_focus.call_deferred(info_panel)
 
 	var keys := Label.new()
 	keys.theme_type_variation = "DimLabel"
@@ -664,6 +688,21 @@ func _side_panel() -> Control:
 	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	keys.text = COMMON_KEYS
 	v.add_child(keys)
+	for i in range(1, v.get_child_count()):
+		design_nodes.append(v.get_child(i) as Control)
+	picker = GlassPicker.new()
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.setup(canvas, library)
+	glass_card = PanelContainer.new()
+	glass_card.theme_type_variation = "Card"
+	glass_card.add_child(picker)
+	glass_card.visible = false
+	v.add_child(glass_card)
+	v.move_child(glass_card, 1)
+	pattern_card = _pattern_card()
+	pattern_card.visible = false
+	v.add_child(pattern_card)
+	v.move_child(pattern_card, 1)
 	return panel
 
 
@@ -736,6 +775,7 @@ func _do_rebuild_layers() -> void:
 		r2.add_child(lo)
 		box.add_child(r2)
 		layers_box.add_child(box)
+		_no_focus(box)
 
 
 func _layer_toggle(text: String, tip: String, on: bool, cb: Callable) -> Button:
@@ -771,10 +811,20 @@ func _refresh_counts() -> void:
 	# Shape and library counts live in the Panel stats card.
 	if info_panel:
 		info_panel.library_count = library.size()
+		_no_focus(info_panel)
+
+
+## Buttons never keep keyboard focus, so Enter / Space / letters still reach the canvas.
+func _no_focus(n: Node) -> void:
+	if n is BaseButton:
+		(n as Control).focus_mode = Control.FOCUS_NONE
+	for c in n.get_children():
+		_no_focus(c)
 
 
 func _sync_fields() -> void:
-	name_edit.text = canvas.project.name
+	if name_edit.text != canvas.project.name:
+		name_edit.text = canvas.project.name
 	width_spin.set_value_no_signal(canvas.project.width_in)
 	height_spin.set_value_no_signal(canvas.project.height_in)
 
@@ -811,7 +861,7 @@ func _on_cursor_moved(p: Vector2, from_pt: Variant) -> void:
 
 
 func _on_option_changed(key: String, value: float) -> void:
-	var row := "offset" if key == "offset_dist" else "polar"
+	var row := "offset" if key == "offset_dist" else ("fillet" if key == "fillet_radius" else "polar")
 	if opt_rows.has(row):
 		((opt_rows[row] as Control).get_child(1) as SpinBox).set_value_no_signal(value)
 
@@ -821,7 +871,9 @@ func _on_tool_changed(t: String) -> void:
 	_cmd_refresh()
 	if tool_buttons.has(t):
 		tool_buttons[t].button_pressed = true
-	opt_box.visible = opt_rows.has(t)
+	if t == "glass" and step != 1:
+		show_step(1)
+	opt_box.visible = step == 0 and opt_rows.has(t)
 	for k in opt_rows:
 		opt_rows[k].visible = k == t
 
@@ -967,6 +1019,8 @@ func ribbon_note(text: String) -> void:
 ## Called by the ribbon for non-tool buttons.
 func ribbon_action(id: String) -> void:
 	match id:
+		"glass_library": show_step(1)
+		"export": show_step(2)
 		"erase": canvas.delete_selected()
 		"zoom_fit": canvas.reset_view()
 		"grid": _set_grid(last_grid if canvas.grid_mode == "off" else "off")
@@ -1027,8 +1081,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if k.ctrl_pressed:
 		match k.keycode:
 			KEY_A: canvas.select_all()
-			KEY_Z: canvas.undo()
-			KEY_Y: canvas.redo()
+			KEY_Z:
+				canvas.undo()
+				_sync_fields()
+			KEY_Y:
+				canvas.redo()
+				_sync_fields()
+			KEY_0: ribbon.toggle_minimized()
 			KEY_9: _set_cmdline(not cmdline_on)
 			KEY_S: _on_save()
 			KEY_O: _on_open()
@@ -1053,6 +1112,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_P: _pick_tool("polar")
 			KEY_O: _pick_tool("offset")
 			KEY_K: _pick_tool("scale")
+			KEY_F: _pick_tool("fillet")
+			KEY_S: _pick_tool("spline")
 			KEY_G:
 				if k.shift_pressed:
 					_set_grid("off")
@@ -1195,6 +1256,9 @@ func _cmdline_key(k: InputEventKey) -> bool:
 			if k.keycode == KEY_SPACE and cmd_buf.find(" ") < 0 and Commands.resolve(cmd_buf)["cmd"] in ["theme", "font"]:
 				_cmd_set(cmd_buf + " ")
 				return true
+			if cmd_buf == "" and canvas.wants_key(k):
+				canvas.handle_key(k)
+				return true
 			_cmd_submit()
 			return true
 		KEY_ESCAPE:
@@ -1234,6 +1298,10 @@ func _cmd_submit() -> void:
 
 ## Run one command line command. Returns false when it was not understood.
 func run_command(text: String) -> bool:
+	if text.strip_edges().split(" ")[0].to_lower() in ["plot", "print", "export"]:
+		show_step(2)
+		_cmd_log("Print pattern: choose paper and Export PDF or SVG in the side panel.")
+		return true
 	var r := Commands.resolve(text)
 	var args: Array = r["args"]
 	match r["cmd"]:
@@ -1250,8 +1318,12 @@ func run_command(text: String) -> bool:
 			if canvas.extend_mode:
 				_cmd_log("Extend: click a line to extend it to the next edge.")
 		"erase": canvas.delete_selected()
-		"undo": canvas.undo()
-		"redo": canvas.redo()
+		"undo":
+			canvas.undo()
+			_sync_fields()
+		"redo":
+			canvas.redo()
+			_sync_fields()
 		"zoom": canvas.reset_view()
 		"rescale":
 			var f: Variant = Coord.eval_number(" ".join(args)) if not args.is_empty() else null
@@ -1323,18 +1395,30 @@ func _pick_tool(id: String) -> void:
 
 # ---------- files ----------
 
-func _dialog(mode: FileDialog.FileMode) -> FileDialog:
+func _dialog(mode: FileDialog.FileMode, filter := "") -> FileDialog:
 	var d := FileDialog.new()
 	d.file_mode = mode
 	d.access = FileDialog.ACCESS_FILESYSTEM
-	d.filters = PackedStringArray(["*.%s ; Glass Bench project" % ProjectData.EXTENSION])
+	d.filters = PackedStringArray([filter if filter != "" else "*.%s ; Glass Bench project" % ProjectData.EXTENSION])
 	d.use_native_dialog = true
+	d.canceled.connect(d.queue_free)
 	add_child(d)
 	d.popup_centered_ratio(0.6)
 	return d
 
 
 func _on_new() -> void:
+	if new_dialog == null:
+		new_dialog = ConfirmationDialog.new()
+		new_dialog.title = "New panel"
+		new_dialog.dialog_text = "Start a new panel? Unsaved changes will be lost."
+		new_dialog.ok_button_text = "New panel"
+		new_dialog.confirmed.connect(_do_new)
+		add_child(new_dialog)
+	new_dialog.popup_centered()
+
+
+func _do_new() -> void:
 	current_path = ""
 	canvas.load_project(ProjectData.new())
 	_sync_fields()
@@ -1372,3 +1456,182 @@ func _on_save() -> void:
 func _write(path: String) -> void:
 	var err := canvas.project.save_to(path)
 	status.text = "Saved %s" % path.get_file() if err == OK else "Save failed (error %d)" % err
+
+
+# ---------- steps: glass and pattern ----------
+
+const STEP_TITLES := ["Design", "Glass", "Print pattern"]
+
+
+func show_step(i: int) -> void:
+	step = clampi(i, 0, 2)
+	for j in step_buttons.size():
+		step_buttons[j].set_pressed_no_signal(j == step)
+	side_title.text = STEP_TITLES[step]
+	for n in design_nodes:
+		n.visible = step == 0
+	if step == 0:
+		opt_box.visible = opt_rows.has(canvas.tool)
+	else:
+		opt_box.visible = false
+	glass_card.visible = step == 1
+	pattern_card.visible = step == 2
+	if step != 1 and canvas.tool == "glass":
+		_pick_tool("select")
+	if ribbon:
+		if step == 1:
+			ribbon.select_tab("glass")
+		elif ribbon.cur_tab == "glass":
+			ribbon.select_tab("home")
+	if step == 1:
+		picker.refresh_usage()
+	elif step == 2:
+		_pat_refresh()
+
+
+func _pattern_card() -> Control:
+	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	card.add_child(box)
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 4)
+	box.add_child(g)
+	pat["paper"] = _pat_option(g, "Paper", ["Letter", "Ledger"])
+	pat["orient"] = _pat_option(g, "Orientation", ["Auto", "Portrait", "Landscape"])
+	pat["margin"] = _pat_spin(g, "Margin (in)", 0.25, 0.0, 2.0)
+	pat["overlap"] = _pat_spin(g, "Overlap (in)", 0.5, 0.0, 3.0)
+	for k in [["numbers", "Numbers", true], ["names", "Glass names", false], ["cal", "Calibration square", true]]:
+		var cb := CheckBox.new()
+		cb.text = k[1]
+		cb.button_pressed = k[2]
+		cb.focus_mode = Control.FOCUS_NONE
+		cb.toggled.connect(func(_on: bool) -> void: _pat_refresh())
+		box.add_child(cb)
+		pat[k[0]] = cb
+	var pages := Label.new()
+	pages.theme_type_variation = "DimLabel"
+	pages.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(pages)
+	pat["pages"] = pages
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	for k in [["Export PDF", "pdf"], ["Export SVG", "svg"]]:
+		var b := Button.new()
+		b.text = k[0]
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var fmt: String = k[1]
+		b.pressed.connect(func() -> void: _pat_export_dialog(fmt))
+		row.add_child(b)
+	box.add_child(row)
+	return card
+
+
+func _pat_option(g: GridContainer, label: String, names: Array) -> OptionButton:
+	g.add_child(_small_label(label))
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for n in names:
+		o.add_item(n)
+	o.item_selected.connect(func(_i: int) -> void: _pat_refresh())
+	g.add_child(o)
+	return o
+
+
+func _pat_spin(g: GridContainer, label: String, val: float, lo: float, hi: float) -> SpinBox:
+	g.add_child(_small_label(label))
+	var sp := SpinBox.new()
+	sp.min_value = lo
+	sp.max_value = hi
+	sp.step = 0.05
+	sp.value = val
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sp.value_changed.connect(func(_v: float) -> void: _pat_refresh())
+	g.add_child(sp)
+	return sp
+
+
+func _pat_paper() -> String:
+	return "ledger" if (pat["paper"] as OptionButton).selected == 1 else "letter"
+
+
+func _pat_layout() -> Dictionary:
+	var o: int = (pat["orient"] as OptionButton).selected
+	return PE.page_layout(canvas.project.width_in, canvas.project.height_in, _pat_paper(),
+		(pat["margin"] as SpinBox).value, (pat["overlap"] as SpinBox).value, o - 1)
+
+
+func _pat_refresh() -> void:
+	if pat.is_empty() or not pat.has("pages"):
+		return
+	var lay := _pat_layout()
+	var n: int = lay.tiles.size()
+	(pat["pages"] as Label).text = "1 page" if n == 1 else "%d pages (%d x %d, tiled with overlap)" % [n, lay.cols, lay.rows]
+
+
+func _pat_pieces() -> Array:
+	if not canvas.pieces.is_empty() or canvas.show_pieces:
+		return canvas.pieces
+	var pr := canvas.project
+	return PiecesLib.find_pieces(pr.cut_shapes(), Rect2(0, 0, pr.width_in, pr.height_in))
+
+
+func _pat_opts(pieces: Array) -> Dictionary:
+	var names := {}
+	var res := GlassAssign.resolve(pieces, canvas.project.glass_assignments)
+	for i in res:
+		var gi: Dictionary = canvas.glass_info(str(res[i].glass_id))
+		if not gi.is_empty():
+			names[i] = str(gi.name)
+	var date := Time.get_date_dict_from_system()
+	return {"numbers": (pat["numbers"] as CheckBox).button_pressed, "labels": (pat["names"] as CheckBox).button_pressed,
+		"calibration": (pat["cal"] as CheckBox).button_pressed, "glass_names": names,
+		"margin": (pat["margin"] as SpinBox).value, "overlap": (pat["overlap"] as SpinBox).value,
+		"landscape": (pat["orient"] as OptionButton).selected - 1,
+		"date": "%04d-%02d-%02d" % [date.year, date.month, date.day]}
+
+
+func _pat_export_dialog(fmt: String) -> void:
+	var d := _dialog(FileDialog.FILE_MODE_SAVE_FILE, "*.%s ; %s" % [fmt, fmt.to_upper()])
+	d.current_file = canvas.project.name.to_snake_case() + "." + fmt
+	d.file_selected.connect(func(path: String) -> void:
+		export_pattern(path, fmt)
+		d.queue_free())
+
+
+## Writes the pattern. Returns the number of pages saved (0 on failure).
+func export_pattern(path: String, fmt: String) -> int:
+	var pieces := _pat_pieces()
+	var opts := _pat_opts(pieces)
+	var lay := _pat_layout()
+	var pr := canvas.project
+	var count := 0
+	if fmt == "pdf":
+		if not path.ends_with(".pdf"):
+			path += ".pdf"
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f:
+			f.store_buffer(PE.to_pdf(pr, pieces, _pat_paper(), opts))
+			f.close()
+			count = lay.tiles.size()
+	else:
+		var base := path.get_basename()
+		var svgs := PE.to_svg_pages(pr, pieces, _pat_paper(), opts)
+		for i in svgs.size():
+			var p := base + ".svg" if svgs.size() == 1 else "%s_%s%d.svg" % [base, char(65 + i / lay.cols), i % lay.cols + 1]
+			var f := FileAccess.open(p, FileAccess.WRITE)
+			if f:
+				f.store_string(svgs[i])
+				f.close()
+				count += 1
+	if count == 0:
+		status.text = "Export failed: could not write %s" % path
+	else:
+		status.text = "Saved %d page%s to %s" % [count, "" if count == 1 else "s", path.get_base_dir() if fmt == "svg" and count > 1 else path]
+		_cmd_log(status.text)
+	return count

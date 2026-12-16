@@ -19,7 +19,7 @@ const TABS := [
 			{"id": "arc", "name": "Arc", "key": "A", "kind": "tool", "glyph": "◠"},
 			{"id": "circle", "name": "Circle", "key": "C", "kind": "tool", "glyph": "○"},
 			{"id": "box", "name": "Box", "key": "B", "kind": "tool", "glyph": "▭"},
-			{"id": "spline", "name": "Spline", "key": "S", "kind": "soon", "glyph": "~"},
+			{"id": "spline", "name": "Spline", "key": "S", "kind": "tool", "glyph": "~"},
 		]},
 		{"id": "modify", "name": "Modify", "items": [
 			{"id": "trim", "name": "Trim", "key": "T", "kind": "tool", "glyph": "✂"},
@@ -29,7 +29,7 @@ const TABS := [
 			{"id": "polar", "name": "Polar", "tip": "Polar array", "key": "P", "kind": "tool", "glyph": "✺"},
 			{"id": "offset", "name": "Offset", "key": "O", "kind": "tool", "glyph": "◫"},
 			{"id": "scale", "name": "Scale", "key": "K", "kind": "tool", "glyph": "⤢"},
-			{"id": "fillet", "name": "Fillet", "key": "F", "kind": "soon", "glyph": "⌒"},
+			{"id": "fillet", "name": "Fillet", "key": "F", "kind": "tool", "glyph": "⌒"},
 			{"id": "erase", "name": "Erase", "key": "Del", "kind": "action", "glyph": "✕"},
 		]},
 		{"id": "layers", "name": "Layers", "cols": 1, "items": [
@@ -48,6 +48,7 @@ const TABS := [
 			{"id": "grid", "name": "Grid", "key": "F7", "kind": "view", "glyph": "#"},
 			{"id": "axes", "name": "Axes", "key": "X", "kind": "view", "glyph": "+"},
 			{"id": "fill", "name": "Fill", "key": "F6", "kind": "view", "glyph": "■"},
+			{"id": "export", "name": "Export", "tip": "Print pattern: PDF or SVG (PLOT)", "kind": "action", "glyph": "⎙"},
 		]},
 	]},
 	{"id": "annotate", "name": "Annotate", "panels": [
@@ -66,9 +67,9 @@ const TABS := [
 		]},
 	]},
 	{"id": "glass", "name": "Glass", "panels": [
-		{"id": "glass", "name": "Glass (next step)", "items": [
-			{"id": "assign_glass", "name": "Assign", "tip": "Assign glass", "kind": "soon", "glyph": "◈"},
-			{"id": "glass_library", "name": "Library", "kind": "soon", "glyph": "▤"},
+		{"id": "glass", "name": "Glass", "items": [
+			{"id": "glass", "name": "Assign glass", "tip": "Assign glass (click a piece; Shift+click picks, right-click clears)", "kind": "tool", "glyph": "◈"},
+			{"id": "glass_library", "name": "Library", "tip": "Open the glass library", "kind": "action", "glyph": "▤"},
 		]},
 	]},
 ]
@@ -488,8 +489,17 @@ func _fit() -> void:
 
 
 func _pick_tab(tid: String) -> void:
+	select_tab(tid)
+	if tid == "glass":
+		host.show_step(1)
+	elif host.step == 1:
+		host.show_step(0)
+
+
+func select_tab(tid: String) -> void:
 	cur_tab = tid
-	tab_buttons[tid].set_pressed_no_signal(true)
+	for k in tab_buttons:
+		tab_buttons[k].set_pressed_no_signal(k == tid)
 	for k in tab_boxes:
 		(tab_boxes[k] as Control).visible = k == tid
 	if minimized or not pinned:

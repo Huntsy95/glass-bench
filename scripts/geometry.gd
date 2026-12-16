@@ -320,6 +320,9 @@ static func with_handle(s: Dictionary, i: int, pos: Vector2) -> Dictionary:
 			h[i] = pos
 			var rebuilt := arc_from_three_points(h[0], h[1], h[2])
 			if not rebuilt.is_empty():
+				for k in s:
+					if not rebuilt.has(k):
+						rebuilt[k] = s[k]
 				out = rebuilt
 		"spline":
 			var f := _fit(s)

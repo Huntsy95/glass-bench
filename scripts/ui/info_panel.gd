@@ -205,7 +205,8 @@ func _build_single(idx: int, s: Dictionary) -> void:
 func _field(grid: GridContainer, key: String, title: String, idx: int) -> void:
 	grid.add_child(_dim(title))
 	var sb := SpinBox.new()
-	sb.step = STEP
+	sb.step = 0.0001
+	sb.custom_arrow_step = STEP
 	sb.allow_greater = true
 	sb.allow_lesser = true
 	sb.min_value = -100000.0
@@ -214,7 +215,7 @@ func _field(grid: GridContainer, key: String, title: String, idx: int) -> void:
 	sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_child(sb)
 	fields[key] = sb
-	sb.value_changed.connect(func(_v: float) -> void: _edited(idx))
+	sb.value_changed.connect(func(_v: float) -> void: _edited(idx, key))
 
 
 func _values(s: Dictionary) -> Dictionary:
@@ -241,16 +242,22 @@ func _load_fields(s: Dictionary) -> void:
 		var t := _fmt_len(shape_length(s))
 		if s.get("type", "") == "line":
 			var d: Vector2 = s.b - s.a
-			t += "   Angle %.2f°" % rad_to_deg(atan2(-d.y, d.x))
+			t += "   Angle %.2f°" % fposmod(rad_to_deg(atan2(d.y, d.x)), 360.0)
 		ro.text = t
 
 
-func _edited(idx: int) -> void:
+func _edited(idx: int, key := "") -> void:
 	var shapes := canvas.project.shapes
 	if idx >= shapes.size():
 		return
 	var old: Dictionary = shapes[idx]
-	var f := func(k: String) -> float: return (fields[k] as SpinBox).value
+	var cur := _values(old)
+	if key != "" and fields.has(key):
+		cur[key] = (fields[key] as SpinBox).value
+	else:
+		for k in fields:
+			cur[k] = (fields[k] as SpinBox).value
+	var f := func(k: String) -> float: return float(cur[k])
 	var n := old.duplicate()
 	match old.get("type", ""):
 		"line":
@@ -265,8 +272,9 @@ func _edited(idx: int) -> void:
 		"arc":
 			n.center = Vector2(f.call("cx"), f.call("cy"))
 			n.radius = maxf(f.call("r"), 0.0)
-			n.start = deg_to_rad(f.call("start"))
-			n.sweep = deg_to_rad(f.call("sweep"))
+			if key == "start" or key == "sweep" or key == "":
+				n.start = deg_to_rad(f.call("start"))
+				n.sweep = deg_to_rad(f.call("sweep"))
 		_:
 			return
 	canvas._push_undo()

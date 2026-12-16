@@ -14,6 +14,7 @@ signal layer_list_changed  ## layers added, current layer moved, project loaded 
 signal layers_changed  ## any layer property changed (redraw, rebuild pieces)
 signal current_glass_changed(id: String)
 signal glass_changed  ## a glass was assigned / cleared / undone
+signal project_resized  ## panel width/height changed (rescale, undo/redo of it): re-sync size fields
 signal measured(text: String)  ## a measure tool produced a result (for the command line history)
 
 const Trim := preload("res://scripts/modify/trim.gd")
@@ -97,6 +98,8 @@ var _hover_handle := Vector2i(-1, -1)  # (shape index, handle index)
 var _panning := false
 var _press := {}  # active left-button gesture in the select tool
 var _intersections := PackedVector2Array()
+var _fitted := true  ## view still equals the last reset_view(): refit on window resize
+var _piece_tris: Array = []  ## per piece: cached triangle indices of its polygon (empty = unfillable)
 var _mod_shape := -1  # offset tool: shape waiting for its side click
 var _undo: Array = []
 var _redo: Array = []
@@ -120,7 +123,7 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_ALL
 	clip_contents = true
 	_font = get_theme_default_font()
-	resized.connect(refresh_pieces)
+	resized.connect(_on_resized)
 	_apply_cursor()
 
 
@@ -139,7 +142,14 @@ func to_inches(sp: Vector2) -> Vector2:
 	return Vector2(q.x, project.height_in - q.y)
 
 
+func _on_resized() -> void:
+	refresh_pieces()
+	if _fitted:
+		reset_view()
+
+
 func reset_view() -> void:
+	_fitted = true
 	var s := minf((size.x - 80.0) / (project.width_in + 1.0), (size.y - 80.0) / (project.height_in + 1.0))
 	zoom = maxf(0.2, s / PX_PER_IN)
 	var panel_px := Vector2(project.width_in, project.height_in) * scale_px()
@@ -188,7 +198,10 @@ func set_layer_prop(i: int, key: String, value: Variant) -> void:
 	if i < 0 or i >= project.layers.size():
 		return
 	project.layers[i][key] = value
-	layers_changed.emit()
+	if key in ["visible", "locked", "cuts"]:
+		layers_changed.emit()
+	else:
+		queue_redraw()
 
 
 func layer_color(i: int) -> Color:
@@ -211,15 +224,20 @@ func rescale_all(factor: float) -> bool:
 	if factor <= 0.0:
 		return false
 	_push_undo()
+	_undo.back()["glass"] = project.duplicate_glass()
 	var out: Array[Dictionary] = []
 	for sh in project.shapes:
 		out.append_array(Transform.scale(sh, Vector2.ZERO, factor))
 	project.shapes = out
+	for g in project.glass_assignments:
+		if g.has("point"):
+			g["point"] = g["point"] * factor
 	project.width_in *= factor
 	project.height_in *= factor
 	selection.clear()
 	shapes_changed.emit()
 	reset_view()
+	project_resized.emit()
 	return true
 
 
@@ -229,6 +247,10 @@ func refresh_pieces() -> void:
 		pieces = Pieces.find_pieces(project.cut_shapes(), Rect2(0, 0, project.width_in, project.height_in))
 	else:
 		pieces = []
+	_piece_tris = []
+	for pc in pieces:
+		var poly: PackedVector2Array = pc.poly
+		_piece_tris.append(Geometry2D.triangulate_polygon(poly) if poly.size() >= 3 else PackedInt32Array())
 	_rebuild_glass_fx()
 	queue_redraw()
 
@@ -446,6 +468,8 @@ func set_tool(t: String) -> void:
 	if t == "hud":  # command HUD toggles the tooltip and keeps the current tool
 		set_hud(not show_hud)
 		return
+	if t == "measure":
+		t = "dist"
 	tool = t
 	_measure = {}
 	_mline.clear()
@@ -514,7 +538,39 @@ func select_all() -> void:
 	queue_redraw()
 
 
+func _snapshot(with_glass := false) -> Dictionary:
+	var d := {"shapes": project.duplicate_shapes(), "w": project.width_in, "h": project.height_in}
+	if with_glass:
+		d["glass"] = project.duplicate_glass()
+	return d
+
+
+func _restore(d: Dictionary) -> void:
+	project.shapes = d["shapes"]
+	var resized_panel: bool = not is_equal_approx(project.width_in, d["w"]) or not is_equal_approx(project.height_in, d["h"])
+	project.width_in = d["w"]
+	project.height_in = d["h"]
+	if d.has("glass"):
+		project.glass_assignments = d["glass"]
+	_reset_interaction()
+	selection.clear()
+	shapes_changed.emit()
+	if resized_panel:
+		if _fitted:
+			reset_view()
+		project_resized.emit()
+	queue_redraw()
+
+
+func _reset_interaction() -> void:
+	_mod_shape = -1
+	_hover_shape = -1
+	_clicks.clear()
+	_press = {}
+
+
 func undo() -> void:
+	_reset_interaction()
 	if not _glass_undo.is_empty() and _glass_undo.back().tag == _undo.size():
 		_glass_redo.append({"tag": _undo.size(), "snap": project.duplicate_glass()})
 		project.glass_assignments = _glass_undo.pop_back().snap
@@ -522,14 +578,13 @@ func undo() -> void:
 		return
 	if _undo.is_empty():
 		return
-	_redo.append(project.duplicate_shapes())
-	project.shapes = _undo.pop_back()
-	selection.clear()
-	shapes_changed.emit()
-	queue_redraw()
+	var d: Dictionary = _undo.pop_back()
+	_redo.append(_snapshot(d.has("glass")))
+	_restore(d)
 
 
 func redo() -> void:
+	_reset_interaction()
 	if not _glass_redo.is_empty() and _glass_redo.back().tag == _undo.size():
 		_glass_undo.append({"tag": _undo.size(), "snap": project.duplicate_glass()})
 		project.glass_assignments = _glass_redo.pop_back().snap
@@ -537,11 +592,9 @@ func redo() -> void:
 		return
 	if _redo.is_empty():
 		return
-	_undo.append(project.duplicate_shapes())
-	project.shapes = _redo.pop_back()
-	selection.clear()
-	shapes_changed.emit()
-	queue_redraw()
+	var d: Dictionary = _redo.pop_back()
+	_undo.append(_snapshot(d.has("glass")))
+	_restore(d)
 
 
 ## Esc: drop the half-drawn shape and go back to the glass cutter.
@@ -574,7 +627,7 @@ func load_project(p: ProjectData) -> void:
 
 
 func _push_undo() -> void:
-	_undo.append(project.duplicate_shapes())
+	_undo.append(_snapshot())
 	if _undo.size() > 200:
 		_undo.pop_front()
 	_redo.clear()
@@ -608,6 +661,12 @@ func pick_handle(p: Vector2) -> Vector2i:
 # ---------- drawing tools ----------
 
 func _draw_click(p: Vector2) -> void:
+	var cl: Dictionary = project.layers[clampi(project.current_layer, 0, project.layers.size() - 1)]
+	if not cl.visible or cl.locked:
+		var why := "hidden" if not cl.visible else "locked"
+		status_changed.emit("Layer %s is %s. Pick another layer or turn it on." % [cl.name, why])
+		_clicks.clear()
+		return
 	match tool:
 		"line":
 			_clicks.append(p)
@@ -746,6 +805,15 @@ func _glass_click(p_in: Vector2, shift: bool) -> void:
 		assign_glass(p_in, current_glass, current_grain)
 
 
+## Indices of shapes on hidden layers (never used as trim/extend cutters).
+func _hidden_indices() -> Dictionary:
+	var h := {}
+	for i in project.shapes.size():
+		if not project.shape_visible(project.shapes[i]):
+			h[i] = true
+	return h
+
+
 func _append_shapes(list: Array[Dictionary]) -> Array[int]:
 	var idx: Array[int] = []
 	for s in list:
@@ -755,15 +823,18 @@ func _append_shapes(list: Array[Dictionary]) -> Array[int]:
 
 
 func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
+	if _mod_shape >= project.shapes.size():
+		_mod_shape = -1
+		_clicks.clear()
 	match tool:
 		"trim":
 			var i := pick(raw)
 			if i >= 0:
 				var res: Array[Dictionary] = []
 				if shift or extend_mode:
-					res.append(Trim.extend(project.shapes, i, raw))
+					res.append(Trim.extend(project.shapes, i, raw, _hidden_indices()))
 				else:
-					res = Trim.trim(project.shapes, i, raw)
+					res = Trim.trim(project.shapes, i, raw, _hidden_indices())
 				if not (res.size() == 1 and res[0] == project.shapes[i]):
 					_push_undo()
 					var lay: int = project.layer_of(project.shapes[i])
@@ -1037,6 +1108,7 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _panning:
+			_fitted = false
 			pan += mm.relative
 		hover_at(to_inches(mm.position))
 		_mouse_px = mm.position
@@ -1074,6 +1146,7 @@ func _notification(what: int) -> void:
 
 func _zoom_at(sp: Vector2, factor: float) -> void:
 	var before := to_inches(sp)
+	_fitted = false
 	zoom = clampf(zoom * factor, 0.15, 12.0)
 	pan += sp - to_screen(before)
 	queue_redraw()
@@ -1110,16 +1183,17 @@ func _draw() -> void:
 	_draw_grid()
 	if show_pieces:
 		for i in pieces.size():
+			if i >= _piece_tris.size() or _piece_tris[i].is_empty():
+				continue
 			var poly: PackedVector2Array = pieces[i].poly
 			var sp := PackedVector2Array()
 			for q in poly:
 				sp.append(to_screen(q))
-			if sp.size() >= 3 and not Geometry2D.triangulate_polygon(sp).is_empty():
-				if _glass_fx.has(i):
-					_draw_glass_piece(sp, _glass_fx[i])
-				else:
-					var col: Color = PIECE_PALETTE[i % PIECE_PALETTE.size()]
-					draw_colored_polygon(sp, Color(col, piece_alpha))
+			if _glass_fx.has(i):
+				_draw_glass_piece(sp, _glass_fx[i], _piece_tris[i])
+			else:
+				var col: Color = PIECE_PALETTE[i % PIECE_PALETTE.size()]
+				_fill_tris(sp, _piece_tris[i], Color(col, piece_alpha))
 
 	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or tool in ["trim", "offset", "fillet"]):
 		_draw_shape(project.shapes[_hover_shape], C_HOVER, maxf(9.0 * line_width, _layer_px(project.shapes[_hover_shape]) + 6.0), true)
@@ -1163,9 +1237,18 @@ func _draw() -> void:
 	_draw_hud()
 
 
-func _draw_glass_piece(sp: PackedVector2Array, fx: Dictionary) -> void:
+## Fills a polygon from cached triangle indices (no per-frame triangulation).
+func _fill_tris(sp: PackedVector2Array, tris: PackedInt32Array, col: Color) -> void:
+	var cols := PackedColorArray([col, col, col])
+	var k := 0
+	while k + 2 < tris.size():
+		draw_polygon(PackedVector2Array([sp[tris[k]], sp[tris[k + 1]], sp[tris[k + 2]]]), cols)
+		k += 3
+
+
+func _draw_glass_piece(sp: PackedVector2Array, fx: Dictionary, tris: PackedInt32Array) -> void:
 	var col: Color = fx.color
-	draw_colored_polygon(sp, Color(col, fx.alpha))
+	_fill_tris(sp, tris, Color(col, fx.alpha))
 	var tex := Color(col.lightened(0.45), 0.55)
 	for line in fx.lines:
 		var pl := PackedVector2Array()

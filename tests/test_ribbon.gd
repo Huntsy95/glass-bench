@@ -33,7 +33,7 @@ func _run(m: Node) -> void:
 	m.canvas.set_tool("select")
 	await process_frame
 	check((r.tool_buttons["select"] as Button).button_pressed and not (r.tool_buttons["line"] as Button).button_pressed, "tool_changed syncs buttons")
-	(r.item_buttons["spline"] as Button).pressed.emit()
+	(r.item_buttons["text"] as Button).pressed.emit()
 	check(m.status.text.begins_with("Coming later"), "placeholder shows status")
 
 	for mode in ["left", "float", "top"]:

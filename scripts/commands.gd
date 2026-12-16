@@ -14,7 +14,7 @@ const ALIASES := {
 	"polar": "polar", "arraypolar": "polar", "p": "polar",
 	"offset": "offset", "o": "offset",
 	"fillet": "fillet", "f": "fillet", "spline": "spline", "spl": "spline",
-	"scale": "scale", "sc": "scale", "rescale": "rescale",
+	"scale": "scale", "sc": "scale", "k": "scale", "rescale": "rescale",
 	"layer": "layer", "la": "layer",
 	"select": "select", "v": "select",
 	"erase": "erase", "e": "erase", "delete": "erase",

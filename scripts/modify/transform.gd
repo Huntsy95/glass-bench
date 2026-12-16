@@ -26,8 +26,8 @@ static func _map(s: Dictionary, f_pt: Callable, f_ang: Callable, keeps_box: bool
 			var pb: Vector2 = f_pt.call(s["b"])
 			if keeps_box:
 				var bx := s.duplicate(true)
-				bx["a"] = pa
-				bx["b"] = pb
+				bx["a"] = Vector2(minf(pa.x, pb.x), minf(pa.y, pb.y))
+				bx["b"] = Vector2(maxf(pa.x, pb.x), maxf(pa.y, pb.y))
 				out.append(bx)
 			else:
 				var a: Vector2 = s["a"]

@@ -9,8 +9,16 @@ static func box_to_lines(s: Dictionary) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var p := Geo.shape_points(s)
 	for i in 4:
-		out.append({"type": "line", "a": p[i], "b": p[i + 1]})
+		var ln := {"type": "line", "a": p[i], "b": p[i + 1]}
+		_keep_layer(ln, s)
+		out.append(ln)
 	return out
+
+
+static func _keep_layer(dst: Dictionary, src: Dictionary) -> Dictionary:
+	if src.has("layer"):
+		dst["layer"] = src["layer"]
+	return dst
 
 
 ## Parameter of point p on shape s: line/arc in 0..1, circle as an angle in 0..TAU.
@@ -57,15 +65,15 @@ static func _piece(s: Dictionary, t0: float, t1: float) -> Dictionary:
 		"line":
 			var a: Vector2 = s.a
 			var ab: Vector2 = s.b - a
-			return {"type": "line", "a": a + ab * t0, "b": a + ab * t1}
+			return _keep_layer({"type": "line", "a": a + ab * t0, "b": a + ab * t1}, s)
 		"arc":
 			var st: float = s.start
 			var sw: float = s.sweep
-			return {"type": "arc", "center": s.center, "radius": s.radius,
-				"start": st + sw * t0, "sweep": sw * (t1 - t0)}
+			return _keep_layer({"type": "arc", "center": s.center, "radius": s.radius,
+				"start": st + sw * t0, "sweep": sw * (t1 - t0)}, s)
 		"circle":
-			return {"type": "arc", "center": s.center, "radius": s.radius,
-				"start": t0, "sweep": t1 - t0}
+			return _keep_layer({"type": "arc", "center": s.center, "radius": s.radius,
+				"start": t0, "sweep": t1 - t0}, s)
 	return s
 
 
@@ -222,11 +230,11 @@ static func _trim_simple(s: Dictionary, cutters: Array[Dictionary], click: Vecto
 	return out
 
 
-static func trim(shapes: Array[Dictionary], index: int, click: Vector2) -> Array[Dictionary]:
+static func trim(shapes: Array[Dictionary], index: int, click: Vector2, hidden: Dictionary = {}) -> Array[Dictionary]:
 	var s: Dictionary = shapes[index]
 	var cutters: Array[Dictionary] = []
 	for i in shapes.size():
-		if i != index:
+		if i != index and not hidden.has(i):
 			cutters.append(shapes[i])
 	if s.get("type", "") == "box":
 		var sides := box_to_lines(s)
@@ -253,7 +261,7 @@ static func trim(shapes: Array[Dictionary], index: int, click: Vector2) -> Array
 	return _trim_simple(s, cutters, click)
 
 
-static func extend(shapes: Array[Dictionary], index: int, click: Vector2) -> Dictionary:
+static func extend(shapes: Array[Dictionary], index: int, click: Vector2, hidden: Dictionary = {}) -> Dictionary:
 	var s: Dictionary = shapes[index]
 	if s.get("type", "") != "line":
 		return s
@@ -269,7 +277,7 @@ static func extend(shapes: Array[Dictionary], index: int, click: Vector2) -> Dic
 	var best_d := INF
 	var best_p := from
 	for i in shapes.size():
-		if i == index:
+		if i == index or hidden.has(i):
 			continue
 		for q in Geo.primitives(shapes[i]):
 			for h in Geo.intersect_prims(ray, q):
