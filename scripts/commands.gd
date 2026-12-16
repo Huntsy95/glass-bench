@@ -33,7 +33,7 @@ const ALIASES := {
 	"radius": "radius", "rad": "radius",
 	"angle": "angle", "ang": "angle",
 	"area": "area", "aa": "area",
-	"hud": "hud",
+	"hud": "hud", "numbers": "numbers", "num": "numbers",
 }
 
 

@@ -46,6 +46,7 @@ const BINDINGS := [
 	{"key": "Home", "label": "Fit view", "cat": "view", "set": "keys"},
 	{"key": "Esc", "label": "Cancel", "cat": "other", "set": "keys"},
 	{"key": "F1", "label": "Help", "cat": "other", "set": "keys"},
+	{"key": "F2", "label": "Cmd history", "cat": "other", "set": "keys"},
 	{"key": "Del", "label": "Delete", "cat": "other", "set": "keys"},
 	{"key": "Enter", "label": "Place", "cat": "other", "set": "keys"},
 	{"key": "Space", "label": "Commit", "cat": "other", "set": "keys"},
@@ -90,6 +91,15 @@ var _view_buttons := {}
 var _title_dim: String = "Click, Esc or F1 to close"
 var _full_button: Button
 var _close_button: Button
+## When true, open() pops in (alpha + scale 0.92 -> 1) and close() plays it in reverse.
+var animate := false
+## Darkening drawn by the overlay itself (lower it when a blur backdrop sits behind it).
+var dim_alpha := 0.62
+## Opacity of the card behind the keyboard (below 1 lets a blurred backdrop show through).
+var card_alpha := 1.0
+## True while the close animation runs (the overlay is still visible but already closed).
+var closing := false
+var _tween: Tween
 
 
 static func create() -> KeyboardOverlay:
@@ -371,14 +381,44 @@ func _init() -> void:
 
 
 func open() -> void:
+	if _tween:
+		_tween.kill()
+	closing = false
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = true
 	_relayout()
 	if is_inside_tree():
 		grab_focus()
+		if animate:
+			pivot_offset = size * 0.5
+			modulate.a = 0.0
+			scale = Vector2(0.92, 0.92)
+			_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			_tween.tween_property(self, "modulate:a", 1.0, 0.18)
+			_tween.tween_property(self, "scale", Vector2.ONE, 0.18)
+			return
+	modulate.a = 1.0
+	scale = Vector2.ONE
 
 
 func close() -> void:
-	if not visible:
+	if not visible or closing:
+		return
+	if animate and is_inside_tree():
+		closing = true
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		closed.emit()
+		if _tween:
+			_tween.kill()
+		pivot_offset = size * 0.5
+		_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+		_tween.tween_property(self, "modulate:a", 0.0, 0.12)
+		_tween.tween_property(self, "scale", Vector2(0.92, 0.92), 0.12)
+		_tween.chain().tween_callback(func() -> void:
+			closing = false
+			visible = false
+			modulate.a = 1.0
+			scale = Vector2.ONE)
 		return
 	visible = false
 	closed.emit()
@@ -421,7 +461,7 @@ func _relayout() -> void:
 
 ## True when the event was a key press this overlay consumed (all keys while open).
 func _key_event(event: InputEvent) -> bool:
-	if not visible or not (event is InputEventKey):
+	if not visible or closing or not (event is InputEventKey):
 		return false
 	var k := event as InputEventKey
 	if k.pressed and not k.echo and (k.keycode == KEY_ESCAPE or k.keycode == KEY_F1):
@@ -441,6 +481,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if _key_event(event):
 		accept_event()
+		return
+	if closing:
 		return
 	if event is InputEventMouseButton and event.pressed and (event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT):
 		close()
@@ -511,8 +553,14 @@ func _draw() -> void:
 	var panel: Rect2 = _lay["panel"]
 	var pad: float = _lay["pad"]
 	var fs := int(_lay["fs"])
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.62))
+	if dim_alpha > 0.0:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, dim_alpha))
 	var card := get_theme_stylebox("panel", "Card")
+	if card_alpha < 1.0 and card is StyleBoxFlat:
+		var sbf := card.duplicate() as StyleBoxFlat
+		sbf.bg_color = Color(sbf.bg_color, sbf.bg_color.a * card_alpha)
+		sbf.shadow_size = 0  # an opaque shadow would fill in under the see-through card
+		card = sbf
 	draw_style_box(card, panel)
 	# Title
 	var ty := panel.position.y + pad + 30.0

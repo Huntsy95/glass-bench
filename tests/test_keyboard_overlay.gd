@@ -107,4 +107,19 @@ func _test_close() -> void:
 	o.full_list_requested.connect(func() -> void: fl[0] += 1)
 	o._full_button.pressed.emit()
 	check(fl[0] == 1, "Full list button emits full_list_requested")
+	# Animated mode (used by main over the blur backdrop)
+	o.animate = true
+	o.open()
+	check(o.visible and o.scale.x < 1.0 and o.modulate.a < 0.5, "animated open starts small and clear")
+	await create_timer(0.3).timeout
+	check(is_equal_approx(o.scale.x, 1.0) and is_equal_approx(o.modulate.a, 1.0), "pop-in ends at full size")
+	var nc: int = n[0]
+	o._input(esc)
+	check(o.closing and o.visible and n[0] == nc + 1 and o.mouse_filter == Control.MOUSE_FILTER_IGNORE, "animated close emits closed at once and lets input through")
+	await create_timer(0.3).timeout
+	check(not o.visible and not o.closing and is_equal_approx(o.scale.x, 1.0), "animated close hides and resets")
+	var has_f2 := false
+	for b in KeyboardOverlay.bindings("keys"):
+		has_f2 = has_f2 or b["key"] == "F2"
+	check(has_f2, "F2 (command history) is bound")
 	o.queue_free()

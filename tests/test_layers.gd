@@ -64,7 +64,7 @@ func _test_scale_tool() -> void:
 	check(c.project.shapes[0].b.is_equal_approx(Vector2(3, 1)), "click distance 2 in gives x2")
 	var c2 := _canvas()
 	c2.set_tool("scale")
-	check(c2.tool == "select", "scale with empty selection falls back to select")
+	check(c2.tool == "scale" and c2.selecting_objects, "scale with empty selection asks to select objects")
 
 
 func _test_rescale() -> void:

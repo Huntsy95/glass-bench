@@ -1,0 +1,363 @@
+class_name SettingsPanel
+extends PopupPanel
+## Settings popover opened from a gear button. Changes apply immediately.
+## Settings written here (section "ui" of user://settings.cfg): paper, foil_width, clock_24h
+## (plus main's own: theme, cmdline, show_clock).
+
+const Themes := preload("res://scripts/themes.gd")
+const SETTINGS_PATH := "user://settings.cfg"
+const GRID_STYLES := ["square", "hex", "polar", "off"]
+const GRID_STEPS := [0.125, 0.25, 0.5, 1.0]
+const GRID_STEP_NAMES := ["1/8 in", "1/4 in", "1/2 in", "1 in"]
+const SNAP_KINDS := ["end", "mid", "center", "intersection", "tangent"]
+const PAPERS := ["letter", "ledger"]
+const FOILS := ["1/8", "3/16", "7/32", "1/4"]
+const WIDTH := 360
+
+var main: Node
+var canvas: DesignCanvas
+var _syncing := false
+var _swatch_box: HBoxContainer
+var _swatches := {}
+var _custom_btn: Button
+var grid_style: OptionButton
+var grid_step: OptionButton
+var paper: OptionButton
+var foil: OptionButton
+var checks := {}  ## key -> CheckBox
+var _reset_btn: Button
+var _confirm: ConfirmationDialog
+var _content: Control
+
+
+func setup(m: Node) -> void:
+	main = m
+	canvas = m.canvas
+	if get_parent() == null:
+		m.add_child(self)
+	_build()
+	refresh()
+
+
+func open_at(global_rect: Rect2) -> void:
+	refresh()
+	var h := mini(int(_content.get_combined_minimum_size().y) + 24, maxi(300, int(get_viewport().get_visible_rect().size.y) - 80))
+	var pos := Vector2i(int(global_rect.end.x) - WIDTH, int(global_rect.end.y) + 4)
+	if get_parent() is Window or get_parent() is Control:
+		var vp := get_parent().get_viewport().get_visible_rect().size
+		pos.x = clampi(pos.x, 4, maxi(4, int(vp.x) - WIDTH - 4))
+	popup(Rect2i(pos, Vector2i(WIDTH, h)))
+	_fit.call_deferred()
+
+
+func _fit() -> void:
+	await get_tree().process_frame
+	if not visible:
+		return
+	var vh := int(get_parent().get_viewport().get_visible_rect().size.y)
+	size.y = mini(int(_content.get_combined_minimum_size().y) + 24, vh - position.y - 8)
+
+
+# ---------- construction ----------
+
+func _build() -> void:
+	for c in get_children():
+		c.queue_free()
+	checks.clear()
+	_swatches.clear()
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(WIDTH - 16, 0)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(scroll)
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 6)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(root)
+	_content = root
+
+	var card := _card(root, "Appearance")
+	_swatch_box = HBoxContainer.new()
+	_swatch_box.add_theme_constant_override("separation", 4)
+	card.add_child(_swatch_box)
+	for t in Themes.THEMES:
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(34, 28)
+		b.tooltip_text = String(t["name"])
+		b.pressed.connect(_pick_theme.bind(String(t["id"])))
+		_swatch_box.add_child(b)
+		_swatches[String(t["id"])] = b
+	_custom_btn = _small("Custom…", _open_custom)
+	_custom_btn.tooltip_text = "Pick your own colour with the colour wheel"
+	_swatch_box.add_child(_custom_btn)
+
+	card = _card(root, "Workspace")
+	grid_style = _option(card, "Grid style", ["Square", "Hex", "Polar", "Off"], _on_grid_style)
+	grid_step = _option(card, "Grid step", GRID_STEP_NAMES, _on_grid_step)
+	_check(card, "axes", "Show axes", func(on: bool) -> void: canvas.show_axes = on; canvas.queue_redraw())
+	_check(card, "fill", "Piece fill", func(on: bool) -> void: canvas.show_pieces = on; canvas.queue_redraw())
+	_check(card, "hud", "Cursor readout (HUD)", func(on: bool) -> void: canvas.set_hud(on))
+	_check(card, "cmd", "Command line", _set_cmdline)
+	_check(card, "clock", "Clock", _set_clock)
+	_check(card, "clock24", "24-hour clock", func(on: bool) -> void: _save("clock_24h", "true" if on else "false"))
+
+	card = _card(root, "Snapping")
+	_check(card, "osnap", "Object snap", func(on: bool) -> void: canvas.snap_enabled = on)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	card.add_child(grid)
+	for k in SNAP_KINDS:
+		var cb := _flat_check(String(k).capitalize())
+		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cb.toggled.connect(func(on: bool) -> void:
+			if _syncing: return
+			canvas.snaps[k] = on
+			_after())
+		grid.add_child(cb)
+		checks["snap_" + k] = cb
+	_check(card, "gsnap", "Grid snap", func(on: bool) -> void: canvas.snaps["grid"] = on)
+	_check(card, "ortho", "Ortho", func(on: bool) -> void: canvas.ortho = on)
+
+	card = _card(root, "Units and print defaults")
+	paper = _option(card, "Default paper", ["Letter", "Ledger"], func(i: int) -> void: _save("paper", PAPERS[i]))
+	foil = _option(card, "Foil width", ["1/8 in", "3/16 in", "7/32 in", "1/4 in"], func(i: int) -> void: _save("foil_width", FOILS[i]))
+
+	card = _card(root, "About")
+	card.add_child(_dim("Glass Bench · design core preview"))
+	card.add_child(_dim("Font: Space Grotesk (OFL)"))
+	card.add_child(_dim("Settings file: user://settings.cfg"))
+	_reset_btn = _small("Reset settings", func() -> void: _confirm.popup_centered())
+	card.add_child(_reset_btn)
+	_confirm = ConfirmationDialog.new()
+	_confirm.dialog_text = "Reset all settings to their defaults?"
+	_confirm.ok_button_text = "Reset"
+	_confirm.confirmed.connect(reset_settings)
+	add_child(_confirm)
+
+
+func _card(parent: Control, title: String) -> VBoxContainer:
+	var pc := PanelContainer.new()
+	pc.theme_type_variation = "Card"
+	parent.add_child(pc)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 3)
+	pc.add_child(v)
+	var h := Label.new()
+	h.text = title
+	h.theme_type_variation = "DimLabel"
+	h.add_theme_font_size_override("font_size", 15)
+	v.add_child(h)
+	return v
+
+
+func _dim(t: String) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.theme_type_variation = "DimLabel"
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return l
+
+
+func _small(t: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.theme_type_variation = "SmallButton"
+	b.pressed.connect(cb)
+	return b
+
+
+func _check(parent: Control, key: String, text: String, cb: Callable) -> CheckBox:
+	var c := _flat_check(text)
+	c.toggled.connect(func(on: bool) -> void:
+		if _syncing: return
+		cb.call(on)
+		_after())
+	parent.add_child(c)
+	checks[key] = c
+	return c
+
+
+func _flat_check(text: String) -> CheckBox:
+	var c := CheckBox.new()
+	c.text = text
+	for st in ["normal", "pressed", "hover", "hover_pressed", "focus", "disabled"]:
+		c.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	return c
+
+
+func _option(parent: Control, label: String, items: Array, cb: Callable) -> OptionButton:
+	var row := HBoxContainer.new()
+	var l := Label.new()
+	l.text = label
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var o := OptionButton.new()
+	o.custom_minimum_size.x = 120
+	for s in items:
+		o.add_item(String(s))
+	o.item_selected.connect(func(i: int) -> void:
+		if _syncing: return
+		cb.call(i)
+		_after())
+	row.add_child(o)
+	parent.add_child(row)
+	return o
+
+
+# ---------- state ----------
+
+func _read(key: String, fallback: String) -> String:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		return String(cf.get_value("ui", key, fallback))
+	return fallback
+
+
+func _save(key: String, value: String) -> void:
+	if main.has_method("_save_setting"):
+		main.call("_save_setting", key, value)
+		return
+	var cf := ConfigFile.new()
+	cf.load(SETTINGS_PATH)
+	cf.set_value("ui", key, value)
+	cf.save(SETTINGS_PATH)
+
+
+func _after() -> void:
+	canvas.queue_redraw()
+	if main.has_method("_sync_status_bar"):
+		main.call("_sync_status_bar")
+
+
+func _cmdline_on() -> bool:
+	return bool(main.get("cmdline_on"))
+
+
+func _clock_on() -> bool:
+	return _read("show_clock", "true") == "true"
+
+
+func _set_cmdline(on: bool) -> void:
+	if main.has_method("set_cmdline"):
+		main.call("set_cmdline", on)
+	elif main.has_method("_set_cmdline"):
+		main.call("_set_cmdline", on)
+
+
+func _set_clock(on: bool) -> void:
+	if main.has_method("set_clock"):
+		main.call("set_clock", on)
+	elif main.has_method("set_clock_visible"):
+		main.call("set_clock_visible", on)
+	else:
+		_save("show_clock", "true" if on else "false")
+
+
+func _pick_theme(id: String) -> void:
+	if main.has_method("apply_theme"):
+		main.call("apply_theme", id, true)
+	refresh()
+
+
+func _open_custom() -> void:
+	if main.has_method("open_custom_theme"):
+		main.call("open_custom_theme")
+	elif main.has_method("_choose_theme"):
+		main.call("_choose_theme", "custom")
+	refresh()
+
+
+func _on_grid_style(i: int) -> void:
+	var mode: String = GRID_STYLES[i]
+	if main.has_method("_set_grid"):
+		main.call("_set_grid", mode)
+	else:
+		canvas.grid_mode = mode
+
+
+func _on_grid_step(i: int) -> void:
+	canvas.grid_step_in = GRID_STEPS[i]
+
+
+## Re-read every control from the live state.
+func refresh() -> void:
+	if canvas == null:
+		return
+	_syncing = true
+	var cur := String(main.get("theme_id"))
+	for id in _swatches:
+		_style_swatch(_swatches[id], id, id == cur)
+	_custom_btn.button_pressed = cur == "custom"
+	grid_style.select(maxi(0, GRID_STYLES.find(canvas.grid_mode)))
+	var si := 0
+	for i in GRID_STEPS.size():
+		if is_equal_approx(GRID_STEPS[i], canvas.grid_step_in):
+			si = i
+	grid_step.select(si)
+	checks["axes"].set_pressed_no_signal(canvas.show_axes)
+	checks["fill"].set_pressed_no_signal(canvas.show_pieces)
+	checks["hud"].set_pressed_no_signal(canvas.show_hud)
+	checks["cmd"].set_pressed_no_signal(_cmdline_on())
+	checks["clock"].set_pressed_no_signal(_clock_on())
+	checks["clock24"].set_pressed_no_signal(_read("clock_24h", "false") == "true")
+	checks["osnap"].set_pressed_no_signal(canvas.snap_enabled)
+	for k in SNAP_KINDS:
+		checks["snap_" + k].set_pressed_no_signal(canvas.snaps[k])
+		checks["snap_" + k].disabled = not canvas.snap_enabled
+	checks["gsnap"].set_pressed_no_signal(canvas.snaps["grid"])
+	checks["ortho"].set_pressed_no_signal(canvas.ortho)
+	paper.select(maxi(0, PAPERS.find(_read("paper", "letter"))))
+	foil.select(maxi(0, FOILS.find(_read("foil_width", "1/4"))))
+	_syncing = false
+
+
+func _style_swatch(b: Button, id: String, active: bool) -> void:
+	var t: Dictionary = Themes.get_theme(id)
+	var ink: Color = main.get("TEXT") if main.get("TEXT") != null else Color.WHITE
+	for st in ["normal", "hover", "pressed", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = t["panel"]
+		sb.border_color = ink if (active or st == "hover") else t["ink"]
+		var w := 3 if active else (2 if st == "hover" else 1)
+		sb.set_border_width_all(w)
+		sb.set_corner_radius_all(4)
+		# accent stripe on the right half via a gradient-free trick: expand margin and draw a child
+		b.add_theme_stylebox_override(st, sb)
+	var stripe: ColorRect = b.get_node_or_null("Stripe")
+	if stripe == null:
+		stripe = ColorRect.new()
+		stripe.name = "Stripe"
+		stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stripe.set_anchors_preset(Control.PRESET_FULL_RECT)
+		stripe.anchor_left = 0.5
+		stripe.offset_left = 0
+		stripe.offset_top = 4
+		stripe.offset_bottom = -4
+		stripe.offset_right = -4
+		b.add_child(stripe)
+	stripe.color = t["accent"]
+
+
+## Clears the settings file and re-applies defaults through main.
+func reset_settings() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SETTINGS_PATH))
+	if main.has_method("apply_theme"):
+		main.call("apply_theme", "workshop", false)
+	if main.has_method("_set_grid"):
+		main.call("_set_grid", "square")
+	else:
+		canvas.grid_mode = "square"
+	canvas.grid_step_in = 0.25
+	canvas.show_axes = true
+	canvas.show_pieces = true
+	canvas.set_hud(true)
+	canvas.snap_enabled = true
+	canvas.ortho = false
+	for k in canvas.snaps:
+		canvas.snaps[k] = true
+	_set_cmdline(true)
+	_set_clock(true)
+	# main's setters write the file again; remove it so it is truly defaults.
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SETTINGS_PATH))
+	_after()
+	refresh()

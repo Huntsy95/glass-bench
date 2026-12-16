@@ -27,7 +27,7 @@ const PE := preload("res://scripts/export/pattern_export.gd")
 const PiecesLib := preload("res://scripts/pieces.gd")
 const CMD_INPUT_START := "0123456789.-@("
 const SETTINGS_PATH := "user://settings.cfg"
-const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line · Ctrl+0 ribbon\n+ on a ribbon button: more options\nF1 all controls"
+const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line · F2 its history · Ctrl+0 ribbon\n+ on a ribbon button: more options\nF1 all controls"
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
 Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
@@ -71,12 +71,17 @@ Tabs at the left: Home, Glass, and Annotate / Viewports (dim, coming later).
 Buttons with a small + have more options: click the + or right-click the button, then pick one. The button keeps showing your pick.
 Ctrl+0 or the arrow at the right end minimizes the ribbon and brings it back.
 
-[b]Status bar toggles[/b]
+[b]Canvas overlay[/b]  (translucent, over the bottom edge of the canvas)
+Bottom right: cursor X Y (plus L and angle while drawing), the toggles below, the current layer and the clock.
 F7 or G grid (G cycles square, hex, polar; Shift+G off) · F9 grid snap
 F8 ortho (lock to horizontal or vertical) · F3 object snaps (pick kinds with the arrow)
-X origin and axes · F6 piece fill · F12 cursor readout (HUD) · F1 this window · F10 cycle theme
+X origin and axes · F6 piece fill · F12 cursor readout (HUD) · F10 cycle theme
+F1 keyboard overlay (the app dims and blurs; Esc, F1 or a click closes it; Full list shows this text)
+Gear icon (top right): settings for theme, custom color, grid, snaps, command line and clock.
 
-[b]Command line[/b]  (Ctrl+9 or the CMD button toggles it; when on, letters type into it instead of firing hotkeys)
+[b]Command line[/b]  (bottom left, one row; Ctrl+9 or the CMD button toggles it; when on, letters type into it instead of firing hotkeys)
+The row shows the tool prompt and your typed text; when idle it shows the last result (a measurement, "Saved 2 pages") or a hint.
+F2 or the small arrow at its left opens the history above it (8 lines, scroll for more).
 Type a command, then Enter or Space. Empty Enter repeats the last command. Esc clears the text.
 LINE L · ARC A · CIRCLE C · BOX B REC RECTANG · TRIM TR T · EXTEND EX · MIRROR MI M · ROTATE RO Q
 ARRAY AR R · POLAR P · OFFSET O · SCALE SC K · RESCALE factor · LAYER LA name · SELECT V · ERASE E DELETE · UNDO U · REDO · ZOOM Z (fits the panel)
@@ -95,9 +100,30 @@ var cmd_buf := ""
 var cmd_last := ""
 var cmd_prompt := "Command:"
 var cmd_history: Array[String] = []
-var cmd_hist_labels: Array[Label] = []
 var cmd_prompt_label: Label
 var cmd_input_label: Label
+## Canvas overlay (HUD): the command row and its history hug the bottom-left edge,
+## the coordinate / toggle / clock cluster hugs the bottom-right edge.
+var hud_layer: Control
+var cmd_box: VBoxContainer
+var cmd_hist_panel: PanelContainer
+var cmd_hist_text: RichTextLabel
+var cmd_expand_button: Button
+var cmd_hint_label: Label
+var cmd_expanded := false
+var status_cluster: PanelContainer
+var status_float: Label
+var layer_label: Label
+var clock_24h := false
+const CMD_HIST_LINES := 8
+const CMD_HINT := "Type a command: L, TR, MI…   F1 keys · F2 history"
+## F1 keyboard overlay over a dimmed, blurred app.
+var kb_overlay: KeyboardOverlay
+var blur_backdrop: ColorRect
+var _blur_tween: Tween
+var backdrop_amount := 0.0
+var settings_button: Button
+var settings_panel: PopupPanel
 var cursor_label: Label
 var info_panel: InfoPanel
 var sb_buttons := {}
@@ -121,12 +147,10 @@ var current_path := ""
 var library: Array[Dictionary] = []
 var ui_font: Font
 var theme_id := "workshop"
-var theme_option: OptionButton
 const font_size := 14
 var bg_rect: ColorRect
 var custom_color := Themes.CUSTOM_DEFAULT
 var custom_dark := true
-var custom_edit_button: Button
 var custom_popup: PopupPanel
 var custom_picker: ColorPicker
 var custom_dark_check: CheckButton
@@ -156,6 +180,7 @@ func _ready() -> void:
 	custom_dark = _load_setting("custom_dark", "true") == "true"
 	ui_font = load(UI_FONT_PATH) if ResourceLoader.exists(UI_FONT_PATH) else null
 	cmdline_on = _load_setting("cmdline", "true") == "true"
+	clock_24h = _load_setting("clock_24h", "false") == "true"
 	_read_palette(_theme_dict(theme_id))
 	theme = _build_theme()
 	library = GlassLibrary.load_all()
@@ -168,7 +193,8 @@ func _ready() -> void:
 	canvas.tool_changed.connect(_on_tool_changed)
 	canvas.layer_list_changed.connect(_rebuild_layers_ui)
 	canvas.apply_theme(_theme_dict(theme_id))
-	_sync_theme_option()
+	if canvas.has_signal("measured"):
+		canvas.measured.connect(func(t: String) -> void: _set_status(t); _cmd_log(t))
 	canvas.set_tool("select")
 	tool_buttons["select"].button_pressed = true
 	_setup_cursors()
@@ -194,6 +220,10 @@ func _save_setting(key: String, value: String) -> void:
 	cf.load(SETTINGS_PATH)
 	cf.set_value("ui", key, value)
 	cf.save(SETTINGS_PATH)
+	if key == "clock_24h":
+		clock_24h = value == "true"
+		if clock_label:
+			_update_clock()
 
 
 func _load_theme_id() -> String:
@@ -238,13 +268,14 @@ func apply_theme(id: String, persist := true) -> void:
 	if canvas:
 		canvas.apply_theme(t)
 		_rebuild_layers_ui()
-	_sync_theme_option()
 	if persist:
 		_persist_theme()
-	if custom_edit_button:
-		custom_edit_button.visible = theme_id == "custom"
 	if theme_id != "custom" and custom_popup:
 		custom_popup.hide()
+	if settings_panel and settings_panel.visible and settings_panel.has_method("refresh"):
+		settings_panel.call("refresh")
+	if kb_overlay:
+		kb_overlay.queue_redraw()
 
 
 func _persist_theme() -> void:
@@ -291,11 +322,20 @@ func _ensure_custom_popup() -> void:
 	add_child(custom_popup)
 
 
+## Public: switch to the custom theme and open its color picker (used by the settings popover).
+func open_custom_theme() -> void:
+	if theme_id != "custom":
+		apply_theme("custom")
+	_open_custom_popup()
+
+
 func _open_custom_popup() -> void:
 	_ensure_custom_popup()
 	custom_picker.color = custom_color
 	custom_dark_check.set_pressed_no_signal(custom_dark)
-	var pos := Vector2i(theme_option.get_screen_position()) + Vector2i(0, int(theme_option.size.y) + 4)
+	var anchor: Control = settings_button if settings_button else self
+	var pos := Vector2i(anchor.get_screen_position()) + Vector2i(-260, int(anchor.size.y) + 4)
+	pos.x = maxi(pos.x, 8)
 	custom_popup.reset_size()
 	custom_popup.popup(Rect2i(pos, Vector2i.ZERO))
 
@@ -303,11 +343,6 @@ func _open_custom_popup() -> void:
 func _cycle_theme() -> void:
 	var ids := Themes.ids()
 	apply_theme(ids[(ids.find(theme_id) + 1) % ids.size()])
-
-
-func _sync_theme_option() -> void:
-	if theme_option:
-		theme_option.select(Themes.ids().find(theme_id))
 
 
 func _box(bg: Color, border := INK, width := 3, shadow := 0, margin := 8) -> StyleBoxFlat:
@@ -366,10 +401,34 @@ func _build_theme() -> Theme:
 	t.set_color("font_color", "DimLabel", TEXT_DIM)
 	t.set_type_variation("CanvasFrame", "PanelContainer")
 	t.set_stylebox("panel", "CanvasFrame", _box(FRAME_COLOR, INK, 3, 4))
-	t.set_type_variation("CmdPanel", "PanelContainer")
-	t.set_type_variation("StatusPanel", "PanelContainer")
-	t.set_stylebox("panel", "StatusPanel", _box(STATUS_COLOR, INK, 3, 0, 4))
-	t.set_stylebox("panel", "CmdPanel", _box(STATUS_COLOR, INK, 3, 3, 5))
+	# Canvas overlay: translucent panels and text toggles that sit on top of the drawing.
+	t.set_type_variation("HudPanel", "PanelContainer")
+	var hud := _box(Color(STATUS_COLOR, 0.64), Color(INK, 0.55), 1, 0, 0)
+	hud.set_corner_radius_all(4)
+	hud.content_margin_left = 6
+	hud.content_margin_right = 6
+	hud.content_margin_top = 2
+	hud.content_margin_bottom = 2
+	t.set_stylebox("panel", "HudPanel", hud)
+	t.set_type_variation("HudToggle", "Button")
+	var hn := _box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 0, 0)
+	hn.set_corner_radius_all(3)
+	hn.content_margin_left = 4
+	hn.content_margin_right = 4
+	hn.content_margin_top = 1
+	hn.content_margin_bottom = 1
+	t.set_stylebox("normal", "HudToggle", hn)
+	for pair in [["hover", Color(BUTTON_HOVER, 0.75)], ["pressed", Color(SB_ON, 0.8)], ["hover_pressed", Color(SB_ON.lightened(0.15), 0.9)]]:
+		var hs: StyleBoxFlat = hn.duplicate()
+		hs.bg_color = pair[1]
+		t.set_stylebox(pair[0], "HudToggle", hs)
+	t.set_stylebox("focus", "HudToggle", StyleBoxEmpty.new())
+	t.set_color("font_color", "HudToggle", TEXT_DIM)
+	t.set_color("font_hover_color", "HudToggle", TEXT)
+	for c in ["font_pressed_color", "font_hover_pressed_color"]:
+		t.set_color(c, "HudToggle", TEXT)
+	t.set_font_size("font_size", "HudToggle", 11)
+	t.set_constant("icon_max_width", "HudToggle", 14)
 	t.set_type_variation("Card", "PanelContainer")
 	t.set_stylebox("panel", "Card", _box(PANEL_DARK, INK, 3, 3, 6))
 	t.set_type_variation("CardHeader", "Button")
@@ -502,14 +561,28 @@ func _build_ui() -> void:
 	canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	canvas_frame.add_child(canvas)
-	var canvas_col := VBoxContainer.new()
-	canvas_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	canvas_col.add_theme_constant_override("separation", 6)
-	canvas_col.add_child(canvas_frame)
 	canvas_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	canvas_col.add_child(_cmd_panel())
-	body.add_child(canvas_col)
-	# Scrolls when the window is short, so a tall ribbon never pushes the status bar off screen.
+	canvas_frame.name = "CanvasFrame"
+	# The command line and status toggles float over the canvas (no rows of their own).
+	hud_layer = Control.new()
+	hud_layer.name = "CanvasHud"
+	hud_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas_frame.add_child(hud_layer)
+	hud_layer.add_child(_cmd_panel())
+	hud_layer.add_child(_status_bar())
+	status_float = Label.new()
+	status_float.theme_type_variation = "DimLabel"
+	status_float.add_theme_font_size_override("font_size", 12)
+	status_float.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status_float.clip_text = true
+	status_float.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status_float.visible = false
+	hud_layer.add_child(status_float)
+	hud_layer.resized.connect(_layout_hud)
+	status_cluster.minimum_size_changed.connect(_layout_hud)
+	cmd_box.minimum_size_changed.connect(_layout_hud)
+	body.add_child(canvas_frame)
+	# Scrolls when the window is short, so a tall ribbon never pushes the canvas off screen.
 	var side_scroll := ScrollContainer.new()
 	side_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var side := _side_panel()
@@ -519,7 +592,6 @@ func _build_ui() -> void:
 	side_scroll.custom_minimum_size.x = 304
 	body.add_child(side_scroll)
 
-	root.add_child(_status_bar())
 	var float_layer := Control.new()
 	float_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	float_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -537,6 +609,17 @@ func _build_ui() -> void:
 	rt.text = CONTROLS_TEXT
 	controls_dialog.add_child(rt)
 	add_child(controls_dialog)
+	blur_backdrop = _make_backdrop()
+	add_child(blur_backdrop)
+	kb_overlay = KeyboardOverlay.create()
+	kb_overlay.animate = true
+	kb_overlay.dim_alpha = 0.0
+	kb_overlay.card_alpha = 0.72
+	kb_overlay.closed.connect(_on_controls_closed)
+	kb_overlay.full_list_requested.connect(func() -> void:
+		kb_overlay.close()
+		controls_dialog.popup_centered())
+	add_child(kb_overlay)
 
 
 ## Header, steps and file buttons share one row to leave the height to the canvas.
@@ -560,36 +643,47 @@ func _header() -> Control:
 	ribbon_restore.visible = false
 	ribbon_restore.pressed.connect(func() -> void: ribbon.toggle_minimized())
 	h.add_child(ribbon_restore)
-	theme_option = OptionButton.new()
-	theme_option.tooltip_text = "Color theme (F10 cycles)"
-	theme_option.focus_mode = Control.FOCUS_NONE
-	theme_option.fit_to_longest_item = false
-	theme_option.theme_type_variation = "SmallOption"
-	var th_icon := Ribbon.icon("theme")
-	for tt in Themes.all():
-		theme_option.add_item(tt["name"])
-	if th_icon:
-		for i in theme_option.item_count:
-			theme_option.set_item_icon(i, th_icon)
-	theme_option.select(Themes.ids().find(theme_id))
-	theme_option.item_selected.connect(func(i: int) -> void: _choose_theme(Themes.ids()[i]))
-	h.add_child(theme_option)
-	custom_edit_button = Button.new()
-	custom_edit_button.text = "Edit"
-	custom_edit_button.tooltip_text = "Edit custom theme color"
-	custom_edit_button.theme_type_variation = "SmallButton"
-	custom_edit_button.focus_mode = Control.FOCUS_NONE
-	custom_edit_button.visible = theme_id == "custom"
-	custom_edit_button.pressed.connect(_open_custom_popup)
-	h.add_child(custom_edit_button)
-	var sep := VSeparator.new()
-	h.add_child(sep)
 	for item in FILE_BUTTONS:
 		var b := icon_button(item[0], item[1], item[2])
 		b.pressed.connect(Callable(self, item[3]))
 		file_buttons[item[0]] = b
 		h.add_child(b)
+	h.add_child(VSeparator.new())
+	var help_b := icon_button("keyboard", "F1", "Keyboard controls (F1)")
+	help_b.name = "HeaderHelp"
+	help_b.pressed.connect(open_controls)
+	h.add_child(help_b)
+	settings_button = icon_button("settings", "\u2699", "Settings: theme, grid, snaps, command line, clock")
+	settings_button.name = "Settings"
+	settings_button.pressed.connect(open_settings)
+	h.add_child(settings_button)
 	return h
+
+
+## Opens the settings popover under the gear (SettingsPanel, when its script is present).
+func open_settings() -> void:
+	const SP := "res://scripts/ui/settings_panel.gd"
+	if settings_panel == null:
+		if not ResourceLoader.exists(SP):
+			_set_status("Settings are not available in this build.")
+			return
+		var scr := load(SP) as GDScript
+		if scr == null or not scr.can_instantiate():
+			_set_status("Settings could not load.")
+			return
+		settings_panel = scr.new() as PopupPanel
+		if settings_panel == null:
+			return
+		settings_panel.call("setup", self)
+	if settings_panel.get_parent() == null:
+		add_child(settings_panel)
+	if settings_panel.has_method("refresh"):
+		settings_panel.call("refresh")
+	var r := Rect2(settings_button.get_screen_position(), settings_button.size)
+	if settings_panel.has_method("open_at"):
+		settings_panel.call("open_at", r)
+	else:
+		settings_panel.popup(Rect2i(Vector2i(r.position) + Vector2i(-300, int(r.size.y) + 4), Vector2i.ZERO))
 
 
 ## Small square icon button (text fallback when the icon file is missing).
@@ -762,7 +856,7 @@ func _do_rebuild_layers() -> void:
 		name_b.clip_text = true
 		name_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_b.tooltip_text = "Make current: new shapes go on this layer"
-		name_b.pressed.connect(func() -> void: pr.current_layer = i)
+		name_b.pressed.connect(func() -> void: pr.current_layer = i; _refresh_layer_label())
 		r1.add_child(name_b)
 		var cp := ColorPickerButton.new()
 		cp.custom_minimum_size = Vector2(30, 0)
@@ -802,6 +896,7 @@ func _do_rebuild_layers() -> void:
 		box.add_child(r2)
 		layers_box.add_child(box)
 		_no_focus(box)
+	_refresh_layer_label()
 
 
 func _layer_toggle(text: String, tip: String, on: bool, cb: Callable) -> Button:
@@ -884,6 +979,16 @@ func _on_cursor_moved(p: Vector2, from_pt: Variant) -> void:
 		var ang := fposmod(rad_to_deg(d.angle()), 360.0)
 		t += "  L %.3f  \u2220 %d\u00b0" % [d.length(), int(round(ang)) % 360]
 	cursor_label.text = t
+	# Grow-only width while the shape of the text stays the same, so the cluster does not jitter.
+	var f := cursor_label.get_theme_font("font")
+	if f:
+		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 4.0
+		var same := (from_pt is Vector2) == cursor_label.has_meta("drawing")
+		cursor_label.custom_minimum_size.x = maxf(w, cursor_label.custom_minimum_size.x) if same else w
+		if from_pt is Vector2:
+			cursor_label.set_meta("drawing", true)
+		else:
+			cursor_label.remove_meta("drawing")
 
 
 func _on_option_changed(key: String, value: float) -> void:
@@ -907,7 +1012,7 @@ func _on_tool_changed(t: String) -> void:
 		opt_rows[k].visible = k == t
 
 
-# ---------- status bar ----------
+# ---------- status cluster (bottom-right of the canvas) ----------
 
 func _sb_toggle(row: HBoxContainer, key: String, text: String, tip: String, on: bool, cb: Callable) -> Button:
 	var b := Button.new()
@@ -916,7 +1021,7 @@ func _sb_toggle(row: HBoxContainer, key: String, text: String, tip: String, on: 
 	b.button_pressed = on
 	b.tooltip_text = tip
 	b.focus_mode = Control.FOCUS_NONE
-	b.theme_type_variation = "StatusToggle"
+	b.theme_type_variation = "HudToggle"
 	b.toggled.connect(cb)
 	sb_buttons[key] = b
 	row.add_child(b)
@@ -928,40 +1033,46 @@ func _sb_arrow(row: HBoxContainer, tip: String) -> PopupMenu:
 	m.text = "▾"
 	m.tooltip_text = tip
 	m.flat = false
-	m.theme_type_variation = "StatusToggle"
+	m.focus_mode = Control.FOCUS_NONE
+	m.theme_type_variation = "HudToggle"
+	m.add_theme_constant_override("h_separation", 0)
 	row.add_child(m)
 	var pm := m.get_popup()
 	pm.hide_on_checkable_item_selection = false
 	return pm
 
 
+func _hud_label(tip: String, min_w := 0.0) -> Label:
+	var l := Label.new()
+	l.theme_type_variation = "DimLabel"
+	l.add_theme_font_size_override("font_size", 12)
+	l.tooltip_text = tip
+	l.mouse_filter = Control.MOUSE_FILTER_PASS
+	l.custom_minimum_size.x = min_w
+	return l
+
+
+func _hud_sep() -> Control:
+	var s := VSeparator.new()
+	s.add_theme_constant_override("separation", 6)
+	s.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return s
+
+
+## The old status bar, now a translucent pill over the canvas: coordinates, toggles, layer, clock.
 func _status_bar() -> Control:
 	var panel := PanelContainer.new()
-	panel.theme_type_variation = "StatusPanel"
-	var outer := HBoxContainer.new()
-	outer.add_theme_constant_override("separation", 10)
-	panel.add_child(outer)
-	# The status text gets all the width the compact right-hand group leaves; the full
-	# text is also in its tooltip and in the command line history.
-	status = Label.new()
-	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	status.clip_text = true
-	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	status.mouse_filter = Control.MOUSE_FILTER_PASS
-	status.add_theme_font_size_override("font_size", maxi(13, font_size - 1))
-	outer.add_child(status)
-	cursor_label = Label.new()
-	cursor_label.theme_type_variation = "DimLabel"
-	cursor_label.add_theme_font_size_override("font_size", 13 if font_size < 18 else 17)
-	cursor_label.custom_minimum_size.x = 200
-	cursor_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	cursor_label.tooltip_text = "Cursor position in inches (L and angle from the last point while drawing)"
-	cursor_label.mouse_filter = Control.MOUSE_FILTER_PASS
-	cursor_label.text = "X 0.000  Y 0.000"
-	outer.add_child(cursor_label)
+	panel.name = "StatusCluster"
+	panel.theme_type_variation = "HudPanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	status_cluster = panel
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 2)
-	outer.add_child(row)
+	row.add_theme_constant_override("separation", 1)
+	panel.add_child(row)
+	cursor_label = _hud_label("Cursor position in inches (L and angle from the last point while drawing)", 0.0)
+	cursor_label.text = "X 0.000  Y 0.000"
+	row.add_child(cursor_label)
+	row.add_child(_hud_sep())
 
 	_sb_toggle(row, "grid", "GRID", "Grid display (F7, G cycles style)", true, func(on: bool) -> void: _set_grid(last_grid if on else "off"))
 	grid_menu = _sb_arrow(row, "Grid style and step")
@@ -996,22 +1107,13 @@ func _status_bar() -> Control:
 	_sb_toggle(row, "hud", "HUD", "Cursor readout that follows the pointer (F12)", canvas.show_hud, func(on: bool) -> void: canvas.set_hud(on))
 	_sb_toggle(row, "fill", "FILL", "Tint detected glass pieces (F6)", canvas.show_pieces, func(on: bool) -> void: canvas.show_pieces = on; canvas.queue_redraw())
 	_sb_toggle(row, "cmd", "CMD", "Command line (Ctrl+9)", cmdline_on, func(on: bool) -> void: _set_cmdline(on))
-	var help := Button.new()
-	help.name = "Help"
-	help.icon = Ribbon.icon("help")
-	help.text = "" if help.icon else " ? "
-	help.add_theme_constant_override("icon_max_width", 16)
-	help.tooltip_text = "All controls and hotkeys (F1)"
-	help.focus_mode = Control.FOCUS_NONE
-	help.theme_type_variation = "StatusToggle"
-	help.pressed.connect(func() -> void: controls_dialog.popup_centered())
-	row.add_child(help)
-	clock_label = Label.new()
-	clock_label.theme_type_variation = "DimLabel"
-	clock_label.custom_minimum_size.x = 62
-	clock_label.add_theme_font_size_override("font_size", 13 if font_size < 18 else 17)
+	row.add_child(_hud_sep())
+	layer_label = _hud_label("Current layer (new shapes go here). LA name switches layers.")
+	layer_label.clip_text = true
+	layer_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(layer_label)
+	clock_label = _hud_label("Local time")
 	clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	clock_label.tooltip_text = "Local time"
 	clock_label.visible = _load_setting("show_clock", "true") == "true"
 	row.add_child(clock_label)
 	_update_clock()
@@ -1024,18 +1126,64 @@ func _status_bar() -> Control:
 	return panel
 
 
+## Places the overlay pieces along the canvas edges, never over its middle.
+func _layout_hud() -> void:
+	if hud_layer == null:
+		return
+	var area := hud_layer.size
+	var m := 8.0
+	var cs := status_cluster.get_combined_minimum_size()
+	status_cluster.size = cs
+	var row_h := cmd_panel.get_combined_minimum_size().y
+	var cmd_w := area.x - cs.x - 3.0 * m
+	# Narrow canvas: the cluster steps up one row and the command row takes the full width.
+	var stacked := cmd_box.visible and cmd_w < 320.0
+	if stacked:
+		cmd_w = area.x - 2.0 * m
+	cmd_w = minf(cmd_w, 900.0)
+	status_cluster.position = Vector2(area.x - cs.x - m, area.y - cs.y - m - ((row_h + 4.0) if stacked else 0.0))
+	var bs := cmd_box.get_combined_minimum_size()
+	cmd_box.size = Vector2(maxf(cmd_w, 120.0), bs.y)
+	cmd_box.position = Vector2(m, area.y - bs.y - m)
+	status_float.position = Vector2(m + 2.0, m)
+	status_float.size = Vector2(maxf(40.0, area.x * 0.6), 18.0)
+	if cmd_prompt_label:
+		_cmd_refresh()
+	if cmd_expanded:
+		_fit_history.call_deferred()
+
+
+func _refresh_layer_label() -> void:
+	if layer_label == null or canvas == null:
+		return
+	var pr := canvas.project
+	if pr.layers.is_empty():
+		layer_label.text = ""
+		return
+	var n := String(pr.layers[clampi(pr.current_layer, 0, pr.layers.size() - 1)].name)
+	layer_label.text = n
+	layer_label.custom_minimum_size.x = minf(110.0, layer_label.get_theme_font("font").get_string_size(n, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 6.0) if layer_label.get_theme_font("font") else 80.0
+	layer_label.tooltip_text = "Current layer: %s (new shapes go here). LA name switches layers." % n
+
+
 static func clock_text(t: Dictionary) -> String:
 	var h := int(t["hour"])
 	return "%d:%02d %s" % [12 if h % 12 == 0 else h % 12, int(t["minute"]), "AM" if h < 12 else "PM"]
 
 
 func _update_clock() -> void:
-	clock_label.text = clock_text(Time.get_time_dict_from_system())
+	var t := Time.get_time_dict_from_system()
+	clock_label.text = "%d:%02d" % [int(t["hour"]), int(t["minute"])] if clock_24h else clock_text(t)
+
+
+## Public: show or hide the clock in the canvas status cluster (saved).
+func set_clock(on: bool) -> void:
+	clock_label.visible = on
+	_save_setting("show_clock", "true" if on else "false")
 
 
 func set_clock_visible(on: bool) -> void:
-	clock_label.visible = on
-	_save_setting("show_clock", "true" if on else "false")
+	set_clock(on)
 
 
 ## Called by the ribbon for tool buttons.
@@ -1049,7 +1197,7 @@ func on_ribbon_minimized(on: bool) -> void:
 
 
 func ribbon_note(text: String) -> void:
-	status.text = text
+	_set_status(text)
 	_cmd_log(text)
 
 
@@ -1097,6 +1245,62 @@ func _sync_status_bar() -> void:
 			grid_menu.set_item_checked(i, DesignCanvas.GRID_MODES[id] == last_grid)
 	for i in osnap_menu.item_count:
 		osnap_menu.set_item_checked(i, canvas.snaps[DesignCanvas.SNAP_KINDS.filter(func(k: String) -> bool: return k != "grid")[i]])
+
+
+# ---------- F1 controls overlay ----------
+
+## Public: F1 / help icon. Dims and blurs the app, then pops in the keyboard graphic.
+func open_controls() -> void:
+	if kb_overlay.visible and not kb_overlay.closing:
+		return
+	kb_overlay.open()
+	_fade_backdrop(1.0, 0.18)
+
+
+## Full-window blur + darken behind the overlay (screen texture, works on GL Compatibility too).
+func _make_backdrop() -> ColorRect:
+	var r := ColorRect.new()
+	r.name = "BlurBackdrop"
+	r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.visible = false
+	const SH := "res://scripts/ui/blur_backdrop.gdshader"
+	if ResourceLoader.exists(SH):
+		var mat := ShaderMaterial.new()
+		mat.shader = load(SH)
+		r.material = mat
+		r.color = Color.WHITE
+	else:
+		r.color = Color(0, 0, 0, 0.0)
+	return r
+
+
+func set_backdrop_amount(a: float) -> void:
+	backdrop_amount = a
+	var mat := blur_backdrop.material as ShaderMaterial
+	if mat:
+		mat.set_shader_parameter("amount", a)
+		mat.set_shader_parameter("tint", Color(INK, 1.0))
+	else:
+		blur_backdrop.color = Color(0, 0, 0, 0.55 * a)
+
+
+func close_controls() -> void:
+	kb_overlay.close()
+
+
+func _on_controls_closed() -> void:
+	_fade_backdrop(0.0, 0.12)
+
+
+func _fade_backdrop(to: float, secs: float) -> void:
+	if _blur_tween:
+		_blur_tween.kill()
+	blur_backdrop.visible = true
+	_blur_tween = create_tween()
+	_blur_tween.tween_method(set_backdrop_amount, backdrop_amount, to, secs).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	if to <= 0.0:
+		_blur_tween.tween_callback(func() -> void: blur_backdrop.visible = false)
 
 
 # ---------- hotkeys ----------
@@ -1164,7 +1368,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_F3: canvas.snap_enabled = not canvas.snap_enabled; _sync_status_bar()
 			KEY_F12: canvas.set_hud(not canvas.show_hud); _sync_status_bar()
 			KEY_F6: canvas.show_pieces = not canvas.show_pieces; canvas.queue_redraw(); _sync_status_bar()
-			KEY_F1: controls_dialog.popup_centered()
+			KEY_F1: open_controls()
+			KEY_F2: toggle_cmd_history()
 			KEY_X:
 				canvas.show_axes = not canvas.show_axes
 				canvas.queue_redraw()
@@ -1181,39 +1386,118 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 # ---------- command line ----------
 
+## Command line: one translucent text row over the bottom-left of the canvas. The chevron (or F2)
+## opens the history above it. When idle the row shows the last result or a hint, dimmed.
 func _cmd_panel() -> Control:
+	cmd_box = VBoxContainer.new()
+	cmd_box.name = "CommandLine"
+	cmd_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cmd_box.add_theme_constant_override("separation", 3)
+	cmd_hist_panel = PanelContainer.new()
+	cmd_hist_panel.name = "CommandHistory"
+	cmd_hist_panel.theme_type_variation = "HudPanel"
+	cmd_hist_panel.visible = false
+	cmd_hist_text = RichTextLabel.new()
+	cmd_hist_text.bbcode_enabled = false
+	cmd_hist_text.scroll_following = true
+	cmd_hist_text.selection_enabled = true
+	cmd_hist_text.focus_mode = Control.FOCUS_NONE
+	cmd_hist_text.add_theme_font_size_override("normal_font_size", 13)
+	cmd_hist_text.add_theme_constant_override("line_separation", 1)
+	cmd_hist_panel.add_child(cmd_hist_text)
+	cmd_box.add_child(cmd_hist_panel)
 	var panel := PanelContainer.new()
-	panel.theme_type_variation = "CmdPanel"
+	panel.name = "CommandRow"
+	panel.theme_type_variation = "HudPanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	cmd_panel = panel
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 0)
-	panel.add_child(col)
-	for i in 3:
-		var l := Label.new()
-		l.theme_type_variation = "DimLabel"
-		l.clip_text = true
-		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		l.add_theme_font_size_override("font_size", 13 if font_size < 18 else 16)
-		l.add_theme_constant_override("line_spacing", 0)
-		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		col.add_child(l)
-		cmd_hist_labels.append(l)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	col.add_child(row)
+	row.add_theme_constant_override("separation", 6)
+	panel.add_child(row)
+	cmd_expand_button = Button.new()
+	cmd_expand_button.name = "HistoryToggle"
+	cmd_expand_button.theme_type_variation = "HudToggle"
+	cmd_expand_button.toggle_mode = true
+	cmd_expand_button.focus_mode = Control.FOCUS_NONE
+	cmd_expand_button.text = "\u25b4"
+	cmd_expand_button.tooltip_text = "Show command history (F2)"
+	cmd_expand_button.toggled.connect(func(on: bool) -> void: set_cmd_history(on))
+	row.add_child(cmd_expand_button)
 	cmd_prompt_label = Label.new()
 	cmd_prompt_label.clip_text = true
 	cmd_prompt_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	cmd_prompt_label.add_theme_font_size_override("font_size", 13)
+	cmd_prompt_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(cmd_prompt_label)
 	cmd_input_label = Label.new()
-	cmd_input_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cmd_input_label.clip_text = true
-	cmd_input_label.custom_minimum_size.x = 40
+	cmd_input_label.add_theme_font_size_override("font_size", 13)
+	cmd_input_label.custom_minimum_size.x = 16
 	row.add_child(cmd_input_label)
-	panel.visible = cmdline_on
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Last result / hint, dim, takes the rest of the row. Also the old status bar text.
+	status = Label.new()
+	status.name = "CommandInfo"
+	status.theme_type_variation = "DimLabel"
+	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status.clip_text = true
+	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status.mouse_filter = Control.MOUSE_FILTER_PASS
+	status.add_theme_font_size_override("font_size", 12)
+	row.add_child(status)
+	cmd_hint_label = Label.new()
+	cmd_hint_label.text = CMD_HINT
+	cmd_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cmd_hint_label.clip_text = true
+	cmd_hint_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	cmd_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cmd_hint_label.add_theme_font_size_override("font_size", 12)
+	row.add_child(cmd_hint_label)
+	# Keeps the caret row from collapsing when neither info label shows.
+	var filler := Control.new()
+	filler.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	filler.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(filler)
+	cmd_box.add_child(panel)
+	cmd_box.visible = cmdline_on
 	_cmd_refresh()
-	return panel
+	return cmd_box
+
+
+## Public: show or hide the command history above the command row (F2 toggles).
+func set_cmd_history(on: bool) -> void:
+	cmd_expanded = on and cmdline_on
+	if cmd_hist_panel:
+		cmd_hist_panel.visible = cmd_expanded
+		if cmd_expanded:
+			_fit_history.call_deferred()
+		cmd_expand_button.set_pressed_no_signal(cmd_expanded)
+		cmd_expand_button.text = "\u25be" if cmd_expanded else "\u25b4"
+		cmd_expand_button.tooltip_text = ("Hide" if cmd_expanded else "Show") + " command history (F2)"
+	_cmd_refresh()
+
+
+func toggle_cmd_history() -> void:
+	if not cmdline_on:
+		_set_cmdline(true)
+		set_cmd_history(true)
+		return
+	set_cmd_history(not cmd_expanded)
+
+
+## History height: its wrapped text, up to CMD_HIST_LINES rows; it scrolls past that.
+func _fit_history() -> void:
+	var f0 := cmd_hist_text.get_theme_font("normal_font")
+	var lh := (f0.get_height(13) if f0 else 16.0) + 1.0
+	var h := float(cmd_hist_text.get_content_height())
+	cmd_hist_text.custom_minimum_size.y = clampf(h if h > 0.0 else lh, lh, lh * CMD_HIST_LINES) + 2.0
+	cmd_hist_text.scroll_to_line(cmd_hist_text.get_line_count() - 1)
+
+
+## Status text: shown dim in the command row, or top-left over the canvas when the command line is off.
+func _set_status(t: String) -> void:
+	status.text = t
+	status.tooltip_text = t
+	_cmd_refresh()
 
 
 func _cmd_log(line: String) -> void:
@@ -1228,49 +1512,57 @@ func _cmd_log(line: String) -> void:
 func _cmd_refresh() -> void:
 	if cmd_input_label == null:
 		return
-	var n := cmd_history.size()
-	# The prompt already shows the newest tool message; don't repeat it just above.
-	if n > 0 and cmd_history[n - 1] == cmd_prompt:
-		n -= 1
-	for i in 3:
-		var j := n - 3 + i
-		cmd_hist_labels[i].text = cmd_history[j] if j >= 0 else ""
-		cmd_hist_labels[i].visible = j >= 0
-	if n == 0:
-		# No history yet: one dim hint line instead of blank rows.
-		cmd_hist_labels[2].visible = true
-		cmd_hist_labels[2].text = "Type a command (LINE, CIRCLE, TRIM, LAYER ...) and press Enter. F1 lists them all."
+	if cmd_hist_text and cmd_expanded:
+		var lines := cmd_history if not cmd_history.is_empty() else [CMD_HINT]
+		var txt := "\n".join(lines)
+		if cmd_hist_text.text != txt:
+			cmd_hist_text.text = txt
+			_fit_history.call_deferred()
 	cmd_prompt_label.text = cmd_prompt
 	var accent_ok := absf(ACCENT.get_luminance() - STATUS_COLOR.get_luminance()) > 0.3
 	cmd_prompt_label.add_theme_color_override("font_color", ACCENT if accent_ok else TEXT)
+	cmd_hint_label.add_theme_color_override("font_color", Color(TEXT_DIM, 0.75))
 	var f := cmd_prompt_label.get_theme_font("font")
-	var fs := cmd_prompt_label.get_theme_font_size("font_size")
-	var want := f.get_string_size(cmd_prompt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 6.0 if f else 120.0
-	var cap := cmd_panel.size.x * 0.65 if cmd_panel and cmd_panel.size.x > 0.0 else 520.0
+	var want := f.get_string_size(cmd_prompt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 4.0 if f else 120.0
+	var cap := cmd_panel.size.x * 0.7 if cmd_panel.size.x > 0.0 else 520.0
 	cmd_prompt_label.custom_minimum_size.x = minf(want, cap)
 	cmd_prompt_label.tooltip_text = cmd_prompt
 	cmd_input_label.text = cmd_buf + "\u2588"
+	if f:
+		cmd_input_label.custom_minimum_size.x = minf(f.get_string_size(cmd_input_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 2.0, 320.0)
+	# Idle info: the last result unless the prompt already says it, else a hint.
+	var dup := status.text == "" or status.text == cmd_prompt or (canvas != null and canvas.tool == "select" and status.text == canvas._tool_hint())
+	status.visible = not dup
+	cmd_hint_label.visible = dup and cmd_buf == "" and (canvas == null or canvas.tool == "select")
+	if status_float:
+		status_float.text = status.text
+		status_float.visible = not cmdline_on and status.text != ""
 
 
 func _on_status(t: String) -> void:
-	status.text = t
-	status.tooltip_text = t
 	cmd_prompt = "Command:" if canvas.tool == "select" else t
 	if t != "" and not (canvas.tool == "select" and t == canvas._tool_hint()):
 		_cmd_log(t)
-	_cmd_refresh()
+	_set_status(t)
+
+
+## Public: turn the command line row on or off (Ctrl+9, CMD toggle). Saved.
+func set_cmdline(on: bool) -> void:
+	_set_cmdline(on)
 
 
 func _set_cmdline(on: bool) -> void:
 	cmdline_on = on
-	if cmd_panel:
-		cmd_panel.visible = on
+	if cmd_box:
+		cmd_box.visible = on
 	if not on:
 		cmd_buf = ""
 		canvas.set_input_buffer("")
+		set_cmd_history(false)
 	_save_setting("cmdline", "true" if on else "false")
 	_sync_status_bar()
 	_cmd_refresh()
+	_layout_hud()
 
 
 ## Text that looks like a point or number (not a command) while a drawing tool runs.
@@ -1383,7 +1675,7 @@ func run_command(text: String) -> bool:
 				else:
 					canvas.set_current_layer(li)
 					_cmd_log("Current layer: %s" % canvas.project.layers[li].name)
-		"help": controls_dialog.popup_centered()
+		"help": open_controls()
 		"grid":
 			var on := _cmd_flag(args, canvas.grid_mode != "off")
 			_set_grid(last_grid if on else "off")
@@ -1457,7 +1749,7 @@ func _do_new() -> void:
 	current_path = ""
 	canvas.load_project(ProjectData.new())
 	_sync_fields()
-	status.text = "New panel."
+	_set_status("New panel.")
 
 
 func _on_open() -> void:
@@ -1465,12 +1757,12 @@ func _on_open() -> void:
 	d.file_selected.connect(func(path: String) -> void:
 		var p := ProjectData.load_from(path)
 		if p == null:
-			status.text = "Could not open %s" % path
+			_set_status("Could not open %s" % path)
 		else:
 			current_path = path
 			canvas.load_project(p)
 			_sync_fields()
-			status.text = "Opened %s" % path.get_file()
+			_set_status("Opened %s" % path.get_file())
 		d.queue_free())
 
 
@@ -1497,12 +1789,13 @@ func _on_save_as() -> void:
 
 func _on_export() -> void:
 	show_step(2)
-	status.text = "Print pattern: choose paper, then Export PDF or SVG in the side panel."
+	_set_status("Print pattern: choose paper, then Export PDF or SVG in the side panel.")
 
 
 func _write(path: String) -> void:
 	var err := canvas.project.save_to(path)
-	status.text = "Saved %s" % path.get_file() if err == OK else "Save failed (error %d)" % err
+	_set_status("Saved %s" % path.get_file() if err == OK else "Save failed (error %d)" % err)
+	_cmd_log(status.text)
 
 
 # ---------- steps: glass and pattern ----------
@@ -1677,8 +1970,8 @@ func export_pattern(path: String, fmt: String) -> int:
 				f.close()
 				count += 1
 	if count == 0:
-		status.text = "Export failed: could not write %s" % path
+		_set_status("Export failed: could not write %s" % path)
 	else:
-		status.text = "Saved %d page%s to %s" % [count, "" if count == 1 else "s", path.get_base_dir() if fmt == "svg" and count > 1 else path]
+		_set_status("Saved %d page%s to %s" % [count, "" if count == 1 else "s", path.get_base_dir() if fmt == "svg" and count > 1 else path])
 		_cmd_log(status.text)
 	return count

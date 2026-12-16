@@ -88,15 +88,13 @@ const TABS := [
 			{"id": "glass_library", "name": "Library", "tip": "Open the glass library", "kind": "action", "icon": "bench", "glyph": "▤"},
 		]},
 	]},
-	{"id": "annotate", "name": "Annotate", "panels": [
+	{"id": "more", "name": "More ▾", "panels": [
 		{"id": "annotate", "name": "Annotation (TBD)", "items": [
 			{"id": "text", "name": "Text", "kind": "soon", "glyph": "A"},
 			{"id": "dim", "name": "Dimension", "kind": "soon", "glyph": "↔"},
 			{"id": "leader", "name": "Leader", "kind": "soon", "glyph": "↗"},
 			{"id": "dim_style", "name": "Dim style", "tip": "Dimension style", "kind": "soon", "glyph": "⚙"},
 		]},
-	]},
-	{"id": "viewports", "name": "Viewports", "panels": [
 		{"id": "viewports", "name": "Viewports (TBD)", "items": [
 			{"id": "new_viewport", "name": "Viewport", "tip": "New viewport", "kind": "soon", "icon": "viewport", "glyph": "◫"},
 			{"id": "layout_tabs", "name": "Layouts", "tip": "Layout tabs", "kind": "soon", "glyph": "▭"},
@@ -141,6 +139,7 @@ var cust_box: VBoxContainer
 var top_holder: Control
 var left_holder: Control
 var float_layer: Control
+var _toggle_btns: Array[Button] = []  ## on/off view toggles (blue status style, not the tool accent)
 var _group := ButtonGroup.new()
 var _tab_group := ButtonGroup.new()
 
@@ -239,6 +238,7 @@ func setup(p_host: Control, p_top: Control, p_left: Control, p_float: Control) -
 	mouse_entered.connect(_on_mouse_entered)
 	canvas.layer_list_changed.connect(refresh_layers)
 	apply_layout()
+	_style_toggles()
 	var d: String = host._load_setting("ribbon_dock", "top") if ENABLE_CUSTOMIZE else "top"
 	set_dock(d if DOCKS.has(d) else "top", false)
 	for gid in group_variant:
@@ -274,7 +274,7 @@ func _build() -> void:
 		b.button_group = _tab_group
 		b.focus_mode = Control.FOCUS_NONE
 		b.button_pressed = t["id"] == cur_tab
-		b.tooltip_text = t["name"] + (" (coming later)" if t["id"] in ["annotate", "viewports"] else "")
+		b.tooltip_text = t["name"] + (" (annotation and viewports, coming later)" if t["id"] == "more" else "")
 		var tid: String = t["id"]
 		b.pressed.connect(func() -> void: _pick_tab(tid))
 		b.mouse_entered.connect(_on_mouse_entered)
@@ -332,6 +332,28 @@ func _build() -> void:
 	variant_menu.add_theme_constant_override("icon_max_width", 20)
 	variant_menu.id_pressed.connect(func(i: int) -> void: _on_variant_picked(i))
 	add_child(variant_menu)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED:
+		_style_toggles.call_deferred()
+
+
+## View toggles use the status "on" blue (SB_ON), so a lit toggle never looks like the
+## active (accent filled) tool.
+func _style_toggles() -> void:
+	if host == null or not host.has_method("_box") or host.get("SB_ON") == null:
+		return
+	var on: Color = host.get("SB_ON")
+	var ink: Color = host.get("INK") if host.get("INK") != null else Color.BLACK
+	var txt := Color("0e1117") if on.get_luminance() > 0.45 else Color("f4f6fa")
+	for b in _toggle_btns:
+		b.add_theme_stylebox_override("pressed", host._box(on, ink, 2, 0, 2))
+		b.add_theme_stylebox_override("hover_pressed", host._box(on.lightened(0.15), ink, 2, 0, 2))
+		b.add_theme_color_override("font_pressed_color", txt)
+		b.add_theme_color_override("font_hover_pressed_color", txt)
+		b.add_theme_color_override("icon_pressed_color", txt)
+		b.add_theme_color_override("icon_hover_pressed_color", txt)
 
 
 func _vsep() -> VSeparator:
@@ -404,6 +426,7 @@ func _build_item(it: Dictionary) -> Control:
 	_set_face(b, it.get("icon", id), it.get("glyph", "?"))
 	match kind:
 		"layer_toggle":
+			_toggle_btns.append(b)
 			b.toggle_mode = true
 			b.button_pressed = true
 			b.toggled.connect(func(_on: bool) -> void: host.ribbon_action(id))
@@ -416,6 +439,7 @@ func _build_item(it: Dictionary) -> Control:
 			else:
 				b.pressed.connect(func() -> void: host.ribbon_tool(id))
 		"view":
+			_toggle_btns.append(b)
 			b.toggle_mode = true
 			b.toggled.connect(func(_on: bool) -> void: host.ribbon_action(id))
 		"action":
@@ -487,12 +511,15 @@ func open_variants(gid: String) -> PopupMenu:
 		var label: String = vd["name"]
 		if vd.get("key", "") != "":
 			label += "   (%s)" % vd["key"]
+		var cur: bool = vd["id"] == group_variant.get(gid, "")
+		if cur:
+			label = "✓ " + label  # current variant: check mark (no radio squares)
 		var tex := icon(vd["icon"])
 		if tex:
-			variant_menu.add_icon_radio_check_item(tex, label, i)
+			variant_menu.add_icon_item(tex, label, i)
 		else:
-			variant_menu.add_radio_check_item("%s  %s" % [vd.get("glyph", ""), label], i)
-		variant_menu.set_item_checked(variant_menu.get_item_index(i), vd["id"] == group_variant.get(gid, ""))
+			variant_menu.add_item("%s  %s" % [vd.get("glyph", ""), label], i)
+		variant_menu.set_item_metadata(variant_menu.get_item_index(i), cur)
 	var b: Control = item_buttons[gid]
 	if b.is_inside_tree():
 		variant_menu.position = Vector2i(b.get_screen_position() + Vector2(0, b.size.y + 2))

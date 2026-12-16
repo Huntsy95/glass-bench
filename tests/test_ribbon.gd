@@ -133,7 +133,7 @@ func _run(m: Node) -> void:
 	check((m.file_buttons["new_file"] as Button).tooltip_text.contains("Ctrl+N"), "new tooltip has hotkey")
 	check(m.get("font_option") == null and not "FONTS" in m, "font dropdown gone")
 	check(m.theme.default_font != null and m.theme.default_font.resource_path.ends_with("SpaceGrotesk.ttf"), "Space Grotesk is the UI font")
-	check(m.step_buttons[0].get_parent().get_parent() == m.theme_option.get_parent(), "steps share the header row")
+	check(m.step_buttons[0].get_parent().get_parent() == m.settings_button.get_parent(), "steps share the header row (with the settings gear)")
 
 	check(m.clock_label != null and m.clock_label.text != "", "clock label exists")
 	var re := RegEx.create_from_string("^\\d{1,2}:\\d{2} (AM|PM)$")

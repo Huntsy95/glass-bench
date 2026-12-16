@@ -62,7 +62,8 @@ func _test_trim() -> void:
 func _test_mirror() -> void:
 	var c := _canvas()
 	c.set_tool("mirror")
-	check(c.tool == "select", "mirror without selection returns to select")
+	check(c.tool == "mirror" and c.selecting_objects, "mirror without selection enters the select-objects sub-step")
+	c.set_tool("select")
 	c.project.shapes.append({"type": "line", "a": Vector2(1, 1), "b": Vector2(2, 1)})
 	c.selection = [0]
 	c.set_tool("mirror")

@@ -13,6 +13,64 @@ var used_box: VBoxContainer
 var current_label: Label
 var _tiles := {}  ## glass id -> PanelContainer
 var _filters: Array[String] = []  ## "" = all, "type:x", "maker:y"
+var scroll: ScrollContainer
+
+
+## Glass-like tile swatch: base color, diagonal sheen and a texture hint chosen the same
+## way the canvas picks fills (seedy: dots; ripple family: wavy lines; streaky/wispy: streaks).
+class Swatch extends Control:
+	var color := Color.GRAY
+	var texture_name := "smooth"
+	var type_name := ""
+	var opacity := "opaque"
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		var alpha := 0.55 if opacity == "clear" else (0.8 if opacity == "semi" else 1.0)
+		draw_rect(r, Color(0.96, 0.96, 0.94))
+		draw_rect(r, Color(color, alpha))
+		var dark := Color(0, 0, 0, 0.22)
+		var light := Color(1, 1, 1, 0.45)
+		if texture_name == "seedy":
+			for i in 14:
+				var p := Vector2(fposmod(i * 0.381966, 1.0) * r.size.x, fposmod(i * 0.7548 + 0.2, 1.0) * r.size.y)
+				draw_circle(p, 1.6, light)
+				draw_arc(p, 1.7, 0.0, TAU, 8, dark, 1.0)
+		elif texture_name in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip"]:
+			for k in 4:
+				var y0 := r.size.y * (k + 0.5) / 4.0
+				var pts := PackedVector2Array()
+				for s in 17:
+					var x := r.size.x * s / 16.0
+					pts.append(Vector2(x, y0 + sin(x * 0.45 + k) * 2.2))
+				draw_polyline(pts, light if k % 2 == 0 else dark, 1.2)
+		elif type_name in ["streaky", "wispy"]:
+			for k in 6:
+				var x0 := r.size.x * (k + 0.3) / 6.0
+				draw_line(Vector2(x0, 0), Vector2(x0 + r.size.x * 0.25, r.size.y), light if k % 2 == 0 else dark, 2.0 if k % 3 == 0 else 1.0)
+		# Diagonal sheen across the upper-left half.
+		draw_colored_polygon(PackedVector2Array([Vector2(0, 0), Vector2(r.size.x * 0.55, 0), Vector2(0, r.size.y * 0.9)]), Color(1, 1, 1, 0.22))
+		draw_line(Vector2(r.size.x * 0.62, 0), Vector2(r.size.x * 0.12, r.size.y), Color(1, 1, 1, 0.35), 1.5)
+		draw_rect(r, Color(0, 0, 0, 0.4), false, 1.0)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_ENTER_TREE:
+		var vp := get_viewport()
+		if vp and not vp.size_changed.is_connected(_fit_scroll):
+			vp.size_changed.connect(_fit_scroll)
+		_fit_scroll.call_deferred()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
+		_fit_scroll.call_deferred()
+
+
+## The tile list takes the window height left over by the search rows and the usage list
+## (the side panel scrolls, so EXPAND_FILL alone would leave it at its minimum).
+func _fit_scroll() -> void:
+	if scroll == null or not is_inside_tree():
+		return
+	var h := get_viewport().get_visible_rect().size.y
+	scroll.custom_minimum_size.y = clampf(h - 430.0, 180.0, 900.0)
 
 
 func setup(p_canvas: Node, p_library: Array) -> void:
@@ -47,9 +105,10 @@ func setup(p_canvas: Node, p_library: Array) -> void:
 	current_label = Label.new()
 	current_label.theme_type_variation = "DimLabel"
 	add_child(current_label)
-	var scroll := ScrollContainer.new()
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(0, 200)
+	scroll.custom_minimum_size = Vector2(0, 160)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
 	grid = GridContainer.new()
@@ -85,9 +144,13 @@ func _make_tile(g: Dictionary) -> Control:
 	var box := VBoxContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_PASS
 	tile.add_child(box)
-	var sw := ColorRect.new()
+	var sw := Swatch.new()
+	sw.name = "Swatch"
 	sw.color = Color.from_string(str(g.color), Color.GRAY)
-	sw.custom_minimum_size = Vector2(0, 26)
+	sw.texture_name = str(g.get("texture", "smooth"))
+	sw.type_name = str(g.get("type", ""))
+	sw.opacity = str(g.get("opacity", "opaque"))
+	sw.custom_minimum_size = Vector2(0, 34)
 	sw.mouse_filter = Control.MOUSE_FILTER_PASS
 	box.add_child(sw)
 	var n := Label.new()

@@ -21,6 +21,7 @@ const Trim := preload("res://scripts/modify/trim.gd")
 const Transform := preload("res://scripts/modify/transform.gd")
 const Pieces := preload("res://scripts/pieces.gd")
 const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset", "scale", "fillet", "chamfer", "path_array"]
+const PatternExport := preload("res://scripts/export/pattern_export.gd")
 const Fillet := preload("res://scripts/modify/fillet.gd")
 const Coord := preload("res://scripts/coord_input.gd")
 const Measure := preload("res://scripts/measure.gd")
@@ -77,6 +78,9 @@ var zoom := 1.0
 var pan := Vector2(120, 60)
 var selection: Array[int] = []
 var ortho := false
+var selecting_objects := false  ## selection tool picked with nothing selected: "select objects" sub-step
+var show_numbers := false  ## overlay the export's reading-order piece numbers
+var _number_labels: Array = []  ## cached per refresh_pieces: {text, at (inches)}
 var show_pieces := true
 var array_cols := 3
 var array_rows := 1
@@ -259,6 +263,22 @@ func refresh_pieces() -> void:
 		var poly: PackedVector2Array = pc.poly
 		_piece_tris.append(Geometry2D.triangulate_polygon(poly) if poly.size() >= 3 else PackedInt32Array())
 	_rebuild_glass_fx()
+	_rebuild_numbers()
+	queue_redraw()
+
+
+## Same numbering as the pattern export (reading order), cached for the overlay.
+func _rebuild_numbers() -> void:
+	_number_labels = []
+	if pieces.is_empty():
+		return
+	var info: Dictionary = PatternExport.piece_info(pieces)
+	for i in pieces.size():
+		_number_labels.append({"text": str(info.number[i]), "at": info.points[i]})
+
+
+func set_show_numbers(on: bool) -> void:
+	show_numbers = on
 	queue_redraw()
 
 
@@ -490,9 +510,9 @@ func set_tool(t: String) -> void:
 	_mod_shape = -1
 	_ttr.clear()
 	var msg := ""
+	selecting_objects = false
 	if t in SELECTION_TOOLS and selection.is_empty():
-		msg = "Select shapes first, then pick %s again." % t.capitalize()
-		tool = "select"
+		selecting_objects = true  # AutoCAD style: pick objects, then Enter / Space / right-click
 	elif t != "select" and t not in SELECTION_TOOLS:
 		selection.clear()
 	extend_mode = want_extend and tool == "trim"
@@ -575,6 +595,7 @@ func _restore(d: Dictionary) -> void:
 
 
 func _reset_interaction() -> void:
+	selecting_objects = false
 	_mod_shape = -1
 	_hover_shape = -1
 	_clicks.clear()
@@ -877,6 +898,8 @@ func finish_spline() -> bool:
 
 
 func _tool_hint() -> String:
+	if selecting_objects:
+		return "%s: select objects (click or drag a box), then press Enter or Space." % tool.capitalize().replace("_", " ")
 	match tool:
 		"select":
 			return "Glass cutter: click to select, Shift or Ctrl adds. Drag right to window select, left to crossing select."
@@ -950,7 +973,7 @@ func _tool_hint() -> String:
 func _ortho_point(p: Vector2) -> Vector2:
 	if not ortho or _clicks.is_empty():
 		return p
-	var a := _clicks[0] if tool != "line" else _clicks[_clicks.size() - 1]
+	var a := _clicks[_clicks.size() - 1]
 	return Vector2(p.x, a.y) if absf(p.x - a.x) >= absf(p.y - a.y) else Vector2(a.x, p.y)
 
 
@@ -970,6 +993,13 @@ func click_at(p_in: Vector2, shift := false, exact := false) -> void:
 	if tool == "glass":
 		_glass_click(p_in, shift)
 		return
+	if selecting_objects:
+		var hit := pick(p_in)
+		if hit >= 0 and hit not in selection and _editable(hit):
+			selection.append(hit)
+		status_changed.emit("%d selected. Click more, then press Enter or Space." % selection.size())
+		queue_redraw()
+		return
 	if tool in MEASURE_TOOLS:
 		_measure_click(p_in, shift, exact)
 	elif tool in MODIFY_TOOLS:
@@ -978,9 +1008,24 @@ func click_at(p_in: Vector2, shift := false, exact := false) -> void:
 		_ttr_click(p_in)
 	else:
 		var p := p_in if exact else snap(p_in)
-		if tool == "line" and _clicks.size() == 1 and not exact:
+		if not exact:
 			p = _ortho_point(p)
 		_draw_click(p)
+
+
+## Ends the "select objects" sub-step and continues the tool's normal steps.
+## Returns false (and stays in the sub-step) when nothing is selected.
+func confirm_objects() -> bool:
+	if not selecting_objects:
+		return false
+	if selection.is_empty():
+		status_changed.emit("Nothing selected yet. Click a shape, or press Esc to cancel.")
+		return false
+	selecting_objects = false
+	_clicks.clear()
+	status_changed.emit(_tool_hint())
+	queue_redraw()
+	return true
 
 
 ## Glass tool: click assigns current_glass, Shift+click picks the glass of the piece.
@@ -1077,14 +1122,14 @@ func _modify_click(raw: Vector2, shift: bool, exact := false) -> void:
 				_mod_shape = -1
 		"mirror", "rotate", "array":
 			var p := raw if exact else snap(raw)
-			if _clicks.size() == 1 and not exact:
-				p = _ortho_point(p) if tool != "rotate" else p
+			if not exact:
+				p = _ortho_point(p)
 			_clicks.append(p)
 			if _clicks.size() == 2:
 				_finish_two_point(_clicks[0], _clicks[1])
 				_clicks.clear()
 		"scale":
-			_clicks.append(raw if exact else snap(raw))
+			_clicks.append(raw if exact else _ortho_point(snap(raw)))
 			if _clicks.size() == 2:
 				scale_selection(_clicks[0], _clicks[0].distance_to(_clicks[1]))
 				_clicks.clear()
@@ -1169,7 +1214,7 @@ func _finish_two_point(a: Vector2, b: Vector2) -> void:
 ## Ghost of what the current tool would produce at the hover point.
 func _ghost_shapes() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	var h := _ortho_point(_hover) if tool in ["mirror", "array"] else _hover
+	var h := _hover
 	match tool:
 		"mirror":
 			if _clicks.size() == 1 and not _clicks[0].is_equal_approx(h):
@@ -1210,6 +1255,16 @@ func _ghost_shapes() -> Array[Dictionary]:
 
 func _select_press(sp: Vector2, additive: bool) -> void:
 	var p := to_inches(sp)
+	if selecting_objects:  # objects sub-step: clicks only add, drags box-select
+		var sh := pick(p)
+		if sh >= 0:
+			if sh not in selection and _editable(sh):
+				selection.append(sh)
+			status_changed.emit("%d selected. Click more, then press Enter or Space." % selection.size())
+		else:
+			_press = {"mode": "box", "start": sp, "end": sp, "additive": true, "moved": false}
+		queue_redraw()
+		return
 	var h := pick_handle(p)
 	if h.x >= 0:
 		_press = {"mode": "handle", "shape": h.x, "handle": h.y, "start": sp, "orig": project.shapes[h.x].duplicate(true), "moved": false}
@@ -1295,6 +1350,8 @@ func _gui_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_RIGHT:
 				if mb.pressed and tool == "glass":
 					clear_glass(to_inches(mb.position))
+				elif mb.pressed and selecting_objects:
+					confirm_objects()
 				elif mb.pressed and tool == "spline" and _clicks.size() >= 2:
 					finish_spline()
 				elif mb.pressed and tool == "area" and _clicks.size() >= 3:
@@ -1309,11 +1366,11 @@ func _gui_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				if mb.pressed:
 					grab_focus()
-					if tool == "select":
+					if tool == "select" or selecting_objects:
 						_select_press(mb.position, mb.shift_pressed or mb.ctrl_pressed)
 					else:
 						click_at(to_inches(mb.position), mb.shift_pressed)
-				elif tool == "select":
+				elif tool == "select" or selecting_objects:
 					_select_release()
 		accept_event()
 		queue_redraw()
@@ -1341,9 +1398,11 @@ func hover_at(p_in: Vector2) -> void:
 			_apply_cursor()
 	else:
 		_hover = snap(_hover_raw)
-		if tool in PICK_HOVER_TOOLS:
+		if tool in PICK_HOVER_TOOLS or selecting_objects:
 			_hover_shape = pick(_hover_raw)
-		if tool == "line" and _clicks.size() == 1:
+		if not _press.is_empty() and selecting_objects:
+			_select_drag(to_screen(p_in))
+		if tool in DRAW_TOOLS or tool in ["mirror", "rotate", "array", "scale", "dist"]:
 			_hover = _ortho_point(_hover)
 	_hover_piece = Pieces.piece_at(pieces, _hover_raw) if (tool == "select" or tool == "area") and _hover_shape < 0 else -1
 	cursor_moved.emit(_hover, _last_point())
@@ -1407,7 +1466,7 @@ func _draw() -> void:
 				var col: Color = PIECE_PALETTE[i % PIECE_PALETTE.size()]
 				_fill_tris(sp, _piece_tris[i], Color(col, piece_alpha))
 
-	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or tool in PICK_HOVER_TOOLS):
+	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or selecting_objects or tool in PICK_HOVER_TOOLS):
 		_draw_shape(project.shapes[_hover_shape], C_HOVER, maxf(9.0 * line_width, _layer_px(project.shapes[_hover_shape]) + 6.0), true)
 	for i in project.shapes.size():
 		var sh: Dictionary = project.shapes[i]
@@ -1445,8 +1504,23 @@ func _draw() -> void:
 			draw_rect(r, C_GRID_MAJOR, false, 1.5)
 	if show_axes:
 		_draw_axes()
+	if show_numbers:
+		_draw_numbers()
 	_draw_snap_marker()
 	_draw_hud()
+
+
+## Reading-order piece numbers in small ink-outlined labels.
+func _draw_numbers() -> void:
+	if _font == null:
+		return
+	for lb in _number_labels:
+		var t: String = lb.text
+		var c := to_screen(lb.at)
+		var w := _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		var pos := c + Vector2(-w * 0.5, 4.5)
+		draw_string_outline(_font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, C_INK)
+		draw_string(_font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
 
 
 ## Fills a polygon from cached triangle indices (no per-frame triangulation).
@@ -1598,32 +1672,38 @@ func _draw_preview() -> void:
 		draw_circle(to_screen(c), 4.0, C_PREVIEW)
 
 
-## Small glyph per snap type, like CAD object snaps.
+## One AutoCAD-style marker per snap kind: endpoint square, midpoint triangle, center
+## circle, intersection X, tangent circle with a line, grid small plus. Ink outline under
+## the theme snap color keeps it readable on glass fills and the paper alike.
 func _draw_snap_marker() -> void:
+	if _snap_kind == "" or (_snap_kind == "grid" and tool == "select"):
+		if _snap_kind == "" and tool != "select":
+			draw_circle(to_screen(_hover), 3.0, C_INK)
+			draw_circle(to_screen(_hover), 2.0, C_SNAP)
+		return
 	var c := to_screen(_hover)
 	var r := 6.0
-	match _snap_kind:
-		"end":
-			draw_rect(Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), C_SNAP, false, 2.0)
-		"mid":
-			draw_polyline(PackedVector2Array([c + Vector2(0, -r - 1), c + Vector2(r + 1, r), c + Vector2(-r - 1, r), c + Vector2(0, -r - 1)]), C_SNAP, 2.0)
-		"center":
-			draw_arc(c, r, 0.0, TAU, 24, C_SNAP, 2.0)
-			draw_line(c - Vector2(3, 0), c + Vector2(3, 0), C_SNAP, 1.5)
-			draw_line(c - Vector2(0, 3), c + Vector2(0, 3), C_SNAP, 1.5)
-		"intersection":
-			draw_line(c - Vector2(r, r), c + Vector2(r, r), C_SNAP, 2.5)
-			draw_line(c + Vector2(-r, r), c + Vector2(r, -r), C_SNAP, 2.5)
-		"tangent":
-			draw_arc(c, r, 0.0, TAU, 24, C_SNAP, 2.0)
-			draw_line(c + Vector2(-r - 3, -r), c + Vector2(r + 3, -r), C_SNAP, 2.0)
-		"grid":
-			if tool != "select":
-				draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), C_GRID_MAJOR, false, 1.5)
-		_:
-			if tool != "select":
-				draw_circle(c, 2.5, C_GRID_MAJOR)
+	for pass_i in 2:
+		var col := C_INK if pass_i == 0 else C_SNAP
+		var w := 4.5 if pass_i == 0 else 2.0
+		match _snap_kind:
+			"end":
+				draw_rect(Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), col, false, w)
+			"mid":
+				draw_polyline(PackedVector2Array([c + Vector2(0, -r - 1), c + Vector2(r + 1, r), c + Vector2(-r - 1, r), c + Vector2(0, -r - 1)]), col, w)
+			"center":
+				draw_arc(c, r, 0.0, TAU, 24, col, w)
+			"intersection":
+				draw_line(c - Vector2(r, r), c + Vector2(r, r), col, w)
+				draw_line(c + Vector2(-r, r), c + Vector2(r, -r), col, w)
+			"tangent":
+				draw_arc(c, r, 0.0, TAU, 24, col, w)
+				draw_line(c + Vector2(-r - 3, -r), c + Vector2(r + 3, -r), col, w)
+			"grid":
+				draw_line(c - Vector2(4, 0), c + Vector2(4, 0), col, w * 0.8)
+				draw_line(c - Vector2(0, 4), c + Vector2(0, 4), col, w * 0.8)
 	if _snap_kind not in ["", "grid"] and _font:
+		draw_string_outline(_font, c + Vector2(10, -8), _snap_kind, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, C_INK)
 		draw_string(_font, c + Vector2(10, -8), _snap_kind, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_SNAP)
 
 
@@ -1720,6 +1800,8 @@ func wants_key(event: InputEvent) -> bool:
 		return false
 	if _buf != "":
 		return true
+	if selecting_objects and k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		return true
 	if tool == "area" and _clicks.size() >= 3 and k.keycode in [KEY_ENTER, KEY_KP_ENTER]:
 		return true
 	if tool == "spline" and _clicks.size() >= 2 and k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
@@ -1740,7 +1822,9 @@ func handle_key(event: InputEvent) -> bool:
 		KEY_ESCAPE:
 			_buf = ""
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-			if _buf == "" and tool == "spline":
+			if _buf == "" and selecting_objects:
+				confirm_objects()
+			elif _buf == "" and tool == "spline":
 				finish_spline()
 			elif _buf == "" and tool == "area":
 				finish_measure()
@@ -1880,6 +1964,8 @@ func _measure_click(raw: Vector2, shift: bool, exact: bool) -> void:
 	if _clicks.is_empty() and _mline.is_empty():
 		_measure = {}
 	var p := raw if exact else snap(raw)
+	if tool == "dist" and not exact:
+		p = _ortho_point(p)
 	match tool:
 		"dist":
 			_clicks.append(p)

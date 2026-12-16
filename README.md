@@ -23,6 +23,7 @@ This first build covers the Design step only.
 | Trim (Shift+click extends), Mirror, Rotate, Array, Polar array, Offset | T, M, Q, R, P, O |
 | More ways to draw or modify (Arc: 3-point, start-center-end, center-start-end; Circle: radius, diameter, 2-point, 3-point, tan-tan-radius; Box: corners, from center, rotated; Trim/Extend; Array: rectangular, polar, along a path; Fillet/Chamfer; Measure: distance, radius, angle, area) | Click the small + on a ribbon button, or right-click it, and pick one; the button then shows your pick |
 | Command line (LINE, L, TRIM, ZOOM, THEME name...; Enter or Space runs, empty Enter repeats) | Ctrl+9 or the CMD button |
+| Command history (opens above the one-row command line) | F2 or the small arrow at its left |
 | Scale selection (base point, then a typed factor like 12/8 or a click: factor = inches from base; SCALE, SC) | K |
 | Rescale whole drawing and panel size | RESCALE factor (command line) |
 | Make a layer current (creates it if missing) | LAYER name, LA name |
@@ -31,8 +32,9 @@ This first build covers the Design step only.
 | Grid snap, ortho, object snaps | F9, F8, F3 |
 | Piece fill, origin and axes | F6, X |
 | Minimize or restore the one-row ribbon (or the arrow at its right end) | Ctrl+0 |
-| All controls | F1 or the ? button in the status bar |
-| Cycle theme | F10 (or the theme dropdown) |
+| Keyboard overlay (dims and blurs the app; Esc, F1 or a click closes; Full list shows every control as text) | F1 or the keyboard icon at the top right |
+| Settings (theme and custom color, grid, snaps, command line, clock) | Gear icon at the top right |
+| Cycle theme | F10 (or the settings gear) |
 | Zoom | Mouse wheel |
 | Pan | Middle or right drag |
 | Fit panel | Home |
@@ -70,6 +72,6 @@ Also `test_trim.gd`, `test_transform.gd`, `test_pieces.gd` and `test_modify_tool
 
 Fillet and spline; then the Glass step (assign sheets to detected pieces) and the Pattern step (numbered pieces, 1:1 Letter or Ledger print).
 
-The ribbon is one compact row of icon buttons (hover for name and hotkey) under a header that holds the title, the steps, the theme and the file icons. The older customizable ribbon (Customize dialog, docking, pinning) is archived in `scripts/ui/ribbon.gd` behind `ENABLE_CUSTOMIZE`.
+The ribbon is one compact row of icon buttons (hover for name and hotkey) under a header that holds the title, the steps, the file icons, the keyboard (F1) icon and the settings gear. The canvas takes all the height below. The command line and the status toggles float over its bottom edge as translucent overlays (mouse input passes through to the drawing except on their buttons): bottom left, a one-row command line (prompt, typed text, then the last result or a hint; F2 opens up to 8 lines of history above it); bottom right, the cursor X Y (L and angle while drawing), GRID, SNAP, ORTHO, OSNAP, AXES, HUD, FILL and CMD toggles, the current layer and the clock. With the command line off, status messages show small at the top left of the canvas. The older customizable ribbon (Customize dialog, docking, pinning) is archived in `scripts/ui/ribbon.gd` behind `ENABLE_CUSTOMIZE`.
 
 Font: Space Grotesk, SIL Open Font License (see `assets/fonts/OFL.txt`).
