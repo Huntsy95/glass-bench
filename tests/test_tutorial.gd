@@ -203,14 +203,24 @@ func _run(m: Node) -> void:
 	var row0b: Control = m.cut_list.get_child(0)
 	check(not row0b.has_meta("start_prompt") and (m.cut_list.get_child(1) as Control).has_meta("start_prompt"), "prompt moves to the next piece")
 
-	# Esc skips (outside a drawing step).
-	var esc := InputEventKey.new()
-	esc.keycode = KEY_ESCAPE
-	esc.pressed = true
+	# Esc never ends the tour; Skip tutorial asks first, then skips.
+	var esc := _key(KEY_ESCAPE)
 	tut._unhandled_key_input(esc)
-	check(not tut.active and Tutorial.is_done(), "Esc skips the tutorial")
+	check(tut.active, "Esc does not end the tutorial")
+	tut._on_skip_pressed()
+	check(tut.active and tut.confirming and tut._confirm_row.visible and not tut._row.visible, "Skip tutorial asks to confirm")
+	tut._unhandled_key_input(_key(KEY_ESCAPE))
+	check(tut.active and not tut.confirming and tut._row.visible, "Esc backs out of the confirm")
+	tut._skip.pressed.emit()
+	tut._confirm_no.pressed.emit()
+	check(tut.active and not tut.confirming, "Keep going keeps the tour")
+	tut._skip.pressed.emit()
+	tut._confirm_yes.pressed.emit()
+	check(not tut.active and Tutorial.is_done(), "confirmed Skip ends the tutorial")
 	await create_timer(0.4).timeout
 	check(not tut.card.visible and tut.amount < 0.01, "close animation hides the overlay")
+
+	await _test_keys_and_holes(m, tut)
 
 	# Done on the last card finishes.
 	m.start_tutorial(tut.steps.size() - 1)
@@ -239,6 +249,92 @@ func _run(m: Node) -> void:
 	m.tour_menu.id_pressed.emit(0)
 	check(tut.active, "? menu starts the tour")
 	tut.finish()
+
+
+func _key(code: int) -> InputEventKey:
+	var k := InputEventKey.new()
+	k.keycode = code
+	k.pressed = true
+	return k
+
+
+func _test_keys_and_holes(m: Node, tut: Tutorial) -> void:
+	m.set_mode("designer")
+	m.show_step(0)
+	m.canvas.set_tool("select")
+	m.start_tutorial(_index_of(tut, "welcome"))
+	await _frames()
+	# Step 2: the header's step-tab underline (Juice, z 5) used to draw sharp over the blur.
+	var pill: Node = m.find_child("StepPill", true, false)
+	check(tut.z_index > (pill.z_index if pill is CanvasItem else 0) and tut.z_index >= Tutorial.Z, "tutorial draws above the step tab underline")
+	check(tut._next.icon != null and tut._next.tooltip_text.contains("Enter"), "Next shows the Enter arrow")
+
+	# Enter and Space press Next.
+	tut._unhandled_key_input(_key(KEY_ENTER))
+	check(tut.index == 1, "Enter advances")
+	tut._unhandled_key_input(_key(KEY_SPACE))
+	check(tut.index == 2, "Space advances")
+	tut._unhandled_key_input(_key(KEY_KP_ENTER))
+	check(tut.index == 3, "keypad Enter advances")
+	# Not while the command line holds typed text.
+	var had_cmd: bool = m.cmdline_on
+	m.cmdline_on = true
+	m.cmd_buf = "li"
+	check(not tut.advance_key_ok(_key(KEY_ENTER)), "Enter is the command line's while it has text")
+	m.cmd_buf = ""
+	m.cmdline_on = had_cmd
+	# Not while a text field has focus.
+	var le := LineEdit.new()
+	m.add_child(le)
+	le.grab_focus()
+	check(not tut.advance_key_ok(_key(KEY_ENTER)) and not tut.advance_key_ok(_key(KEY_SPACE)), "Enter / Space stay with a focused text field")
+	le.queue_free()
+	await _frames()
+
+	# Line tool step: the canvas stays clear next to the spotlit button.
+	var lt := _index_of(tut, "line_tool")
+	tut.go_to(lt)
+	await create_timer(Tutorial.T_MORPH + 0.1).timeout
+	var cv: Rect2 = m.canvas_frame.get_global_rect()
+	check(_clear(tut, cv.get_center()), "canvas stays clear on the Line tool step")
+
+	# Drawing step with the Line tool in hand: the tool's button stays clear, Space is the canvas's.
+	var dr := _index_of(tut, "draw")
+	tut.go_to(dr)
+	m.canvas.set_tool("line")
+	await _frames(3)
+	var lb: Control = m.tool_buttons["line"]
+	check(_clear(tut, lb.get_global_rect().get_center()), "active Line tool button is not blurred while drawing")
+	check(Tutorial.tool_matches("polyline", "line") and Tutorial.tool_matches("line_al", "line") and not Tutorial.tool_matches("arc", "line"), "Line tool variants count for the Line step")
+	check(not tut.advance_key_ok(_key(KEY_SPACE)), "Space does not advance while drawing")
+	tut._unhandled_key_input(_key(KEY_SPACE))
+	check(tut.index == dr, "Space left to the drawing tool")
+	tut._unhandled_key_input(_key(KEY_ESCAPE))
+	check(tut.active and tut.index == dr, "Esc while drawing keeps the tour")
+	m.canvas.set_tool("select")
+	await _frames()
+
+	# Glass pick step: picker spotlit, canvas visible and clickable, card off the paper's centre.
+	_three_peaks(m)
+	var pg := _index_of(tut, "pick_glass")
+	tut.go_to(pg)
+	await create_timer(Tutorial.T_MORPH + 0.15).timeout
+	await _frames(3)
+	cv = m.canvas_frame.get_global_rect()
+	check(m.step == 1 and _clear(tut, cv.get_center()), "canvas visible during the glass step")
+	check(_clear(tut, m.picker.get_global_rect().get_center()), "picker spotlit during the glass step")
+	check(not tut.card.get_global_rect().has_point(cv.get_center()), "card keeps off the canvas centre on the glass step")
+	tut.finish()
+	m.show_step(0)
+	await _frames()
+
+
+## A point is clear when the blocker lets clicks through and it sits in the spotlight or a cut-out.
+func _clear(tut: Tutorial, p: Vector2) -> bool:
+	var inside := tut.hole.has_point(p)
+	for e in tut.extras:
+		inside = inside or e.has_point(p)
+	return inside and not tut.blocker._has_point(p)
 
 
 func _index_of(tut: Tutorial, id: String) -> int:

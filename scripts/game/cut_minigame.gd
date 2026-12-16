@@ -6,9 +6,9 @@ extends Control
 ## the pressure needle (SPACE / RMB adds pressure, it decays) inside a drifting green band. Too light
 ## skips (gaps), too hard crushes (chips). Too fast wobbles the wheel off the line.
 ## Inside curves prompt for relief scores first.
-## Phase 2 BREAK: per score pick running pliers or grozing pliers, then hold and release the
-## squeeze at the peak of the tension meter. Skips, missing reliefs, tight curves, the wrong tool
-## and bad timing all raise the blowout chance; a blowout cracks the piece.
+## Phase 2 BREAK: per score pick running pliers or grozing pliers, then hold the squeeze and
+## release inside the green window of the tension meter (smaller and off-centre on risky breaks).
+## Skips, missing reliefs, tight curves, the wrong tool and bad timing all raise the blowout chance; a blowout cracks the piece.
 ##
 ## Mount: instance res://scenes/game/cut_minigame.tscn, set autostart_demo = false, add it, then
 ## call start(piece_poly_inches, glass_info). Listen to finished / blowout / kintsugi_requested.
@@ -32,10 +32,11 @@ enum Phase { IDLE, RELIEF, SCORE, BREAK_TOOL, BREAK_TENSION, BREAK_FX, RESULT, C
 ## its fall when released (meter units per second); drift is the sweet band's wander amplitude.
 ## Slowed ~40% (rise 1.3/1.5/1.7, decay 0.8/0.95/1.1, drift 0.04/0.075/0.1 before) so balancing
 ## pressure against the line is learnable; harder modes still rise, fall and drift faster.
+## Decay then cut another 60% (x0.4 of 0.48/0.57/0.66) after playtest: "the bar falls too fast".
 const DIFFICULTY := {
-	"apprentice": {"band": 0.15, "vmax": 4.5, "tol": 3.0 / 32.0, "drift": 0.035, "rise": 0.78, "decay": 0.48, "qte": 0.8, "label": "APPRENTICE"},
-	"artisan": {"band": 0.105, "vmax": 3.2, "tol": 1.0 / 16.0, "drift": 0.065, "rise": 0.9, "decay": 0.57, "qte": 1.0, "label": "ARTISAN"},
-	"master": {"band": 0.08, "vmax": 2.5, "tol": 1.0 / 20.0, "drift": 0.085, "rise": 1.02, "decay": 0.66, "qte": 1.25, "label": "MASTER"},
+	"apprentice": {"band": 0.15, "vmax": 4.5, "tol": 3.0 / 32.0, "drift": 0.035, "rise": 0.78, "decay": 0.192, "qte": 0.8, "label": "APPRENTICE"},
+	"artisan": {"band": 0.105, "vmax": 3.2, "tol": 1.0 / 16.0, "drift": 0.065, "rise": 0.9, "decay": 0.228, "qte": 1.0, "label": "ARTISAN"},
+	"master": {"band": 0.08, "vmax": 2.5, "tol": 1.0 / 20.0, "drift": 0.085, "rise": 1.02, "decay": 0.264, "qte": 1.25, "label": "MASTER"},
 }
 ## Band wander: two sines (rad/s). Were 1.25 and 3.3; softened so the band glides, not jitters.
 const DRIFT_FREQ_SLOW := 1.0
@@ -44,6 +45,13 @@ const DRIFT_FREQ_FAST := 2.6
 ## Were 2.4 and 1.1; slowed ~45% so the hold-and-release break is readable.
 const TENSION_BASE := 1.3
 const TENSION_ACCEL := 0.6
+## Pliers target window (the green SNAP zone) scales with break risk: a safe break gets a wide
+## window in the middle of the meter; a risky one (sharp inside curve, skipped relief, gappy or
+## wobbly score, long thin piece) a narrow window pushed off to one side.
+const TARGET_W_SAFE := 0.28
+const TARGET_W_RISKY := 0.08
+const TARGET_OFFSET_MAX := 0.32
+const RISK_WORDS := ["SAFE", "TRICKY", "RISKY", "DANGER"]
 ## Cursor gauge (bars beside the cutter); toggled with G, saved as settings key cut_gauge.
 const GAUGE_SETTING := "cut_gauge"
 const SETTINGS_PATH := "user://settings.cfg"
@@ -61,7 +69,8 @@ const SEAM_GOLD := Color("e0b23a")
 const TOP := 72.0
 const BOTTOM := 60.0
 
-const CUTTER_TEX := preload("res://assets/cursors/cutter.svg")
+## Cutter scale on screen (x the 32 px cursor art). Drawn as vector shapes, so it stays crisp.
+const CUTTER_SCALE := 1.9
 const FONT := preload("res://assets/fonts/SpaceGrotesk.ttf")
 
 const INK := Color("0e1117")
@@ -109,6 +118,8 @@ var bi := 0
 var tool := ""
 var tension := 0.0
 var tension_held := false
+var target := Vector2(0.36, 0.64)  ## current break's SNAP window on the tension meter (lo, hi)
+var target_risk := 0.0             ## 0 (safe) .. 1 (very risky) for the current break
 var breaks: Array = []
 var result: Dictionary = {}
 var crack_lines: Array = []
@@ -333,6 +344,9 @@ func choose_tool(t: String) -> void:
 		return
 	tool = t
 	tension = 0.0
+	var sc := current_break_score()
+	target_risk = break_risk(sc) if not sc.is_empty() else 0.0
+	target = break_target(sc) if not sc.is_empty() else Vector2(0.36, 0.64)
 	_tphase = 0.0
 	_thold_t = 0.0
 	tension_held = false
@@ -455,6 +469,54 @@ func break_factors(sc: Dictionary, timing: float, with_tool := "") -> Dictionary
 		"kind": sc["kind"], "tightness": sc["tightness"], "needs_relief": sc["needs_relief"],
 		"relief_done": relief_used, "tool_ok": t == String(sc["tool"]), "timing": timing,
 	}
+
+
+## 0 (safe) .. 1 (very risky) for breaking score `sc`: the blowout odds with the right tool and a
+## perfect release (curve tightness, skipped relief, gaps, crush, restarts), plus wobble off the
+## line and the job's CutSafety risk (long thin pieces, necks, tight curves) from glass["risk"].
+func break_risk(sc: Dictionary) -> float:
+	var p := ScoreLine.blowout_probability(break_factors(sc, 1.0, String(sc.get("tool", ScoreLine.TOOL_RUNNING))))
+	var smp: Array = sc.get("samples", [])
+	if not smp.is_empty():
+		p += (1.0 - ScoreLine.mean_accuracy(smp, float(cfg["tol"]))) * 0.3
+	var job := clampf(float(glass.get("risk", 0.0)), 0.0, 1.0)
+	p = p * (1.0 + job) + job * 0.3
+	return clampf(p / 0.5, 0.0, 1.0)
+
+
+## One word for a 0..1 break risk: SAFE, TRICKY, RISKY, DANGER.
+static func risk_word(r: float) -> String:
+	return RISK_WORDS[clampi(int(r * 4.0), 0, 3)]
+
+
+static func risk_color(r: float) -> Color:
+	return [GREEN.lightened(0.25), Color("f5c518"), ORANGE, RED][clampi(int(r * 4.0), 0, 3)]
+
+
+## SNAP window (lo, hi) on the tension meter for `sc`: wide and centred when safe, narrow and
+## off-centre when risky. The side alternates by score so the player cannot autopilot.
+func break_target(sc: Dictionary) -> Vector2:
+	var r := break_risk(sc)
+	var w := lerpf(TARGET_W_SAFE, TARGET_W_RISKY, r)
+	var idx := scores.find(sc)
+	var side := -1.0 if (maxi(idx, 0) + int(sc.get("edge", 0))) % 2 == 1 else 1.0
+	var c := 0.5 + side * TARGET_OFFSET_MAX * r
+	return Vector2(c - w * 0.5, c + w * 0.5)
+
+
+## Release quality 0..1 for tension `t` against window `win`: 1 at the window centre, PEAK_ZONE at
+## its edges (no timing risk inside), falling off outside it.
+static func timing_for(t: float, win: Vector2) -> float:
+	var c := (win.x + win.y) * 0.5
+	var hw := maxf((win.y - win.x) * 0.5, 0.001)
+	var d := absf(t - c)
+	if d <= hw:
+		return 1.0 - (1.0 - PEAK_ZONE) * (d / hw) * (d / hw)
+	return clampf(PEAK_ZONE - (d - hw) * 1.5, 0.0, PEAK_ZONE - 0.001)
+
+
+func in_target(t: float) -> bool:
+	return t >= target.x and t <= target.y
 
 
 ## Advance the simulation (called from _process; tests call it directly).
@@ -620,7 +682,7 @@ func tension_rate(held: float) -> float:
 
 func _snap() -> void:
 	var sc := current_break_score()
-	var q := tension
+	var q := timing_for(tension, target)
 	var prob := ScoreLine.blowout_probability(break_factors(sc, q))
 	prob = clampf(prob * (1.0 + float(glass.get("risk", 0.0))), 0.0, 1.0)  # CutSafety risk from the job
 	var blew := ScoreLine.roll_blowout(prob, rng)
@@ -1373,16 +1435,79 @@ func _draw_particles() -> void:
 		draw_colored_polygon(tri, col)
 
 
+## The cutter as vector parts in the cursor art's frame (assets/cursors/cutter.svg, centred on
+## (16, 16), before its -45 degree turn): [{"poly", "fill", "stroke", "w"}] or a wheel circle.
+static func cutter_parts() -> Array:
+	var body := _round_rect_pts(Rect2(-4.5, -3, 9, 19), 2.0)
+	return [
+		{"poly": body, "fill": Color("1b1d22"), "stroke": Color.WHITE, "w": 1.5},
+		{"poly": _round_rect_pts(Rect2(-3.5, -7, 7, 4.5), 0.0), "fill": Color("c9a14a"), "stroke": INK, "w": 1.2},
+		{"poly": _round_rect_pts(Rect2(-2.2, -12.5, 4.4, 6), 0.0), "fill": Color("c3c8cf"), "stroke": INK, "w": 1.2},
+		{"circle": Vector2(0, -13.4), "r": 2.0, "fill": ACCENT, "stroke": INK, "w": 1.0},
+	]
+
+
+static func _round_rect_pts(r: Rect2, rad: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if rad <= 0.0:
+		return PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
+	var cs := [Vector2(r.end.x - rad, r.position.y + rad), Vector2(r.end.x - rad, r.end.y - rad),
+		Vector2(r.position.x + rad, r.end.y - rad), Vector2(r.position.x + rad, r.position.y + rad)]
+	for k in 4:
+		for j in 5:
+			var a := -PI * 0.5 + (k + j / 4.0) * PI * 0.5
+			out.append(cs[k] + Vector2(cos(a), sin(a)) * rad)
+	return out
+
+
+## Cursor art frame -> screen: tip (the wheel, art (6.5, 6.5)) lands on `tip`, scaled by k.
+const CUTTER_TIP := Vector2(0, -13.4)
+
+
+func _cutter_xf(tip: Vector2, k: float) -> Transform2D:
+	var xf := Transform2D(-PI / 4.0, Vector2(k, k), 0.0, Vector2.ZERO)
+	return Transform2D(-PI / 4.0, Vector2(k, k), 0.0, tip - xf.basis_xform(CUTTER_TIP))
+
+
+func _draw_cutter_vector(tip: Vector2, k: float, shadow: bool) -> void:
+	draw_set_transform_matrix(_cutter_xf(tip, k))
+	var sh := Color(0, 0, 0, 0.35)
+	for part in cutter_parts():
+		var fill: Color = sh if shadow else part["fill"]
+		var w := float(part["w"])
+		if part.has("circle"):
+			var c: Vector2 = part["circle"]
+			var rr := float(part["r"])
+			draw_circle(c, rr + (w * 0.5 if shadow else 0.0), fill)
+			if not shadow:
+				draw_arc(c, rr, 0.0, TAU, 24, part["stroke"], w, true)
+			continue
+		var poly: PackedVector2Array = part["poly"]
+		if shadow:
+			var c := _centroid(poly)
+			var grown := PackedVector2Array()
+			for q in poly:
+				grown.append(q + (q - c).normalized() * w * 0.5)
+			draw_colored_polygon(grown, fill)
+		else:
+			draw_colored_polygon(poly, fill)
+			var ring := poly.duplicate()
+			ring.append(poly[0])
+			draw_polyline(ring, part["stroke"], w, true)
+	if not shadow:  # grip lines
+		for y in [1.0, 5.0, 9.0]:
+			draw_line(Vector2(-3, y), Vector2(3, y), Color("3a3f4a"), 1.2, true)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
 func _draw_cutter() -> void:
 	var p := to_px(cutter_pos)
 	if not _board.has_point(p):
 		return
-	var k := 1.9
-	var hot := Vector2(6.5, 6.5) * k
+	var k := CUTTER_SCALE
 	var lift := 0.0 if cutter_down else 8.0
-	var tsz := Vector2(32, 32) * k
-	draw_texture_rect(CUTTER_TEX, Rect2(p - hot + Vector2(4 + lift, 4 + lift), tsz), false, Color(0, 0, 0, 0.35))
-	draw_texture_rect(CUTTER_TEX, Rect2(p - hot - Vector2(lift, lift) * 0.4, tsz), false)
+	_draw_cutter_vector(p + Vector2(4 + lift, 4 + lift), k, true)
+	_draw_cutter_vector(p - Vector2(lift, lift) * 0.4, k, false)
 	if cutter_down:
 		var st := ScoreLine.pressure_state(pressure, band_low(), band_high())
 		if st == ScoreLine.ST_OK:
@@ -1393,8 +1518,11 @@ func _draw_cutter() -> void:
 			_draw_gauge(p)
 
 
-const GAUGE_SIZE := Vector2(62, 38)
-const GAUGE_GAP := 26.0  ## px from the cutter tip to the near corner of the gauge
+const GAUGE_SIZE := Vector2(104, 80)
+const GAUGE_GAP := 28.0  ## px from the cutter tip to the near corner of the gauge
+const GAUGE_BAR_W := 16.0
+const GAUGE_BAR_H := [14.0, 24.0, 34.0]
+const GAUGE_UNLIT := Color("515a70")
 
 
 ## Where the gauge box sits for a tip at `p` (px). Prefers up-right, then up-left, down-left,
@@ -1428,29 +1556,42 @@ func gauge_rect(p: Vector2) -> Rect2:
 	return best
 
 
-## Signal-strength style pressure readout that rides with the cutter.
+## One word under the gauge: LIGHT (press harder), GOOD, HEAVY (ease off).
+static func gauge_word(g: Dictionary) -> String:
+	var dir := int(g.get("dir", 0))
+	return "LIGHT" if dir > 0 else ("HEAVY" if dir < 0 else "GOOD")
+
+
+static func gauge_color(bars: int) -> Color:
+	return [RED.lightened(0.1), Color("f5c518"), GREEN.lightened(0.25)][clampi(bars, 1, 3) - 1]
+
+
+## Signal-strength style pressure readout that rides with the cutter: a solid dark card, three
+## chunky bars, a correction chevron and a one-word label.
 func _draw_gauge(p: Vector2) -> void:
 	var g := gauge()
 	var bars := int(g["bars"])
 	var dir := int(g["dir"])
 	var r := gauge_rect(p)
-	var col: Color = [RED, Color("f5c518"), GREEN.lightened(0.15)][bars - 1]
-	_box(r, Color(PANEL_DARK, 0.92), INK, 2.5, 3.0)
-	var base := r.position + Vector2(8, r.size.y - 6)
+	var col := gauge_color(bars)
+	_box(r, PANEL_DARK.darkened(0.35), INK, 3.0, 4.0)
+	draw_rect(r.grow(-3), Color(col, 0.9), false, 2.0)
+	var base := r.position + Vector2(12, 48)
 	for k in 3:
-		var h := 8.0 + k * 8.0
-		var br := Rect2(base + Vector2(k * 12.0, -h), Vector2(9, h))
+		var h := float(GAUGE_BAR_H[k])
+		var br := Rect2(base + Vector2(k * (GAUGE_BAR_W + 6.0), -h), Vector2(GAUGE_BAR_W, h))
 		var lit := k < bars
-		draw_rect(br, col if lit else Color("3a4152"))
-		draw_rect(br, INK, false, 2.0)
+		draw_rect(br, col if lit else GAUGE_UNLIT)
+		draw_rect(br, INK, false, 2.5)
 	# correction chevron: up = press harder, down = ease off (bold when outside the band)
 	if dir != 0:
-		var c := Vector2(r.end.x - 12, r.position.y + r.size.y * 0.5)
-		var a := 7.0 if bars == ScoreLine.GAUGE_RED else 5.5
+		var c := Vector2(r.end.x - 18, r.position.y + 30)
+		var a := 9.0 if bars == ScoreLine.GAUGE_RED else 7.0
 		var tip := c + Vector2(0, -a * dir)
 		var tri := PackedVector2Array([tip, c + Vector2(-a, a * dir * 0.7), c + Vector2(a, a * dir * 0.7)])
-		draw_colored_polygon(tri, col if bars == ScoreLine.GAUGE_RED else Color(col, 0.85))
-		draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), INK, 2.0)
+		draw_colored_polygon(tri, col)
+		draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), INK, 2.5)
+	_txt(Vector2(r.position.x, r.end.y - 10), gauge_word(g), 17, col, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 4)
 
 
 func _draw_title() -> void:
@@ -1641,7 +1782,7 @@ func _draw_hint() -> void:
 		Phase.BREAK_TOOL:
 			hint = "1: running pliers      2: grozing pliers      pick the right tool for this score"
 		Phase.BREAK_TENSION:
-			hint = "Hold SPACE / LMB to squeeze, release at the peak of the tension meter"
+			hint = "Hold SPACE / LMB to squeeze, release inside the green window"
 		Phase.BREAK_FX:
 			hint = "tink!"
 		Phase.RESULT:
@@ -1735,9 +1876,10 @@ func _draw_break_card() -> void:
 	_txt(r.position + Vector2(150, 46), _score_name(i).substr(3), 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 	var shown_tool := tool if tool != "" else String(bs["tool"])
 	var risk := ScoreLine.blowout_probability(break_factors(bs, 1.0, shown_tool))
-	var rr := Rect2(r.end.x - 170, r.position.y + 22, 146, 32)
+	var br_risk := target_risk if phase != Phase.BREAK_TOOL else break_risk(bs)
+	var rr := Rect2(r.end.x - 200, r.position.y + 22, 176, 32)
 	_box(rr, RED.darkened(0.35) if risk > 0.2 else Color("2d5a45"), INK, 3.0, 0.0)
-	_txt(rr.position + Vector2(0, 22), "RISK %d%%" % roundi(risk * 100.0), 15, TEXT, HORIZONTAL_ALIGNMENT_CENTER, rr.size.x)
+	_txt(rr.position + Vector2(0, 22), "%s  %d%%" % [risk_word(br_risk), roundi(risk * 100.0)], 15, TEXT, HORIZONTAL_ALIGNMENT_CENTER, rr.size.x)
 	if phase == Phase.BREAK_TOOL:
 		var best := String(bs["tool"])
 		var tools := [[ScoreLine.TOOL_RUNNING, "Running pliers", "1"], [ScoreLine.TOOL_GROZING, "Grozing pliers", "2"]]
@@ -1756,11 +1898,18 @@ func _draw_break_card() -> void:
 		var mr := Rect2(r.position + Vector2(24, 84), Vector2(r.size.x - 48, 56))
 		_box(mr, PANEL_DARK, INK, 3.0, 4.0)
 		var inner := mr.grow(-6)
-		var zx := inner.position.x + inner.size.x * PEAK_ZONE
-		draw_rect(Rect2(zx, inner.position.y, inner.end.x - zx, inner.size.y), GREEN)
-		_txt(Vector2(zx - 20, mr.position.y - 8), "SNAP!", 14, GREEN.lightened(0.4), HORIZONTAL_ALIGNMENT_CENTER, inner.end.x - zx + 40)
+		var zr := target_rect(inner)
+		draw_rect(zr, GREEN)
+		draw_rect(zr, GREEN.lightened(0.5), false, 2.0)
+		_txt(Vector2(zr.position.x - 30, mr.position.y - 8), "SNAP!", 14, GREEN.lightened(0.4), HORIZONTAL_ALIGNMENT_CENTER, zr.size.x + 60)
+		# risk word beside the window: why it is small / off-centre
+		var rw := risk_word(target_risk)
+		var rc := risk_color(target_risk)
+		var rtag := Rect2(mr.position.x, mr.end.y + 8, 132, 26)
+		_box(rtag, INK, rc, 2.5, 0.0)
+		_txt(rtag.position + Vector2(0, 19), rw + " BREAK", 14, rc, HORIZONTAL_ALIGNMENT_CENTER, rtag.size.x)
 		var fw := inner.size.x * tension
-		var fill := ACCENT if tension < PEAK_ZONE else GREEN.lightened(0.45)
+		var fill := GREEN.lightened(0.45) if in_target(tension) else ACCENT
 		draw_rect(Rect2(inner.position + Vector2(0, inner.size.y * 0.55), Vector2(fw, inner.size.y * 0.45)), fill)
 		for k in 20:
 			var tx := inner.position.x + inner.size.x * k / 20.0
@@ -1768,11 +1917,18 @@ func _draw_break_card() -> void:
 		var nx := inner.position.x + fw
 		draw_rect(Rect2(nx - 5, mr.position.y - 8, 10, mr.size.y + 16), INK)
 		draw_rect(Rect2(nx - 2, mr.position.y - 5, 4, mr.size.y + 10), Color.WHITE)
-		_draw_tool_icon(r.position + Vector2(52, 178), tool == ScoreLine.TOOL_GROZING, ACCENT)
-		var msg := "Hold SPACE / LMB to squeeze ... release on the peak!" if not tension_held else ("NOW!" if tension >= PEAK_ZONE else "squeezing...")
+		_draw_tool_icon(r.position + Vector2(196, 178), tool == ScoreLine.TOOL_GROZING, ACCENT)
+		var msg := "Hold SPACE / LMB, release in the green!" if not tension_held else ("NOW!" if in_target(tension) else "squeezing...")
 		if phase == Phase.BREAK_FX:
 			msg = "tink!"
-		_txt(r.position + Vector2(88, 186), msg, 18, ACCENT if tension >= PEAK_ZONE or phase == Phase.BREAK_FX else TEXT)
+		_txt(r.position + Vector2(232, 186), msg, 18, ACCENT if in_target(tension) or phase == Phase.BREAK_FX else TEXT)
+
+
+## The green SNAP window drawn inside the meter rect `inner` (px).
+func target_rect(inner: Rect2) -> Rect2:
+	var x0 := inner.position.x + inner.size.x * clampf(target.x, 0.0, 1.0)
+	var x1 := inner.position.x + inner.size.x * clampf(target.y, 0.0, 1.0)
+	return Rect2(x0, inner.position.y, maxf(2.0, x1 - x0), inner.size.y)
 
 
 func _grade_color(g: String) -> Color:
@@ -1878,5 +2034,5 @@ func _blowout_reason() -> String:
 	if String(b["tool"]) != String(sc["tool"]):
 		return "Wrong pliers for that line."
 	if float(b["q"]) < PEAK_ZONE:
-		return "Snap it at the peak."
+		return "Release inside the green window."
 	return "Sometimes glass just breaks."

@@ -6,6 +6,7 @@ extends Control
 signal changed
 
 const INK := Color("0e1117")
+const PiecesLib := preload("res://scripts/pieces.gd")
 const MOUNTS := ["", "easel", "wood_base", "suction_hook"]
 const MOUNT_NAMES := ["Chain and hooks", "Easel stand", "Wooden base groove", "Suction cup hook and chain"]
 
@@ -71,6 +72,7 @@ func refresh() -> void:
 	if canvas == null:
 		return
 	model = Hardware.from_json(canvas.project.hardware, _pw(), _ph())
+	_apply_outline()
 	selected = clampi(selected, 0, maxi(0, model.hooks.size() - 1))
 	_snap_all()
 	_sync_controls()
@@ -84,6 +86,44 @@ func reset_state() -> void:
 	_dragging = false
 	if canvas != null and _stage != null:
 		refresh()
+
+
+## Hooks snap to the assembled panel's real outer edge (the outline of its pieces, which leaves
+## out background the panel-shape rule drops), not to the square canvas.
+func _apply_outline() -> void:
+	var o := PiecesLib.outline(canvas.pieces) if canvas != null and "pieces" in canvas else PackedVector2Array()
+	if o.size() == 4:  # the plain w x h rectangle: keep the rectangle path (bevelled frame)
+		var r := Rect2(o[0], Vector2.ZERO)
+		for p in o:
+			r = r.expand(p)
+		if r.position.is_zero_approx() and r.size.is_equal_approx(Vector2(_pw(), _ph())):
+			o = PackedVector2Array()
+	Hardware.set_outline(model, o)
+
+
+## Panel edge polygon in inches (no frame).
+func _panel_poly() -> PackedVector2Array:
+	return Hardware.panel_outline(model, _pw(), _ph())
+
+
+func _screen_poly(poly: PackedVector2Array, shift := Vector2.ZERO) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in poly:
+		out.append(_to_screen(p) + shift)
+	return out
+
+
+func _fill_poly(s: Control, pts: PackedVector2Array, col: Color) -> void:
+	var tris := Geometry2D.triangulate_polygon(pts)
+	for k in range(0, tris.size(), 3):
+		s.draw_colored_polygon(PackedVector2Array([pts[tris[k]], pts[tris[k + 1]], pts[tris[k + 2]]]), col)
+
+
+func _closed(pts: PackedVector2Array) -> PackedVector2Array:
+	var c := pts.duplicate()
+	if not c.is_empty():
+		c.append(c[0])
+	return c
 
 
 func _snap_all() -> void:
@@ -522,9 +562,7 @@ func _paint() -> void:
 
 
 func _draw_shadow(s: Control, r: Rect2) -> void:
-	var a := _to_screen(Vector2(r.position.x, r.end.y)) + Vector2(10, 12)
-	var b := _to_screen(Vector2(r.end.x, r.position.y)) + Vector2(10, 12)
-	s.draw_rect(Rect2(a, b - a), Color(0, 0, 0, 0.3))
+	_fill_poly(s, _screen_poly(Hardware.outer_outline(model, _pw(), _ph()), Vector2(10, 12)), Color(0, 0, 0, 0.3))
 
 
 func _draw_frame(s: Control, r: Rect2) -> void:
@@ -535,6 +573,19 @@ func _draw_frame(s: Control, r: Rect2) -> void:
 	if fw <= 0.0:
 		return
 	var col := Color.from_string(str(fr.color), Color.GRAY)
+	if not (model.get("_outline", PackedVector2Array()) as PackedVector2Array).is_empty():
+		# shaped panel: the frame follows the real outline
+		var outer := _screen_poly(Hardware.outer_outline(model, _pw(), _ph()))
+		var t2 := fw * _sc
+		_fill_poly(s, outer, INK)
+		var mid := Geometry2D.offset_polygon(outer, -1.5, Geometry2D.JOIN_MITER)
+		if not mid.is_empty():
+			_fill_poly(s, mid[0], col)
+		var inner := Geometry2D.offset_polygon(outer, -t2, Geometry2D.JOIN_MITER)
+		if not inner.is_empty():
+			_fill_poly(s, inner[0], INK)
+		s.draw_polyline(_closed(outer), col.lightened(0.35), 2.0, true)
+		return
 	var rect := Rect2(tl, br - tl)
 	var t := fw * _sc
 	s.draw_rect(rect, INK)
@@ -559,7 +610,8 @@ func _draw_glass(s: Control) -> void:
 	var h := _ph()
 	var tl := _to_screen(Vector2(0, h))
 	var br := _to_screen(Vector2(w, 0))
-	s.draw_rect(Rect2(tl, br - tl), Color("dfe9f2"))
+	var edge := _screen_poly(_panel_poly())
+	_fill_poly(s, edge, Color("dfe9f2"))
 	var res := GlassAssign.resolve(canvas.pieces, canvas.project.glass_assignments)
 	for i in canvas.pieces.size():
 		var poly: PackedVector2Array = canvas.pieces[i].poly
@@ -596,7 +648,7 @@ func _draw_glass(s: Control) -> void:
 			pp.append(pp[0])
 			s.draw_polyline(pp, Color("23262d"), lw + 1.5, true)
 			s.draw_polyline(pp, Color("7c8493"), lw * 0.35, true)
-	s.draw_rect(Rect2(tl, br - tl), Color("23262d"), false, lw + 1.0)
+	s.draw_polyline(_closed(edge), Color("23262d"), lw + 1.0, true)
 
 
 func _draw_easel(s: Control, r: Rect2, floor_y: float, behind: bool) -> void:
@@ -640,13 +692,7 @@ func _draw_base(s: Control, r: Rect2, floor_y: float) -> void:
 
 func _hook_normal(p: Vector2) -> Vector2:
 	## Outward direction (inches, Y up) from the outline at p.
-	var r := Hardware.outer_rect(model, _pw(), _ph())
-	var n := Vector2.ZERO
-	if absf(p.y - r.end.y) < 0.08: n.y += 1.0
-	if absf(p.y - r.position.y) < 0.08: n.y -= 1.0
-	if absf(p.x - r.position.x) < 0.08: n.x -= 1.0
-	if absf(p.x - r.end.x) < 0.08: n.x += 1.0
-	return n.normalized() if n != Vector2.ZERO else Vector2.UP
+	return Hardware.outward_normal(p, model, _pw(), _ph())
 
 
 func _draw_hook(s: Control, i: int) -> void:

@@ -153,6 +153,151 @@ static func find_pieces(shapes: Array[Dictionary], border: Rect2 = Rect2()) -> A
 	return out
 
 
+# ---------- panel shape: is the panel border a cut line? ----------
+
+## How the panel's outer edge is found (ProjectData.panel_shape):
+##  "auto"      - default. If nothing you drew reaches the panel border, the border is not a cut:
+##                your design's own closed outline is the panel edge, and the leftover region
+##                between it and the border is background (not a piece). As soon as any drawn
+##                line touches or runs along the border, the border is a cut line (framed panel).
+##  "rectangle" - the panel border is always a cut line; the region around a floating design is a
+##                piece of background glass.
+##  "outline"   - the design outline is always the edge: every region touching the border is
+##                background.
+const PANEL_SHAPES := ["auto", "rectangle", "outline"]
+
+
+## find_pieces() minus the background region the panel-shape rule removes. Everything that
+## consumes pieces (numbers, glass, pattern, layout, cut queue, renders, stats) goes through this.
+static func panel_pieces(shapes: Array[Dictionary], border: Rect2, mode := "auto") -> Array[Dictionary]:
+	var all := find_pieces(shapes, border)
+	for i in background_indices(all, shapes, border, mode):
+		all.remove_at(i)
+	return all
+
+
+## Indices (descending) of the pieces that are background under `mode`.
+static func background_indices(pieces: Array, shapes: Array, border: Rect2, mode := "auto") -> Array[int]:
+	var out: Array[int] = []
+	if mode == "rectangle" or not border.has_area() or pieces.is_empty():
+		return out
+	var touching: Array[int] = []
+	for i in pieces.size():
+		if _touches_border(pieces[i].poly, border):
+			touching.append(i)
+	if mode == "outline":
+		if touching.size() < pieces.size():  # never drop every piece
+			out = touching
+	else:
+		# auto: exactly one region touches the border, it is the bare border rectangle (no drawn
+		# line reaches the border), it surrounds a drawn closed design (it has islands), and
+		# nothing was drawn along the border itself.
+		if touching.size() == 1 and touching.size() < pieces.size():
+			var bg: Dictionary = pieces[touching[0]]
+			if not (bg.get("holes", []) as Array).is_empty() and _only_corners(bg.poly, border) and not _drawn_on_border(shapes, border):
+				out = touching
+	out.reverse()
+	return out
+
+
+## The panel's outer edge: the outer boundary of the union of all pieces (largest loop if the
+## design has separate islands), counter-clockwise. Pieces share vertices exactly, so an edge
+## used by two pieces is inside the panel and an edge used once is on its edge. Empty when
+## there are no pieces.
+static func outline(pieces: Array) -> PackedVector2Array:
+	var key := func(v: Vector2) -> Vector2i: return Vector2i(roundi(v.x / MERGE), roundi(v.y / MERGE))
+	var directed := {}  # Vector4i(a, b) -> [a, b]
+	for pc in pieces:
+		var poly: PackedVector2Array = pc.poly
+		if poly.size() < 3:
+			continue
+		var ccw := _signed_area(poly) > 0.0
+		for k in poly.size():
+			var a := poly[k]
+			var b := poly[(k + 1) % poly.size()]
+			if not ccw:
+				var t := a
+				a = b
+				b = t
+			var ka: Vector2i = key.call(a)
+			var kb: Vector2i = key.call(b)
+			if ka != kb:
+				directed[Vector4i(ka.x, ka.y, kb.x, kb.y)] = [a, b]
+	var next := {}  # start key -> [end key, start point]
+	for e in directed:
+		if not directed.has(Vector4i(e.z, e.w, e.x, e.y)):
+			next[Vector2i(e.x, e.y)] = [Vector2i(e.z, e.w), directed[e][0]]
+	var best := PackedVector2Array()
+	var best_a := 0.0
+	var seen := {}
+	for start in next:
+		if seen.has(start):
+			continue
+		var loop := PackedVector2Array()
+		var k: Vector2i = start
+		var guard := 0
+		while next.has(k) and not seen.has(k) and guard < 100000:
+			seen[k] = true
+			loop.append(next[k][1])
+			k = next[k][0]
+			guard += 1
+		if loop.size() >= 3 and k == start:
+			var a := _signed_area(loop)
+			if a > best_a:
+				best_a = a
+				best = loop
+	return _drop_collinear(best) if best.size() >= 3 else best
+
+
+static func _drop_collinear(poly: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var n := poly.size()
+	for i in n:
+		var a := poly[(i - 1 + n) % n]
+		var b := poly[i]
+		var c := poly[(i + 1) % n]
+		if absf((b - a).cross(c - b)) > 1e-6 * maxf(1.0, (b - a).length() * (c - b).length()):
+			out.append(b)
+	return out if out.size() >= 3 else poly
+
+
+static func _on_border(p: Vector2, r: Rect2) -> bool:
+	var tol := MERGE * 10.0
+	return r.grow(tol).has_point(p) and (absf(p.x - r.position.x) < tol or absf(p.x - r.end.x) < tol
+		or absf(p.y - r.position.y) < tol or absf(p.y - r.end.y) < tol)
+
+
+static func _touches_border(poly: PackedVector2Array, r: Rect2) -> bool:
+	for p in poly:
+		if _on_border(p, r):
+			return true
+	return false
+
+
+## True when every vertex of poly is a corner of r (the region is the bare border rectangle).
+static func _only_corners(poly: PackedVector2Array, r: Rect2) -> bool:
+	var tol := MERGE * 10.0
+	var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+	for p in poly:
+		var hit := false
+		for c in corners:
+			if p.distance_to(c) < tol:
+				hit = true
+		if not hit:
+			return false
+	return true
+
+
+## A straight edge drawn along the border (a box drawn on the panel edge, a line ending on it)
+## makes the border a cut line. Curves that touch it already split the border region.
+static func _drawn_on_border(shapes: Array, r: Rect2) -> bool:
+	for s in shapes:
+		for pr in Geo.primitives(s):
+			if pr.seg and (_on_border(pr.a, r) or _on_border(pr.b, r)):
+				return true
+	return false
+
+
 ## Index of the smallest piece containing p, or -1.
 static func piece_at(pieces: Array, p: Vector2) -> int:
 	var best := -1

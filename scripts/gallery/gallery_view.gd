@@ -455,6 +455,20 @@ func _collect() -> void:
 		title_label.text = "Gallery   %s   %s x %s in   %d pieces" % [proj.name, String.num(panel_w, 2), String.num(panel_h, 2), pieces.size()]
 
 
+## The panel's real outer edge when it is not the full rectangle (a design floating in the canvas
+## whose background the panel-shape rule dropped), else empty.
+func _shaped_outline() -> PackedVector2Array:
+	if canvas == null or canvas.pieces.is_empty():
+		return PackedVector2Array()
+	var o: PackedVector2Array = preload("res://scripts/pieces.gd").outline(canvas.pieces)
+	var r := Rect2(o[0], Vector2.ZERO) if not o.is_empty() else Rect2()
+	for p in o:
+		r = r.expand(p)
+	if o.size() == 4 and r.position.is_zero_approx() and r.size.is_equal_approx(Vector2(panel_w, panel_h)):
+		return PackedVector2Array()
+	return o
+
+
 ## Visible solder line width (in) for a foil width like "7/32": the foil on both edges minus 1/8 in glass, plus the gap.
 static func bead_width(foil: String) -> float:
 	var f := 0.21875
@@ -472,6 +486,7 @@ func _apply_all() -> void:
 	_collect()
 	var foil := str(canvas.project.foil) if canvas else "7/32"
 	art.panel_size = Vector2(panel_w, panel_h)
+	art.outline = _shaped_outline()
 	art.frame_in = Hardware.frame_width(hw) if not hw.is_empty() else 0.0
 	art.bead_in = bead_width(foil)
 	var long_side := maxf(panel_w, panel_h) + art.frame_in * 2.0

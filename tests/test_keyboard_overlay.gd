@@ -8,6 +8,7 @@ var failures := 0
 func _init() -> void:
 	_test_bindings()
 	_test_layout()
+	_test_alt_colors()
 	await _test_close()
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)
@@ -43,7 +44,7 @@ func _test_bindings() -> void:
 
 
 func _test_layout() -> void:
-	for sz in [Vector2(1440, 900), Vector2(1280, 720)]:
+	for sz in [Vector2(1920, 1080), Vector2(1440, 900), Vector2(1280, 720)]:
 		for v in KeyboardOverlay.VIEWS:
 			var tag := "%s %dx%d" % [v, sz.x, sz.y]
 			var lay := KeyboardOverlay.layout(sz, v)
@@ -76,17 +77,24 @@ func _test_layout() -> void:
 			check(full.encloses(panel), "card inside window, " + tag)
 
 
-## Leaders: no two cross or touch, none pass through another keycap or any label, labels stay apart.
+## Leaders: no two cross or touch, none pass over another mapped (tinted) keycap or any label,
+## labels stay apart. Passing over an unmapped key is allowed (but counted for the log). Any
+## crossing or mapped-key pass the layout does report must carry distinct alt colors.
 func _check_leaders(lay: Dictionary, tag: String) -> void:
 	var cs: Array = lay["callouts"]
 	var caps: Dictionary = lay["caps"]
+	var mapped := KeyboardOverlay.mapped_keys(lay["view"]) if lay["view"] != "mouse" else caps
 	var sx := 0
 	var sk := 0
+	var su := 0
 	var sl := 0
 	var ortho := true
 	var ends := 0
+	var crossed := []
 	for i in cs.size():
 		var pi: Array = cs[i]["path"]
+		var kk: String = cs[i]["key"]
+		var own := kk.get_slice("+", kk.get_slice_count("+") - 1)
 		for a in range(pi.size() - 1):
 			if not (is_equal_approx(pi[a].x, pi[a + 1].x) or is_equal_approx(pi[a].y, pi[a + 1].y)):
 				ortho = false
@@ -95,24 +103,55 @@ func _check_leaders(lay: Dictionary, tag: String) -> void:
 				for b in range(pj.size() - 1):
 					if KeyboardOverlay.segs_conflict(pi[a], pi[a + 1], pj[b], pj[b + 1], 0.0):
 						sx += 1
+						crossed.append([i, j])
 						printerr("    leaders cross: ", cs[i]["text"], " / ", cs[j]["text"])
 			for k in caps:
-				if k == cs[i]["key"] or (cs[i]["key"] as String).ends_with("+" + k) or k == (cs[i]["key"] as String).get_slice("+", (cs[i]["key"] as String).get_slice_count("+") - 1):
+				if k == kk or k == own:
 					continue
 				if KeyboardOverlay.seg_hits_rect(pi[a], pi[a + 1], caps[k], 0.0):
-					sk += 1
-					printerr("    leader of ", cs[i]["text"], " crosses key ", k)
+					if mapped.has(k):
+						sk += 1
+						printerr("    leader of ", cs[i]["text"], " crosses mapped key ", k)
+					else:
+						su += 1
 			for j in cs.size():
 				if j != i and KeyboardOverlay.seg_hits_rect(pi[a], pi[a + 1], cs[j]["rect"], 0.0):
 					sl += 1
 					printerr("    leader of ", cs[i]["text"], " crosses label ", cs[j]["text"])
 		if not (cs[i]["rect"] as Rect2).grow(1.5).has_point(pi[pi.size() - 1]):
 			ends += 1
+	if su > 0:
+		print("    (", su, " leader passes over unmapped keys, allowed) ", tag)
 	check(ortho, "leaders are orthogonal, " + tag)
 	check(ends == 0, "every leader ends on its label, " + tag)
 	check(sx == 0, "no leader crosses another leader, " + tag)
-	check(sk == 0, "no leader crosses another keycap, " + tag)
+	check(sk == 0, "no leader passes over another mapped key, " + tag)
 	check(sl == 0, "no leader crosses a label, " + tag)
+	if lay.has("conflicts"):
+		var conf: Dictionary = lay["conflicts"]
+		check(conf["cross"].is_empty() and conf["over"].is_empty(), "router left no crossings or mapped-key passes, " + tag)
+		var distinct := true
+		for x in conf["cross"]:
+			distinct = distinct and cs[x["a"]]["alt"] >= 0 and cs[x["a"]]["alt"] != cs[x["b"]]["alt"]
+		for o in conf["over"]:
+			distinct = distinct and cs[o["a"]]["alt"] >= 0
+		check(distinct, "any leftover conflict uses distinct alt colors, " + tag)
+	check(lay.get("fails", 0) == 0, "every binding routed, " + tag)
+
+
+## Fallback when a conflict cannot be routed away: the leaders involved get different alt colors.
+func _test_alt_colors() -> void:
+	var mk := func(pts: Array) -> Dictionary:
+		return {"key": "Q", "path": pts, "rect": Rect2(), "text": ""}
+	var cs := [mk.call([Vector2(0, 50), Vector2(100, 50)]), mk.call([Vector2(50, 0), Vector2(50, 100)]),
+		mk.call([Vector2(20, 0), Vector2(20, 100)]), mk.call([Vector2(300, 0), Vector2(300, 10)])]
+	var conf := KeyboardOverlay.leader_conflicts(cs, {"W": Rect2(295, 4, 10, 4)}, {"W": "draw"})
+	check(conf["cross"].size() == 2, "crossings found (synthetic)")
+	check(conf["over"].size() == 1 and conf["over"][0]["a"] == 3, "mapped-key pass found (synthetic)")
+	KeyboardOverlay._assign_alt_colors(cs, conf)
+	check(cs[0]["alt"] >= 0 and cs[0]["alt"] != cs[1]["alt"] and cs[0]["alt"] != cs[2]["alt"], "crossing leaders get distinct colors")
+	check(cs[3]["alt"] >= 0, "a leader over a mapped key gets an alt color")
+	check(KeyboardOverlay.ALT_COLORS.size() >= 2, "alt palette has at least two colors")
 
 
 func _test_close() -> void:
@@ -137,7 +176,11 @@ func _test_close() -> void:
 	f1.pressed = true
 	o.open()
 	o._input(f1)
-	check(not o.visible, "F1 closes")
+	check(not o.visible, "F1 closes a latched overlay")
+	var mouse_has_fit := false
+	for b in KeyboardOverlay.bindings("mouse"):
+		mouse_has_fit = mouse_has_fit or (b["label"] as String).contains("zoom fit")
+	check(mouse_has_fit, "mouse view lists MMB double-click zoom fit")
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
 	click.pressed = true

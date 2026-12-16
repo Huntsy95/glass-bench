@@ -104,6 +104,13 @@ func _build() -> void:
 	card = _card(root, "Workspace")
 	_mode_row(card)
 	_ribbon_row(card)
+	var rl := _small("Reset ribbon layout", func() -> void:
+		if main.get("ribbon") != null and main.ribbon.has_method("reset_order"):
+			main.ribbon.reset_order())
+	rl.name = "ResetRibbonLayout"
+	rl.tooltip_text = "Put the ribbon's buttons and groups back in their default order"
+	rl.size_flags_horizontal = Control.SIZE_SHRINK_END
+	card.add_child(rl)
 	grid_style = _option(card, "Grid style", ["Square", "Hex", "Polar", "Off"], _on_grid_style)
 	grid_step = _option(card, "Grid step", GRID_STEP_NAMES, _on_grid_step)
 	_check(card, "axes", "Show axes", func(on: bool) -> void: canvas.show_axes = on; canvas.queue_redraw())
@@ -452,6 +459,8 @@ func _sync_offcuts() -> void:
 
 func _on_grid_step(i: int) -> void:
 	canvas.grid_step_in = GRID_STEPS[i]
+	if not _syncing:
+		_save("grid_step", str(GRID_STEPS[i]))
 
 
 ## Re-read every control from the live state.
@@ -535,7 +544,7 @@ func reset_settings() -> void:
 		main.call("_set_grid", "square")
 	else:
 		canvas.grid_mode = "square"
-	canvas.grid_step_in = 0.25
+	canvas.grid_step_in = DesignCanvas.DEFAULT_GRID_STEP_IN
 	canvas.show_axes = true
 	canvas.show_pieces = true
 	canvas.set_hud(true)
@@ -559,6 +568,10 @@ func reset_settings() -> void:
 		main.call("set_mode", "designer", false)
 	Sfx.reset_defaults(false)
 	Juice.set_reduce_motion(false, false)
+	if main.has_method("set_stats_overlay"):
+		main.call("set_stats_overlay", false, false)
+	if main.has_method("_props_dock_auto"):
+		main.call_deferred("_props_dock_auto")  # file removed below: back to auto collapse
 	# main's setters write the file again; remove it so it is truly defaults.
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SETTINGS_PATH))
 	_after()

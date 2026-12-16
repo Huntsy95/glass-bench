@@ -19,11 +19,11 @@ const FOOTER := "Command line on: type aliases like L, TR, MI then Space. Typed 
 ## One row per binding. Ctrl-set keys are the letter pressed with Ctrl ("Shift+S" = Ctrl+Shift+S).
 ## Mouse-set keys are pseudo ids; "side" says which column the callout sits in.
 const BINDINGS := [
-	{"key": "V", "label": "Select", "cat": "draw", "set": "keys"},
+	{"key": "V", "label": "Pointer", "cat": "draw", "set": "keys"},
 	{"key": "L", "label": "Line", "cat": "draw", "set": "keys"},
 	{"key": "A", "label": "Arc", "cat": "draw", "set": "keys"},
 	{"key": "C", "label": "Circle", "cat": "draw", "set": "keys"},
-	{"key": "B", "label": "Box", "cat": "draw", "set": "keys"},
+	{"key": "B", "label": "Rectangle", "cat": "draw", "set": "keys"},
 	{"key": "S", "label": "Spline", "cat": "draw", "set": "keys"},
 	{"key": "N", "label": "Polygon", "cat": "draw", "set": "keys"},
 	{"key": "T", "label": "Trim", "cat": "modify", "set": "keys"},
@@ -66,6 +66,7 @@ const BINDINGS := [
 	{"key": "DragL", "label": "Drag left: crossing select", "cat": "draw", "set": "mouse", "side": "L"},
 	{"key": "Wheel", "label": "Wheel: zoom", "cat": "view", "set": "mouse", "side": "R"},
 	{"key": "MMB", "label": "Middle drag: pan", "cat": "view", "set": "mouse", "side": "R"},
+	{"key": "MMB2", "label": "MMB×2: zoom fit", "cat": "view", "set": "mouse", "side": "R"},
 	{"key": "RMB", "label": "Right click: end chain / clear", "cat": "other", "set": "mouse", "side": "R"},
 ]
 
@@ -91,17 +92,33 @@ const CAP_INS := 0.2
 const TRK := 0.135
 const TURN := 0.5
 const SIDE_BIAS := 2.0
-## Distance from the keyboard edge to the first label lane, and the gap between lanes (pixels).
-const EDGE0 := 14.0
-const LANE_GAP := 7.0
-const MAX_TRACKS := 10
+## Leader routing costs (units of length): passing over an unmapped key is fine but a gutter is
+## nicer; passing over a mapped (tinted) key, crossing another leader (sharing a grid node) or
+## running along another leader are near-hard. HIST_COST is added to a node each pass it stays
+## contested. ROUTE_PASSES bounds the rip-up-and-reroute passes.
+const UNMAPPED_COST := 6.0
+const MAPPED_COST := 40.0
+const CROSS_COST := 60.0
+const OVERLAP_COST := 300.0
+const HIST_COST := 20.0
+const ROUTE_PASSES := 8
+## Pitch of the jog tracks between the keyboard edge and a label lane (pixels). The lane grows by
+## one pitch per track the labels need, so there is no fixed track limit.
 const TRACK_P := 6.0
+## Leaders that still cross or pass over a mapped key take these colors instead (layout "alt").
+const ALT_COLORS := [Color("ff5c7a"), Color("4fd8ff"), Color("f4f4f4"), Color("ffa53d"), Color("b28dff"), Color("7dff8a")]
 
 static var _route_cache := {}
 var view := "keys"
 var _lay := {}
 var _view_buttons := {}
-var _title_dim: String = "Click, Esc or F1 to close"
+var _title_dim: String = "Hold F1 to peek · double-tap F1 to keep it open · Esc closes"
+## F1 behavior: holding F1 shows the overlay and letting go hides it; a second tap within
+## DOUBLE_TAP_MS latches it open, and the next F1 (or Esc, or a click) closes it.
+const DOUBLE_TAP_MS := 300
+## True when the overlay stays open after F1 is let go (double-tap, the help icon, HELP).
+var latched := false
+var _last_f1_ms := -100000
 var _full_button: Button
 var _close_button: Button
 ## When true, open() pops in (alpha + scale 0.92 -> 1) and close() plays it in reverse.
@@ -238,11 +255,28 @@ static func _tracks(c: float, half: float) -> Array:
 	return t
 
 
+## Keys drawn tinted in a view (base key names; Ctrl itself is lit in the Ctrl view) -> category.
+static func mapped_keys(view_name: String) -> Dictionary:
+	var d := {}
+	for b in bindings(view_name):
+		var k: String = b["key"]
+		d[k.get_slice("+", k.get_slice_count("+") - 1)] = b["cat"]
+	if view_name == "ctrl":
+		d["LCtrl"] = "files"
+		d["RCtrl"] = "files"
+	return d
+
+
 static func _build_graph(view_name: String) -> Dictionary:
 	var cells := _key_units()
+	var mk := mapped_keys(view_name)
 	var caps := []
+	var cap_keys := []
+	var cap_mapped := PackedByteArray()
 	for k in cells:
 		caps.append((cells[k] as Rect2).grow(-CAP_INS + 0.03))
+		cap_keys.append(k)
+		cap_mapped.append(1 if mk.has(k) else 0)
 	var bs := bindings(view_name)
 	# Dots: up dot near the cap's top, down dot near its bottom; repeat bindings on a key shift sideways.
 	var items := []
@@ -253,8 +287,10 @@ static func _build_graph(view_name: String) -> Dictionary:
 		seen[cell.position] = n + 1
 		var ax := cell.get_center().x + (0.0 if n == 0 else (0.22 if n % 2 == 1 else -0.22))
 		var row := _row_of(cell)
-		items.append({"id": _bid(b), "cell": cell, "ax": snappedf(ax, 0.001), "row": row, "up": side_up(b)})
-	# Coordinates of the routing grid.
+		var kk: String = b["key"]
+		var base := kk.get_slice("+", kk.get_slice_count("+") - 1)
+		items.append({"id": _bid(b), "cell": cell, "ax": snappedf(ax, 0.001), "row": row, "up": side_up(b), "ci": cap_keys.find(base)})
+	# Coordinates of the routing grid: bound-key centers, the gaps between caps, and the row gutters.
 	var xset := {}
 	var yset := {0.0: true, KB_UNITS.y: true}
 	var x := 0.0
@@ -308,43 +344,48 @@ static func _build_graph(view_name: String) -> Dictionary:
 	var xcaps := []
 	for xv in xs:
 		var l := []
-		for c in caps:
+		for ci in caps.size():
+			var c: Rect2 = caps[ci]
 			if c.position.x < xv and xv < c.end.x:
-				l.append(c)
+				l.append(ci)
 		xcaps.append(l)
 	var ycaps := []
 	for yv in ys:
 		var l := []
-		for c in caps:
+		for ci in caps.size():
+			var c: Rect2 = caps[ci]
 			if c.position.y < yv and yv < c.end.y:
-				l.append(c)
+				l.append(ci)
 		ycaps.append(l)
+	# Edge tables: -1 no edge, 0 a free edge, ci + 1 the edge passes over cap ci (a mapped cap wins).
 	var blocked := PackedByteArray()
 	blocked.resize(nx * ny)
-	var he := PackedByteArray()  # edge (ix,iy)-(ix+1,iy) free
-	var ve := PackedByteArray()  # edge (ix,iy)-(ix,iy+1) free
-	he.resize(nx * ny)
-	ve.resize(nx * ny)
+	var hcap := PackedInt32Array()  # edge (ix,iy)-(ix+1,iy)
+	var vcap := PackedInt32Array()  # edge (ix,iy)-(ix,iy+1)
+	hcap.resize(nx * ny)
+	vcap.resize(nx * ny)
+	hcap.fill(-1)
+	vcap.fill(-1)
 	for ix in nx:
 		for iy in ny:
 			var id := ix * ny + iy
-			for c in xcaps[ix]:
-				if c.position.y < ys[iy] and ys[iy] < c.end.y:
+			for ci in xcaps[ix]:
+				if (caps[ci] as Rect2).position.y < ys[iy] and ys[iy] < (caps[ci] as Rect2).end.y:
 					blocked[id] = 1
 			if ix + 1 < nx and iy > 0 and iy < ny - 1:
-				var ok := true
-				for c in ycaps[iy]:
-					if c.position.x < xs[ix + 1] and xs[ix] < c.end.x:
-						ok = false
-						break
-				he[id] = 1 if ok else 0
+				var hit := 0
+				for ci in ycaps[iy]:
+					var c: Rect2 = caps[ci]
+					if c.position.x < xs[ix + 1] and xs[ix] < c.end.x and (hit == 0 or cap_mapped[ci] == 1):
+						hit = ci + 1
+				hcap[id] = hit
 			if iy + 1 < ny:
-				var ok2 := true
-				for c in xcaps[ix]:
-					if c.position.y < ys[iy + 1] and ys[iy] < c.end.y:
-						ok2 = false
-						break
-				ve[id] = 1 if ok2 else 0
+				var hit2 := 0
+				for ci in xcaps[ix]:
+					var c: Rect2 = caps[ci]
+					if c.position.y < ys[iy + 1] and ys[iy] < c.end.y and (hit2 == 0 or cap_mapped[ci] == 1):
+						hit2 = ci + 1
+				vcap[id] = hit2
 	# Start nodes: the nearest track above / below each key's cap.
 	for it in items:
 		var cell: Rect2 = it["cell"]
@@ -352,27 +393,18 @@ static func _build_graph(view_name: String) -> Dictionary:
 		var iu := 0
 		var idn := ny - 1
 		if it["row"] > 0:
-			iu = 0
 			for iy in ny:
 				if ys[iy] < cell.position.y + CAP_INS - 0.001:
 					iu = iy
 		if it["row"] < ROW_Y.size() - 1 or cell.position.y < float(ROW_Y[ROW_Y.size() - 1]) - 0.01:
-			idn = ny - 1
 			for iy in range(ny - 1, -1, -1):
 				if ys[iy] > cell.end.y - CAP_INS + 0.001:
 					idn = iy
 		it["ix"] = ix
 		it["iu"] = iu
 		it["id_"] = idn
-	var top_ports := []
-	var bot_ports := []
-	for ix in nx:
-		if ve[ix * ny] == 1:
-			top_ports.append(xs[ix])
-		if ve[ix * ny + ny - 2] == 1:
-			bot_ports.append(xs[ix])
-	return {"xs": xs, "ys": ys, "he": he, "ve": ve, "blocked": blocked, "items": items, "nx": nx, "ny": ny,
-		"top_ports": top_ports, "bot_ports": bot_ports}
+	return {"xs": xs, "ys": ys, "hcap": hcap, "vcap": vcap, "blocked": blocked, "items": items, "nx": nx, "ny": ny,
+		"cap_keys": cap_keys, "cap_mapped": cap_mapped}
 
 
 ## Routes of a view with every port free (pixel independent, cached).
@@ -386,65 +418,65 @@ static func routes(view_name: String) -> Dictionary:
 	return _route_cache[key]
 
 
-## Routes every binding of a view to a port inside its label's span. goals: {id: [gl, gr]} (unit x
-## range on the keyboard's top or bottom edge, per side_up). Returns {routes: {id: {pts, up}}, fails}.
+## Routes every binding of a view to a port on the keyboard's top or bottom edge inside its goal
+## span. goals: {id: [gl, gr]} (unit x range). Cost-based: length and turns are cheap, passing over
+## an unmapped key costs a little, passing over a mapped (tinted) key or sharing a grid node with
+## another leader (a crossing) costs a lot. Negotiated rip-up and reroute: every pass reroutes each
+## leader against the others, and nodes that stay contested get dearer each pass.
+## Returns {routes: {id: {pts, up, over}}, fails, bad} (bad = crossings + mapped-key passes left).
 static func route_items(view_name: String, goals: Dictionary) -> Dictionary:
 	var g := _graph(view_name)
-	var xs: Array = g["xs"]
-	var ys: Array = g["ys"]
-	var nx: int = g["nx"]
-	var ny: int = g["ny"]
-	var items: Array = g["items"]
-	for it in items:
-		if goals.has(it["id"]):
-			it["gl"] = goals[it["id"]][0]
-			it["gr"] = goals[it["id"]][1]
+	var items := []
+	for it0 in g["items"]:
+		if goals.has(it0["id"]):
+			var it: Dictionary = it0.duplicate()
+			it["gl"] = goals[it0["id"]][0]
+			it["gr"] = goals[it0["id"]][1]
+			items.append(it)
+	items.sort_custom(func(a, c): return _hard(a) < _hard(c))
+	var nn: int = g["nx"] * g["ny"]
+	var use := PackedInt32Array()
+	use.resize(nn)
+	var euse := PackedInt32Array()
+	euse.resize(nn * 2)
+	var hist := PackedFloat32Array()
+	hist.resize(nn)
+	var cur := {}
 	var best := {}
-	var best_fail := 1 << 30
-	var rng := RandomNumberGenerator.new()
-	var prio := {}
-	for attempt in 60:
-		var order := items.duplicate()
-		rng.seed = attempt * 7919 + 1
-		var noise := {}
+	var best_bad := 1 << 30
+	for _pass in ROUTE_PASSES:
 		for it in items:
-			noise[it["id"]] = _hard(it) * (0.0 if attempt == 0 else 1.0) + rng.randf() * 120.0 * minf(attempt, 4.0) - 5000.0 * prio.get(it["id"], 0)
-		order.sort_custom(func(a, c): return noise[a["id"]] < noise[c["id"]])
-		var blk: PackedByteArray = (g["blocked"] as PackedByteArray).duplicate()
-		for it in items:
-			blk[it["ix"] * ny + it["iu"]] = 1
-			blk[it["ix"] * ny + it["id_"]] = 1
-		var res := {}
-		var fails := 0
-		for it in order:
-			if not goals.has(it["id"]):
-				continue
-			var flip: Dictionary = it.duplicate()
-			flip["up"] = not it["up"]
-			var pa: Dictionary = _route_one(it, xs, ys, g["he"], g["ve"], blk.duplicate(), nx, ny)
-			var pb: Dictionary = _route_one(flip, xs, ys, g["he"], g["ve"], blk.duplicate(), nx, ny)
-			var use: Dictionary = it
-			if pa.is_empty() or (not pb.is_empty() and _plen(pb["pts"]) + SIDE_BIAS < _plen(pa["pts"])):
-				use = flip
-			var p: Dictionary = _route_one(use, xs, ys, g["he"], g["ve"], blk, nx, ny) if not (pa.is_empty() and pb.is_empty()) else {}
-			if p.is_empty():
-				fails += 1
-				prio[it["id"]] = prio.get(it["id"], 0) + 1
-			else:
-				res[it["id"]] = p
-		if fails < best_fail:
-			best_fail = fails
-			best = res
-		if fails == 0:
+			var id: String = it["id"]
+			if cur.has(id):
+				_mark(cur[id], use, euse, -1)
+				cur.erase(id)
+			var r := _route_one(it, g, use, euse, hist)
+			if not r.is_empty():
+				cur[id] = r
+				_mark(r, use, euse, 1)
+		var bad := (items.size() - cur.size()) * 1000
+		for n in nn:
+			if use[n] > 1:
+				bad += use[n] - 1
+				hist[n] += HIST_COST
+		for id in cur:
+			bad += int(cur[id]["over"])
+		if bad < best_bad:
+			best_bad = bad
+			best = cur.duplicate()
+		if bad == 0:
 			break
-	return {"routes": best, "fails": best_fail}
+	var out := {}
+	for id in best:
+		out[id] = {"pts": best[id]["pts"], "up": best[id]["up"], "over": best[id]["over"]}
+	return {"routes": out, "fails": items.size() - best.size(), "bad": best_bad}
 
 
-static func _plen(pts: Array) -> float:
-	var t := 0.0
-	for i in range(1, pts.size()):
-		t += absf(pts[i].x - pts[i - 1].x) + absf(pts[i].y - pts[i - 1].y)
-	return t
+static func _mark(r: Dictionary, use: PackedInt32Array, euse: PackedInt32Array, d: int) -> void:
+	for n in r["nodes"]:
+		use[n] += d
+	for e in r["edges"]:
+		euse[e] += d
 
 
 static func _hard(it: Dictionary) -> float:
@@ -452,77 +484,134 @@ static func _hard(it: Dictionary) -> float:
 	return float(r if it["up"] else ROW_Y.size() - 1 - r) * 100.0 + it["ax"]
 
 
-## A* over the track grid with a turn penalty; marks the nodes it uses in blk.
-static func _route_one(it: Dictionary, xs: Array, ys: Array, he: PackedByteArray, ve: PackedByteArray, blk: PackedByteArray, nx: int, ny: int) -> Dictionary:
+## A* over the track grid (state = node and heading, so turns can cost). Starts on the gutter node
+## just above or below the key; ends on the top or bottom edge (the non-preferred side costs
+## SIDE_BIAS). Returns {pts, up, nodes, edges, over} or {} when no path exists.
+static func _route_one(it: Dictionary, g: Dictionary, use: PackedInt32Array, euse: PackedInt32Array, hist: PackedFloat32Array) -> Dictionary:
+	var xs: Array = g["xs"]
+	var ys: Array = g["ys"]
+	var nx: int = g["nx"]
+	var ny: int = g["ny"]
+	var hcap: PackedInt32Array = g["hcap"]
+	var vcap: PackedInt32Array = g["vcap"]
+	var blocked: PackedByteArray = g["blocked"]
+	var cap_mapped: PackedByteArray = g["cap_mapped"]
+	var nn := nx * ny
+	var ns := nn * 4
 	var ix: int = it["ix"]
-	var iu: int = it["iu"]
-	var idn: int = it["id_"]
-	var starts := []
-	for s in [[iu, 0], [idn, 1]]:
-		starts.append(s)
-	# own start nodes are free for this route
-	var saved := [blk[ix * ny + iu], blk[ix * ny + idn]]
-	blk[ix * ny + iu] = 0
-	blk[ix * ny + idn] = 0
-	var dist := {}
-	var prev := {}
-	var hf := PackedFloat64Array()
-	var hs := PackedInt32Array()
-	var pref_up: bool = it["up"]
-	var goal_iy := 0 if pref_up else ny - 1
+	var own: int = it["ci"]
+	var top_y: float = ys[0]
+	var bot_y: float = ys[ny - 1]
+	var bu := 0.0 if it["up"] else SIDE_BIAS
+	var bd := SIDE_BIAS if it["up"] else 0.0
 	var gl: float = it["gl"]
 	var gr: float = it["gr"]
-	for s in starts:
-		var st: int = (ix * ny + s[0]) * 4 + (0 if s[1] == 0 else 1)
-		dist[st] = 0.0
-		prev[st] = -1
-		_hpush(hf, hs, _hh(float(xs[ix]), float(ys[s[0]]), float(ys[goal_iy]), gl, gr), st)
+	var dist := PackedFloat64Array()
+	dist.resize(ns + nn)
+	dist.fill(INF)
+	var prev := PackedInt32Array()
+	prev.resize(ns + nn)
+	prev.fill(-1)
+	var done := PackedByteArray()
+	done.resize(ns + nn)
+	var hf := PackedFloat64Array()
+	var hs := PackedInt32Array()
+	for s in [[it["iu"], 0], [it["id_"], 1]]:
+		var node: int = ix * ny + s[0]
+		var st: int = node * 4 + s[1]
+		var c0: float = use[node] * CROSS_COST + hist[node]
+		if c0 < dist[st]:
+			dist[st] = c0
+			_hpush(hf, hs, c0 + minf(absf(float(ys[s[0]]) - top_y) + bu, absf(bot_y - float(ys[s[0]])) + bd), st)
 	var goal := -1
 	var dxs := [0, 0, -1, 1]
 	var dys := [-1, 1, 0, 0]
 	while hs.size() > 0:
 		var st := _hpop(hf, hs)
+		if done[st] == 1:
+			continue
+		done[st] = 1
+		if st >= ns:
+			goal = st
+			break
 		var node := st >> 2
 		var d := st & 3
 		var cx := node / ny
 		var cy := node % ny
-		var g: float = dist[st]
-		if cy == goal_iy and xs[cx] >= gl - 0.001 and xs[cx] <= gr + 0.001:
-			goal = st
-			break
+		var gc: float = dist[st]
+		if (cy == 0 or cy == ny - 1) and xs[cx] >= gl - 0.001 and xs[cx] <= gr + 0.001:
+			var t := ns + node
+			var tc := gc + (bu if cy == 0 else bd)
+			if tc < dist[t]:
+				dist[t] = tc
+				prev[t] = st
+				_hpush(hf, hs, tc, t)
+			continue
 		for nd in 4:
 			var nxi: int = cx + dxs[nd]
 			var nyi: int = cy + dys[nd]
 			if nxi < 0 or nxi >= nx or nyi < 0 or nyi >= ny:
 				continue
-			var free := false
+			var cap := -1
+			var e := 0
 			match nd:
-				0: free = ve[cx * ny + nyi] == 1
-				1: free = ve[cx * ny + cy] == 1
-				2: free = he[nxi * ny + cy] == 1
-				3: free = he[cx * ny + cy] == 1
-			if not free or blk[nxi * ny + nyi] == 1:
+				0:
+					e = cx * ny + nyi
+					cap = vcap[e]
+					e += nn
+				1:
+					e = cx * ny + cy
+					cap = vcap[e]
+					e += nn
+				2:
+					e = nxi * ny + cy
+					cap = hcap[e]
+				3:
+					e = cx * ny + cy
+					cap = hcap[e]
+			if cap < 0:
+				continue
+			var nnode := nxi * ny + nyi
+			if blocked[nnode] == 1:
 				continue
 			var step := absf(float(ys[nyi]) - float(ys[cy])) + absf(float(xs[nxi]) - float(xs[cx]))
-			var ng := g + step + (TURN if nd != d else 0.0)
-			var ns := (nxi * ny + nyi) * 4 + nd
-			if not dist.has(ns) or ng < dist[ns]:
-				dist[ns] = ng
-				prev[ns] = st
-				_hpush(hf, hs, ng + _hh(float(xs[nxi]), float(ys[nyi]), float(ys[goal_iy]), gl, gr), ns)
-	blk[ix * ny + iu] = saved[0]
-	blk[ix * ny + idn] = saved[1]
+			if nd != d:
+				step += TURN
+			if cap > 0:
+				step += MAPPED_COST if (cap_mapped[cap - 1] == 1 and cap - 1 != own) else UNMAPPED_COST
+			step += use[nnode] * CROSS_COST + hist[nnode] + euse[e] * OVERLAP_COST
+			var ng := gc + step
+			var nst := nnode * 4 + nd
+			if ng < dist[nst]:
+				dist[nst] = ng
+				prev[nst] = st
+				var ry := float(ys[nyi])
+				var hx := maxf(0.0, maxf(gl - float(xs[nxi]), float(xs[nxi]) - gr))
+				_hpush(hf, hs, ng + hx + minf(ry - top_y + bu, bot_y - ry + bd), nst)
 	if goal < 0:
 		return {}
-	var nodes := []
-	var cur := goal
+	var nodes := PackedInt32Array()
+	var cur := prev[goal]
 	while cur >= 0:
-		nodes.push_front(cur >> 2)
+		nodes.insert(0, cur >> 2)
 		cur = prev[cur]
-	for nd in nodes:
-		blk[nd] = 1
-	blk[ix * ny + iu] = 1
-	blk[ix * ny + idn] = 1
+	var edges := PackedInt32Array()
+	var over := 0
+	for i in range(1, nodes.size()):
+		var a := nodes[i - 1]
+		var b := nodes[i]
+		var e := 0
+		var cap := 0
+		if a / ny == b / ny:
+			e = mini(a, b)
+			cap = vcap[e]
+			e += nn
+		else:
+			e = mini(a, b)
+			cap = hcap[e]
+		edges.append(e)
+		if cap > 0 and cap_mapped[cap - 1] == 1 and cap - 1 != own:
+			over += 1
 	var cell: Rect2 = it["cell"]
 	var first_y: float = ys[nodes[0] % ny]
 	var up_first: bool = first_y < cell.position.y + 0.5
@@ -540,12 +629,7 @@ static func _route_one(it: Dictionary, xs: Array, ys: Array, he: PackedByteArray
 			continue
 		pts.append(p)
 	var last: Vector2 = pts[pts.size() - 1]
-	return {"pts": pts, "up": last.y < KB_UNITS.y * 0.5}
-
-
-static func _hh(x: float, y: float, gy: float, gl: float, gr: float) -> float:
-	return absf(y - gy) + maxf(0.0, maxf(gl - x, x - gr))
-
+	return {"pts": pts, "up": last.y < KB_UNITS.y * 0.5, "nodes": nodes, "edges": edges, "over": over}
 
 static func _hpush(hf: PackedFloat64Array, hs: PackedInt32Array, f: float, s: int) -> void:
 	hf.append(f)
@@ -745,14 +829,12 @@ static func _place_lane(ports: Array, lo: float, hi: float, kb_h: float, dir: fl
 		if not changed:
 			break
 		for k in n:
-			if lvl[k] > MAX_TRACKS:
+			if lvl[k] > n:  # a cycle in the "must be outside of" constraints: no layering exists
 				return {}
 	var tracks := 0
 	for i in n:
 		if not straight[i]:
 			tracks = maxi(tracks, lvl[i] + 1)
-	if tracks > MAX_TRACKS:
-		return {}
 	var edge := 4.0 + tracks * TRACK_P + 3.0
 	var near: float = -edge if dir < 0.0 else kb_h + edge
 	var rects := []
@@ -854,13 +936,72 @@ static func _layout_keys(lay: Dictionary, mid: Rect2, view_name: String) -> void
 				path = [items[i]["pts"][0] + dy, items[i]["pts"][0] + dy]
 			callouts.append({"binding": b, "key": b["key"], "cat": b["cat"], "text": callout_text(b), "rect": rect,
 				"path": path, "from": path[path.size() - 1], "to": path[0]})
+	var conf := leader_conflicts(callouts, capr, mapped_keys(view_name))
+	_assign_alt_colors(callouts, conf)
 	lay["u"] = u
 	lay["fs"] = res["fs"]
 	lay["fails"] = fails + (bs.size() - callouts.size())
 	lay["keys"] = keys
 	lay["caps"] = capr
 	lay["callouts"] = callouts
+	lay["conflicts"] = conf
 	lay["kb_rect"] = Rect2(x0, y0, KB_UNITS.x * u, res["kb_h"])
+
+
+## Leader problems left after routing, in pixels: {cross: [{a, b, at}], over: [{a, key}]} where
+## a / b index callouts, at is where the pair meets, and key is a mapped keycap a passes over
+## (its own key excluded).
+static func leader_conflicts(callouts: Array, caps: Dictionary, mapped: Dictionary) -> Dictionary:
+	var cross := []
+	var over := []
+	for i in callouts.size():
+		var pi: Array = callouts[i]["path"]
+		var kk: String = callouts[i]["key"]
+		var own := kk.get_slice("+", kk.get_slice_count("+") - 1)
+		for j in range(i + 1, callouts.size()):
+			var pj: Array = callouts[j]["path"]
+			var hit := false
+			for a in range(pi.size() - 1):
+				for b in range(pj.size() - 1):
+					if segs_conflict(pi[a], pi[a + 1], pj[b], pj[b + 1], 0.0):
+						var ra := _seg_box(pi[a], pi[a + 1], 0.01)
+						cross.append({"a": i, "b": j, "at": ra.intersection(_seg_box(pj[b], pj[b + 1], 0.01)).get_center()})
+						hit = true
+						break
+				if hit:
+					break
+		for k in mapped:
+			if k == own or not caps.has(k):
+				continue
+			for a in range(pi.size() - 1):
+				if seg_hits_rect(pi[a], pi[a + 1], caps[k], 0.0):
+					over.append({"a": i, "key": k})
+					break
+	return {"cross": cross, "over": over}
+
+
+## Gives every leader in a conflict an "alt" palette index (others keep -1 = category color) so
+## that leaders that meet differ from each other, and differ from the key they pass over.
+static func _assign_alt_colors(callouts: Array, conf: Dictionary) -> void:
+	var nb := {}
+	for c in callouts:
+		c["alt"] = -1
+	for x in conf["cross"]:
+		nb[x["a"]] = (nb.get(x["a"], []) as Array) + [x["b"]]
+		nb[x["b"]] = (nb.get(x["b"], []) as Array) + [x["a"]]
+	for o in conf["over"]:
+		if not nb.has(o["a"]):
+			nb[o["a"]] = []
+	var ids: Array = nb.keys()
+	ids.sort()
+	for i in ids:
+		var taken := {}
+		for j in nb[i]:
+			taken[callouts[j]["alt"]] = true
+		var k := 0
+		while taken.has(k):
+			k += 1
+		callouts[i]["alt"] = k % ALT_COLORS.size()
 
 
 static func _layout_mouse(lay: Dictionary, mid: Rect2) -> void:
@@ -872,7 +1013,7 @@ static func _layout_mouse(lay: Dictionary, mid: Rect2) -> void:
 	var pitch := minf(lh + 12.0, h * 0.36 / 3.0)
 	lh = minf(lh, pitch - 5.0)
 	var bs := bindings("mouse")
-	var dot_x := {"LMB": 0.28, "Shift+LMB": 0.28, "DragR": 0.28, "DragL": 0.28, "Wheel": 0.5, "MMB": 0.5, "RMB": 0.74}
+	var dot_x := {"LMB": 0.28, "Shift+LMB": 0.28, "DragR": 0.28, "DragL": 0.28, "Wheel": 0.5, "MMB": 0.5, "MMB2": 0.5, "RMB": 0.74}
 	var keys := {}
 	var callouts := []
 	for side in ["L", "R"]:
@@ -929,7 +1070,36 @@ func _init() -> void:
 	resized.connect(_relayout)
 
 
-func open() -> void:
+## F1 went down while the overlay is shut (main calls this). Returns "latch" for the second tap of
+## a double-tap, else "hold" (shown until F1 is let go). now_ms is for tests.
+func f1_down(now_ms := -1) -> String:
+	var t := Time.get_ticks_msec() if now_ms < 0 else now_ms
+	var dbl := t - _last_f1_ms <= DOUBLE_TAP_MS
+	_last_f1_ms = -100000 if dbl else t
+	return "latch" if dbl else "hold"
+
+
+## F1 while the overlay is up: press closes a latched overlay (or latches a held one on a quick
+## second tap); release hides a held one. Echo repeats are ignored.
+func _f1_event(k: InputEventKey, now_ms := -1) -> void:
+	if k.echo:
+		return
+	var t := Time.get_ticks_msec() if now_ms < 0 else now_ms
+	if k.pressed:
+		if latched:
+			close()
+		elif t - _last_f1_ms <= DOUBLE_TAP_MS:
+			latched = true
+			_last_f1_ms = -100000
+		else:
+			close()  # the release went missing (focus lost): treat this press as the close
+	elif not latched:
+		close()
+
+
+## latch = false: the F1 hold mode (closes when F1 is let go).
+func open(latch := true) -> void:
+	latched = latch
 	if _tween:
 		_tween.kill()
 	closing = false
@@ -953,6 +1123,7 @@ func open() -> void:
 func close() -> void:
 	if not visible or closing:
 		return
+	latched = false
 	if animate and is_inside_tree():
 		closing = true
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1013,7 +1184,9 @@ func _key_event(event: InputEvent) -> bool:
 	if not visible or closing or not (event is InputEventKey):
 		return false
 	var k := event as InputEventKey
-	if k.pressed and not k.echo and (k.keycode == KEY_ESCAPE or k.keycode == KEY_F1):
+	if k.keycode == KEY_F1:
+		_f1_event(k)
+	elif k.pressed and not k.echo and k.keycode == KEY_ESCAPE:
 		close()
 	return true
 
@@ -1116,11 +1289,7 @@ func _draw() -> void:
 	draw_string(font, Vector2(panel.position.x + pad, ty), "Controls", HORIZONTAL_ALIGNMENT_LEFT, -1, int(base_fs * 1.5), pal["text"])
 	var tw := font.get_string_size("Controls", HORIZONTAL_ALIGNMENT_LEFT, -1, int(base_fs * 1.5)).x
 	draw_string(font, Vector2(panel.position.x + pad + tw + 14.0, ty), _title_dim, HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(11, base_fs - 3), pal["dim"])
-	var bound := {}
-	for b in bindings(view):
-		bound[b["key"]] = b["cat"]
-		if view == "ctrl" and (b["key"] as String).begins_with("Shift+"):
-			bound[(b["key"] as String).substr(6)] = b["cat"]
+	var bound := mapped_keys(view)
 	if view == "mouse":
 		_draw_mouse(pal, font, fs)
 	else:
@@ -1144,10 +1313,23 @@ func _draw() -> void:
 			if cap != "":
 				_text_in(font, cap, Rect2(r.position, r.size - Vector2(0, 3)), clampi(int(float(_lay["u"]) * 0.3), 10, 18), txt)
 	# Leaders, dots, labels
+	# Every leader sits on an ink underlay; a leader in a conflict (layout "alt") takes a palette
+	# color unlike the category colors and a wider halo, so it reads apart where it meets another.
+	var alts := []
+	for ac in ALT_COLORS:
+		var far := true
+		for cc in cats.values():
+			var dc := Vector3(ac.r - cc.r, ac.g - cc.g, ac.b - cc.b)
+			far = far and dc.length() > 0.3
+		if far:
+			alts.append(ac)
+	if alts.size() < 2:
+		alts = ALT_COLORS.duplicate()
 	for c in _lay["callouts"]:
-		var col: Color = cats[c["cat"]]
+		var alt: int = c.get("alt", -1)
+		var col: Color = cats[c["cat"]] if alt < 0 else alts[alt % alts.size()]
 		var pl := PackedVector2Array(c["path"])
-		draw_polyline(pl, ink, 4.0, true)
+		draw_polyline(pl, ink, 4.0 if alt < 0 else 6.0, true)
 		draw_polyline(pl, col, 2.0, true)
 		draw_circle(c["to"], 4.5, ink)
 		draw_circle(c["to"], 2.8, col)

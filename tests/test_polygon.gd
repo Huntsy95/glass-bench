@@ -197,7 +197,14 @@ func _test_pieces_undo_save() -> void:
 	_type(c, "i")
 	_type(c, "2")
 	c.refresh_pieces()
-	check(c.pieces.size() == 2, "hexagon inside the panel gives 2 pieces (%d)" % c.pieces.size())
+	# Panel shape auto: a hexagon floating in the panel is a hexagon panel (the region around it is
+	# background, not a piece). With the border as a cut (rectangle) it is 2 pieces.
+	check(c.pieces.size() == 1, "hexagon inside the panel is a 1 piece hexagon panel (%d)" % c.pieces.size())
+	c.project.panel_shape = "rectangle"
+	c.refresh_pieces()
+	check(c.pieces.size() == 2, "hexagon inside a rectangle-bordered panel gives 2 pieces (%d)" % c.pieces.size())
+	c.project.panel_shape = "auto"
+	c.refresh_pieces()
 	var areas: Array = c.pieces.map(func(p: Dictionary) -> float: return p.area)
 	var hex := 1.5 * sqrt(3.0) * 4.0
 	check(areas.any(func(a: float) -> bool: return absf(a - hex) < 1e-3), "hexagon piece area")

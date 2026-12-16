@@ -18,15 +18,16 @@ extends Node
 const SETTINGS_PATH := "user://settings.cfg"
 const RATE := 22050
 const POOL := 8
-const UI_CUES := ["click", "hover", "toggle_on", "toggle_off", "step_change", "open_popup", "close_popup"]
+## No "step_change" cue: playtest feedback dropped the tab swish; step tabs click like any button.
+const UI_CUES := ["click", "hover", "toggle_on", "toggle_off", "open_popup", "close_popup"]
 const LOOP_CUES := ["grind", "sizzle", "tape", "score"]
-const CUES := ["click", "hover", "toggle_on", "toggle_off", "step_change", "open_popup", "close_popup",
+const CUES := ["click", "hover", "toggle_on", "toggle_off", "open_popup", "close_popup",
 	"error", "success", "tink", "snap", "crunch", "crack", "grind", "sizzle", "tape", "score"]
 ## Per-cue base loudness (dB) and pitch jitter (+/- fraction).
-const LEVEL := {"click": -6.0, "hover": -20.0, "toggle_on": -8.0, "toggle_off": -9.0, "step_change": -8.0,
+const LEVEL := {"click": -6.0, "hover": -20.0, "toggle_on": -8.0, "toggle_off": -9.0,
 	"open_popup": -10.0, "close_popup": -12.0, "error": -8.0, "success": -6.0, "tink": -6.0, "snap": -5.0,
 	"crunch": -7.0, "crack": -4.0, "grind": -12.0, "sizzle": -14.0, "tape": -15.0, "score": -14.0}
-const JITTER := {"hover": 0.03, "click": 0.04, "toggle_on": 0.02, "toggle_off": 0.02, "step_change": 0.02}
+const JITTER := {"hover": 0.03, "click": 0.012, "toggle_on": 0.01, "toggle_off": 0.01}
 ## Minigame `sfx` names -> [cue, pitch multiplier, extra dB].
 const GAME_MAP := {
 	"tink": ["tink", 1.0, 0.0], "snap": ["snap", 1.0, 0.0], "crunch": ["crunch", 1.0, 0.0],
@@ -285,19 +286,15 @@ static func _make(cue: String) -> AudioStreamWAV:
 	var loop := LOOP_CUES.has(cue)
 	match cue:
 		"click":
-			s = _tone(0.045, 1500.0, 900.0, 0.010, 0.5, "sine")
-			_mix(s, _noise_burst(r, 0.012, 0.004, 0.25, 0.35), 0)
+			s = _thump(r, 200.0, 135.0, 0.8)
+		"toggle_on":
+			s = _thump(r, 165.0, 120.0, 0.62)
+			_mix(s, _thump(r, 230.0, 175.0, 0.62), int(0.045 * RATE))
+		"toggle_off":
+			s = _thump(r, 225.0, 170.0, 0.6)
+			_mix(s, _thump(r, 160.0, 115.0, 0.6), int(0.045 * RATE))
 		"hover":
 			s = _tone(0.03, 2300.0, 2300.0, 0.008, 0.25, "sine")
-		"toggle_on":
-			s = _tone(0.05, 660.0, 700.0, 0.02, 0.4, "tri")
-			_mix(s, _tone(0.07, 990.0, 1000.0, 0.03, 0.4, "tri"), int(0.04 * RATE))
-		"toggle_off":
-			s = _tone(0.05, 880.0, 860.0, 0.02, 0.38, "tri")
-			_mix(s, _tone(0.07, 587.0, 560.0, 0.03, 0.38, "tri"), int(0.04 * RATE))
-		"step_change":
-			s = _whoosh(r, 0.22, 0.25)
-			_mix(s, _bell(0.35, 1318.5, 0.12, 0.22), int(0.05 * RATE))
 		"open_popup":
 			s = _tone(0.08, 480.0, 920.0, 0.035, 0.4, "sine")
 		"close_popup":
@@ -351,6 +348,41 @@ static func _tone(dur: float, f0: float, f1: float, tau: float, amp: float, wave
 	return out
 
 
+## Dull hollow thump (UI click): a low sine body gliding f0 -> f1 (~120-220 Hz) with a soft 4 ms
+## attack and a quick decay, a tiny woody knock (short dull noise + a damped ~520 Hz partial), all
+## through a two-pole low-pass so nothing clicks bright.
+static func _thump(r: RandomNumberGenerator, f0: float, f1: float, amp: float) -> PackedFloat32Array:
+	var dur := 0.07
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var ph := 0.0
+	var atk := 0.004 * RATE
+	for i in n:
+		var t := float(i) / n
+		ph += lerpf(f0, f1, sqrt(t)) / RATE
+		var env := minf(1.0, i / atk) * exp(-float(i) / (0.016 * RATE)) * (1.0 - t)
+		out[i] = (sin(TAU * ph) + 0.18 * sin(TAU * ph * 2.0)) * env * amp
+	var knock := _noise_burst(r, 0.012, 0.0025, 0.12, 0.22)
+	for i in knock.size():
+		var kt := float(i) / RATE
+		knock[i] += sin(TAU * 520.0 * kt) * exp(-kt / 0.004) * 0.08 * minf(1.0, i / (0.001 * RATE))
+	_mix(out, knock, int(0.001 * RATE))
+	_lowpass(out, 900.0)
+	_lowpass(out, 900.0)
+	out.resize(n)
+	return out
+
+
+## In-place one-pole low-pass at `fc` Hz.
+static func _lowpass(s: PackedFloat32Array, fc: float) -> void:
+	var a := 1.0 - exp(-TAU * fc / RATE)
+	var y := 0.0
+	for i in s.size():
+		y += a * (s[i] - y)
+		s[i] = y
+
+
 ## Glassy bell: inharmonic partials with their own decays.
 static func _bell(dur: float, f: float, tau: float, amp: float) -> PackedFloat32Array:
 	var parts := [[1.0, 1.0, 1.0], [2.756, 0.45, 0.6], [5.404, 0.22, 0.4], [8.933, 0.08, 0.25]]
@@ -377,23 +409,6 @@ static func _noise_burst(r: RandomNumberGenerator, dur: float, tau: float, brigh
 	for i in n:
 		y += a * (r.randf_range(-1.0, 1.0) - y)
 		out[i] = y * exp(-float(i) / (tau * RATE)) * amp
-	return out
-
-
-## Soft whoosh: noise through a low-pass whose cutoff swells and falls.
-static func _whoosh(r: RandomNumberGenerator, dur: float, amp: float) -> PackedFloat32Array:
-	var n := int(dur * RATE)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var y := 0.0
-	var y2 := 0.0
-	for i in n:
-		var t := float(i) / n
-		var env := sin(PI * t) * sin(PI * t)
-		var a := 0.04 + 0.22 * env
-		y += a * (r.randf_range(-1.0, 1.0) - y)
-		y2 += a * (y - y2)
-		out[i] = y2 * env * amp * 3.0
 	return out
 
 

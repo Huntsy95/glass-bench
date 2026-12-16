@@ -599,6 +599,9 @@ func _gui_input(event: InputEvent) -> void:
 			zoom(0.9)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			zoom(1.0 / 0.9)
+		elif mb.pressed and mb.double_click and mb.button_index == MOUSE_BUTTON_MIDDLE:
+			fit_view()  # double-click the wheel: fit
+			_drag = 0
 		elif mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			if mb.pressed:
 				_drag = 2 if mb.shift_pressed else 1

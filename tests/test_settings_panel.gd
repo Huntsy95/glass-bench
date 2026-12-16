@@ -70,7 +70,7 @@ func _init() -> void:
 
 	p.reset_settings()
 	check(c.show_axes and c.show_hud and c.snap_enabled and not c.ortho, "reset canvas flags")
-	check(c.grid_mode == "square" and is_equal_approx(c.grid_step_in, 0.25) and c.snaps["mid"], "reset grid and snaps")
+	check(c.grid_mode == "square" and is_equal_approx(c.grid_step_in, 0.5) and c.snaps["mid"], "reset grid (1/2 in step) and snaps")
 	check(m.theme_id == "workshop" and m.cmdline_on, "reset theme and command line")
 	check(m.ribbon.pos == "top" and not c.show_numbers, "reset ribbon position and numbers")
 	check(p._read("paper", "letter") == "letter" and not FileAccess.file_exists(SettingsPanel.SETTINGS_PATH), "reset clears file")

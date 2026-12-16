@@ -13,6 +13,42 @@ func check(cond: bool, label: String) -> void:
 		printerr("  FAIL ", label)
 
 
+func _pcm(w: AudioStreamWAV) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for i in range(0, w.data.size() - 1, 2):
+		out.append(w.data.decode_s16(i) / 32000.0)
+	return out
+
+
+## Strongest frequency (Hz) between 60 and 4000 by a coarse DFT scan.
+func _dominant_hz(s: PackedFloat32Array) -> float:
+	var best := 0.0
+	var best_e := -1.0
+	var f := 60.0
+	while f <= 4000.0:
+		var e := _band_energy(s, f, f)
+		if e > best_e:
+			best_e = e
+			best = f
+		f += 10.0 if f < 600.0 else 50.0
+	return best
+
+
+func _band_energy(s: PackedFloat32Array, f0: float, f1: float) -> float:
+	var tot := 0.0
+	var f := f0
+	while f <= f1:
+		var re := 0.0
+		var im := 0.0
+		for i in s.size():
+			var a := TAU * f * i / Sfx.RATE
+			re += s[i] * cos(a)
+			im += s[i] * sin(a)
+		tot += re * re + im * im
+		f += 25.0
+	return tot
+
+
 ## Layout rect (position + size): what containers assign. Control.get_rect() folds in scale.
 func _lr(c: Control) -> Rect2:
 	return Rect2(c.position, c.size)
@@ -45,6 +81,26 @@ func _init() -> void:
 	check(all_ok, "all %d cues generated, non-empty and audible" % Sfx.CUES.size())
 	check(Sfx.stream("grind").loop_mode == AudioStreamWAV.LOOP_FORWARD and Sfx.stream("click").loop_mode == AudioStreamWAV.LOOP_DISABLED, "loop cues loop, UI cues do not")
 	check(Sfx.stream("click").get_length() < 0.1 and Sfx.stream("hover").get_length() < 0.06, "UI blips are short")
+	# --- click: low, dull, hollow thump ---
+	var clk := _pcm(Sfx.stream("click"))
+	var f_click := _dominant_hz(clk)
+	check(f_click >= 110.0 and f_click <= 230.0, "click body sits low (%.0f Hz, 120-220 target)" % f_click)
+	check(_band_energy(clk, 1500.0, 5000.0) < _band_energy(clk, 100.0, 300.0) * 0.05, "click is low-passed: little energy above 1.5 kHz")
+	var pk := 0
+	var pk_v := 0.0
+	for i in clk.size():
+		if absf(clk[i]) > pk_v:
+			pk_v = absf(clk[i])
+			pk = i
+	check(pk > int(0.002 * Sfx.RATE), "click has a soft attack (peak at %.1f ms)" % (pk * 1000.0 / Sfx.RATE))
+	var tail := 0.0
+	for i in range(int(0.05 * Sfx.RATE), clk.size()):
+		tail = maxf(tail, absf(clk[i]))
+	check(tail < pk_v * 0.15, "click decays quickly")
+	check(float(Sfx.JITTER["click"]) <= 0.02, "click pitch barely varies")
+	for t in ["toggle_on", "toggle_off"]:
+		var f := _dominant_hz(_pcm(Sfx.stream(t)))
+		check(f >= 100.0 and f <= 260.0, "%s matches the thump (%.0f Hz)" % [t, f])
 
 	root.size = Vector2i(1440, 900)
 	var m: Node = load("res://scenes/main.tscn").instantiate()
@@ -110,17 +166,18 @@ func _init() -> void:
 	check(Sfx.play("tink"), "UI sounds off still lets glass cues play")
 	Sfx.set_ui_sounds(true, false)
 
-	# --- step change: sound, sliding pill, step buttons do not double-click ---
-	var sc := int(Sfx.counts.get("step_change", 0))
+	# --- step change: no swish (dropped after playtest), sliding pill, tabs click like buttons ---
+	var before := Sfx.counts.duplicate()
 	m.show_step(1)
 	await _frames(3)
-	check(int(Sfx.counts.get("step_change", 0)) == sc + 1, "changing step plays step_change")
+	check(Sfx.counts == before, "changing step plays no sound of its own (tab swish dropped)")
+	check(not Sfx.CUES.has("step_change") and not Sfx.UI_CUES.has("step_change"), "step_change cue removed")
 	var pill: Control = Juice.instance.pill
 	check(pill != null and pill.visible and pill.top_level, "step pill exists, top-level (outside container layout)")
 	await _frames(20)
 	var br: Rect2 = m.step_buttons[1].get_global_rect()
 	check(pill != null and absf(pill.get_global_rect().get_center().x - br.get_center().x) < 2.0, "pill slid under the new step tab")
-	check(String(m.step_buttons[0].get_meta("sfx_cue", "")) == "none", "step tabs leave the sound to step_change")
+	check(String(m.step_buttons[0].get_meta("sfx_cue", "")) == "", "step tabs use the normal click")
 	m.show_step(0)
 	await _frames(20)
 

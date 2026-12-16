@@ -153,6 +153,7 @@ class Board extends Control:
 		_bad.clear()
 		var sh: Variant = sheet()
 		if sh == null:
+			queue_redraw()  # still redraw: a lifted piece must follow the cursor even with no sheet
 			return
 		var tmp: Dictionary = sh.duplicate()
 		tmp.placements = sh.placements.duplicate()
@@ -236,6 +237,9 @@ class Board extends Control:
 				refresh_bad()
 			elif ev.button_index == MOUSE_BUTTON_LEFT and not ev.pressed and not drag.is_empty():
 				_drop()
+			elif ev.button_index == MOUSE_BUTTON_MIDDLE and ev.pressed and ev.double_click:
+				tray_scroll = 0.0  # double-click the wheel: back to the fitted view (the sheet always fits)
+				queue_redraw()
 			elif ev.button_index == MOUSE_BUTTON_RIGHT and ev.pressed:
 				var k := _hit_sheet(ev.position)
 				if k >= 0:
@@ -548,8 +552,22 @@ func refresh(auto := false) -> void:
 		auto_layout()
 	else:
 		_drop_stale()
+		_ensure_sheet()
 		_rebuild_tabs()
 		_board.refresh_bad()
+
+
+## Manual layout (Artisan) starts with every piece in the tray. A glass with no sheet yet gets one
+## empty sheet so there is somewhere to drop pieces: without it a tray drag never landed and the
+## lifted piece did not follow the cursor.
+func _ensure_sheet() -> void:
+	if _state.has(gid) and _state[gid].sheets.is_empty() and not _by_glass.get(gid, []).is_empty():
+		_state[gid].sheets.append(_empty_sheet(_state[gid].size))
+		sheet_i = 0
+
+
+func _empty_sheet(sz: Vector2) -> Dictionary:
+	return {"size": sz, "placements": [], "factory_edges": GlassStock.rect_edges(sz)}
 
 
 ## Backdrop behind the sheets: a darker card tone, gentler on light themes so it stays airy.
@@ -944,6 +962,7 @@ func _rebuild_tabs() -> void:
 func _select(g: String) -> void:
 	gid = g
 	sheet_i = 0
+	_ensure_sheet()
 	_rebuild_tabs()
 	_board.refresh_bad()
 
@@ -957,7 +976,7 @@ func _go(d: int) -> void:
 func _add_sheet() -> void:
 	if not _state.has(gid):
 		return
-	_state[gid].sheets.append({"size": _state[gid].size, "placements": [], "factory_edges": GlassStock.rect_edges(_state[gid].size)})
+	_state[gid].sheets.append(_empty_sheet(_state[gid].size))
 	sheet_i = _state[gid].sheets.size() - 1
 	_after_change()
 

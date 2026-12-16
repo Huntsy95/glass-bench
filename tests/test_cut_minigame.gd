@@ -19,6 +19,10 @@ func _init() -> void:
 	_test_slower_pressure()
 	_test_slower_pliers()
 	_test_gauge_placement()
+	_test_decay_sim()
+	_test_gauge_readability()
+	_test_vector_cutter()
+	_test_risk_target()
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)
 
@@ -186,7 +190,10 @@ func _run(g: CutMinigame, speed: float, pressure_ok: bool, wobble := 0.0, tool_r
 				g.tension_hold(true)
 			CutMinigame.Phase.BREAK_TENSION:
 				g.step(dt)
-				if (peak and g.tension >= 0.985) or (not peak and g.tension >= 0.45):
+				var c := (g.target.x + g.target.y) * 0.5
+				var hw := (g.target.y - g.target.x) * 0.5
+				var miss := maxf(g.target.x - g.tension, g.tension - g.target.y)
+				if (peak and absf(g.tension - c) <= hw * 0.5) or (not peak and g.tension > 0.01 and miss >= 0.2):
 					g.tension_hold(false)
 			CutMinigame.Phase.BREAK_FX:
 				g.step(0.05)
@@ -252,6 +259,8 @@ const OLD_RATES := {
 	"artisan": {"rise": 1.5, "decay": 0.95, "drift": 0.075},
 	"master": {"rise": 1.7, "decay": 1.1, "drift": 0.1},
 }
+## Decay after the first slow-down pass; the "falls 60% slower" pass multiplies these by ~0.4.
+const PREV_DECAY := {"apprentice": 0.48, "artisan": 0.57, "master": 0.66}
 const OLD_DRIFT_FREQ := [1.25, 3.3]
 const OLD_TENSION_BASE := 2.4
 const OLD_TENSION_ACCEL := 1.1
@@ -301,7 +310,9 @@ func _test_slower_pressure() -> void:
 		var rise_cut := 1.0 - float(c["rise"]) / float(o["rise"])
 		var decay_cut := 1.0 - float(c["decay"]) / float(o["decay"])
 		check(rise_cut >= 0.3 and rise_cut <= 0.5, "%s rise slowed %d%% (%.2f -> %.2f)" % [id, roundi(rise_cut * 100), o["rise"], c["rise"]])
-		check(decay_cut >= 0.3 and decay_cut <= 0.5, "%s decay slowed %d%% (%.2f -> %.2f)" % [id, roundi(decay_cut * 100), o["decay"], c["decay"]])
+		var prev := float(PREV_DECAY[id])
+		check(absf(float(c["decay"]) / prev - 0.4) < 0.02, "%s decay ~0.4x the last tuning (%.3f -> %.3f): falls 60%% slower" % [id, prev, c["decay"]])
+		check(decay_cut > 0.7, "%s decay well under the original %.2f" % [id, o["decay"]])
 		check(float(c["drift"]) < float(o["drift"]), "%s band drift softened" % id)
 	check(CutMinigame.DRIFT_FREQ_SLOW < OLD_DRIFT_FREQ[0] and CutMinigame.DRIFT_FREQ_FAST < OLD_DRIFT_FREQ[1], "band wanders slower")
 	for i in order.size() - 1:
@@ -367,4 +378,102 @@ func _test_gauge_placement() -> void:
 	check(ScoreLine.distance_to_polyline(r.get_center(), line) > r.size.length() * 0.5, "gauge clears the line being scored")
 	var edge := g.gauge_rect(Vector2(g._board.end.x - 10, g._board.position.y + 10))
 	check(g._board.encloses(edge), "gauge flips to stay on the board near a corner")
+	g.free()
+
+
+func _test_decay_sim() -> void:
+	var g := CutMinigame.new()
+	g.autostart_demo = false
+	g.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())
+	g.choose_relief(true)
+	g.cutter_press(g.cutter_anchor())
+	g.pressure = 0.8
+	g.set_pressure_held(false)
+	g.step(0.5)
+	var fell := 0.8 - g.pressure
+	check(absf(fell - 0.5 * float(g.cfg["decay"])) < 1e-3, "released pressure falls at cfg decay (%.3f in 0.5 s)" % fell)
+	check(fell < 0.5 * float(PREV_DECAY["artisan"]) * 0.45, "and about 60%% slower than before (%.3f vs %.3f)" % [fell, 0.5 * float(PREV_DECAY["artisan"])])
+	g.free()
+
+
+func _test_gauge_readability() -> void:
+	check(CutMinigame.GAUGE_SIZE.x >= 96 and CutMinigame.GAUGE_SIZE.y >= 70, "gauge card is bigger (%s)" % str(CutMinigame.GAUGE_SIZE))
+	check(CutMinigame.GAUGE_BAR_W >= 14.0 and float(CutMinigame.GAUGE_BAR_H[2]) >= 30.0, "gauge bars are chunkier")
+	check(CutMinigame.gauge_word({"bars": 1, "dir": 1}) == "LIGHT" and CutMinigame.gauge_word({"bars": 3, "dir": 0}) == "GOOD"
+		and CutMinigame.gauge_word({"bars": 1, "dir": -1}) == "HEAVY", "gauge word: LIGHT / GOOD / HEAVY")
+	var ok := true
+	for b in [1, 2, 3]:
+		var lit := CutMinigame.gauge_color(b)
+		if absf(lit.get_luminance() - CutMinigame.GAUGE_UNLIT.get_luminance()) < 0.12 or absf(lit.get_luminance() - CutMinigame.PANEL_DARK.darkened(0.35).get_luminance()) < 0.3:
+			ok = false
+	check(ok, "lit bars contrast with unlit bars and the solid backing")
+	# still clears the line with the bigger card, at several points along the first score
+	var g := CutMinigame.new()
+	g.autostart_demo = false
+	g.size = Vector2(1440, 900)
+	g.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())
+	g.choose_relief(true)
+	g._layout()
+	var sc := g.current_score()
+	var line := g._px_poly(sc["pts"])
+	var clear := true
+	for f in [0.0, 0.25, 0.5, 0.75]:
+		sc["s"] = float(sc["length"]) * f
+		var tip := g.to_px(ScoreLine.point_at(sc["pts"], float(sc["s"])))
+		var r := g.gauge_rect(tip)
+		if r.has_point(tip) or ScoreLine.distance_to_polyline(r.get_center(), line) <= r.size.length() * 0.5:
+			clear = false
+	check(clear, "bigger gauge never covers the tip or the line being scored")
+	g.free()
+
+
+func _test_vector_cutter() -> void:
+	var src := (load("res://scripts/game/cut_minigame.gd") as GDScript).source_code
+	check(not src.contains("draw_texture_rect(CUTTER") and not src.contains("cursors/cutter.svg\")"), "cutter is not a raster texture")
+	var parts := CutMinigame.cutter_parts()
+	check(parts.size() >= 4, "cutter drawn from vector parts")
+	var g := CutMinigame.new()
+	var a := g._cutter_xf(Vector2(100, 100), 1.0)
+	var b := g._cutter_xf(Vector2(100, 100), 4.0)
+	check((a * CutMinigame.CUTTER_TIP).distance_to(Vector2(100, 100)) < 0.01 and (b * CutMinigame.CUTTER_TIP).distance_to(Vector2(100, 100)) < 0.01, "wheel tip stays on the hotspot at any scale")
+	var body: PackedVector2Array = parts[0]["poly"]
+	var s1 := (a * body[0]).distance_to(a * body[10])
+	var s4 := (b * body[0]).distance_to(b * body[10])
+	check(absf(s4 / s1 - 4.0) < 0.01, "shapes scale as geometry (no resampled bitmap)")
+	g.free()
+
+
+func _test_risk_target() -> void:
+	var g := CutMinigame.new()
+	g.autostart_demo = false
+	g.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())
+	g.choose_relief(true)
+	var straight := {}
+	var conc := {}
+	for sc in g.scores:
+		if sc["kind"] == "straight" and straight.is_empty():
+			straight = sc
+		if sc["kind"] == "concave":
+			conc = sc
+	var r_safe := g.break_risk(straight)
+	var t_safe := g.break_target(straight)
+	# risky: skipped relief on the inside curve, gappy score, long thin piece flagged by CutSafety
+	g.relief_used = false
+	conc["gaps"] = [Vector2(0.0, float(conc["length"]) * 0.3)]
+	g.glass["risk"] = 0.8
+	var r_risky := g.break_risk(conc)
+	var t_risky := g.break_target(conc)
+	check(r_risky > r_safe + 0.4, "risky break scores higher risk (%.2f vs %.2f)" % [r_risky, r_safe])
+	check((t_risky.y - t_risky.x) < (t_safe.y - t_safe.x) * 0.6, "risky target is smaller (%.2f vs %.2f)" % [t_risky.y - t_risky.x, t_safe.y - t_safe.x])
+	var off_safe := absf((t_safe.x + t_safe.y) * 0.5 - 0.5)
+	var off_risky := absf((t_risky.x + t_risky.y) * 0.5 - 0.5)
+	check(off_safe < 0.1 and off_risky > 0.2, "safe target centred (%.2f), risky one off-centre (%.2f)" % [off_safe, off_risky])
+	check(t_risky.x >= 0.0 and t_risky.y <= 1.0, "risky target stays on the meter")
+	check(CutMinigame.risk_word(r_safe) == "SAFE" and CutMinigame.risk_word(r_risky) in ["RISKY", "DANGER"], "risk words: %s / %s" % [CutMinigame.risk_word(r_safe), CutMinigame.risk_word(r_risky)])
+	check(CutMinigame.timing_for((t_risky.x + t_risky.y) * 0.5, t_risky) == 1.0 and CutMinigame.timing_for(t_risky.x, t_risky) >= CutMinigame.PEAK_ZONE - 1e-4, "release inside the window has no timing risk")
+	check(CutMinigame.timing_for(t_risky.x - 0.2, t_risky) < 0.6, "release outside the window is risky")
+	# choose_tool latches the window for the current break
+	g._begin_break()
+	g.choose_tool(String(g.current_break_score()["tool"]))
+	check(g.target == g.break_target(g.current_break_score()), "choosing the pliers sets the target window")
 	g.free()

@@ -113,9 +113,11 @@ func _run(m: Node) -> void:
 	m._unhandled_key_input(_key(KEY_F10, false, true))
 	check(m.theme.default_font.resource_path.ends_with("SpaceGrotesk.ttf"), "Shift+F10 keeps Space Grotesk")
 	m.apply_theme(th)
-	# Header icons: Add layer is an icon, Move here is short
-	var add_b := m.find_child("AddLayer", true, false) as Button
+	# Layer manager (wrench / LAYER): Add layer carries an icon
+	var lm: LayerManager = m.open_layer_manager()
+	var add_b := lm.find_child("AddLayer", true, false) as Button
 	check(add_b != null and (add_b.icon != null or add_b.text == "+"), "Add layer is an icon button")
+	lm.hide()
 	# Area tool Enter with command line on
 	c.set_tool("area")
 	c.click_at(Vector2(0, 0), false, true)
@@ -133,10 +135,13 @@ func _run(m: Node) -> void:
 	# Layer buttons / info panel never take focus
 	await process_frame
 	var bad := 0
-	for b in m.layers_box.find_children("*", "BaseButton", true, false):
+	lm = m.open_layer_manager()
+	await process_frame
+	for b in lm.rows_box.find_children("*", "BaseButton", true, false):
 		if (b as Control).focus_mode != Control.FOCUS_NONE:
 			bad += 1
 	check(bad == 0, "layer row buttons have no focus")
+	lm.hide()
 	await _test_overlay_layout(m)
 	await _test_controls_overlay(m)
 	# Undo of rescale re-syncs the size fields

@@ -32,7 +32,7 @@ const GlassAssign := preload("res://scripts/glass_assign.gd")
 const Poly := preload("res://scripts/polygon.gd")
 const MEASURE_TOOLS := ["dist", "radius", "angle", "area"]  ## never change shapes
 const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar", "scale", "path_array"]
-const DRAW_TOOLS := ["line", "box", "circle", "arc", "spline", "arc_sce", "arc_cse", "circle_d", "circle_2p", "circle_3p", "circle_ttr", "box_center", "box_3p", "polygon"]
+const DRAW_TOOLS := ["line", "polyline", "line_al", "spline_cv", "box", "circle", "arc", "spline", "arc_sce", "arc_cse", "circle_d", "circle_2p", "circle_3p", "circle_ttr", "box_center", "box_3p", "polygon"]
 const PICK_HOVER_TOOLS := ["trim", "offset", "fillet", "chamfer", "path_array", "circle_ttr"]
 
 const PX_PER_IN := 48.0
@@ -87,7 +87,9 @@ const PHOTO_ROT_OFFSET_PX := 28.0
 var tool := "select"
 var extend_mode := false  ## trim tool: plain clicks extend instead of cut (EXTEND command)
 var grid_mode := "square"
-var grid_step_in := 0.25
+## Default grid step for new installs and settings Reset (was 0.25 in; 1/2 in after playtest).
+const DEFAULT_GRID_STEP_IN := 0.5
+var grid_step_in := DEFAULT_GRID_STEP_IN
 var snap_enabled := true
 var snaps := {"end": true, "mid": true, "center": true, "intersection": true, "tangent": true, "grid": true}
 var show_axes := true
@@ -123,6 +125,7 @@ var _glass_undo: Array = []  ## {tag = _undo.size() when taken, snap}
 var _glass_redo: Array = []
 
 var _clicks: Array[Vector2] = []
+var _line_ang: Variant = null  ## line_al: the typed (or clicked) angle in degrees, null until given
 var _hover := Vector2.ZERO
 var _hover_raw := Vector2.ZERO
 var _snap_kind := ""
@@ -237,6 +240,108 @@ func set_layer_prop(i: int, key: String, value: Variant) -> void:
 		queue_redraw()
 
 
+## Undo step that also restores the layer table (reorder, delete, reset).
+func push_layer_undo() -> void:
+	_push_undo()
+	_undo[-1] = _snapshot(false, true)
+
+
+func rename_layer(i: int, lname: String) -> bool:
+	lname = lname.strip_edges()
+	if i < 0 or i >= project.layers.size() or lname == "":
+		return false
+	var other := project.find_layer(lname)
+	if other >= 0 and other != i:
+		return false
+	project.layers[i]["name"] = lname
+	layer_list_changed.emit()
+	return true
+
+
+## Moves layer `from` to index `to`; shapes keep their layer (indices are remapped). Undoable.
+func move_layer(from: int, to: int) -> bool:
+	var n := project.layers.size()
+	to = clampi(to, 0, n - 1)
+	if from < 0 or from >= n or from == to:
+		return false
+	push_layer_undo()
+	var order: Array = range(n)
+	order.remove_at(from)
+	order.insert(to, from)
+	_apply_layer_order(order)
+	return true
+
+
+## Deletes a layer; its shapes move to the first remaining layer. Keeps at least one layer. Undoable.
+func delete_layer(i: int) -> bool:
+	if i < 0 or i >= project.layers.size() or project.layers.size() <= 1:
+		return false
+	push_layer_undo()
+	var order: Array = range(project.layers.size())
+	order.remove_at(i)
+	_apply_layer_order(order)  # the deleted layer is not in the map: its shapes land on slot 0
+	return true
+
+
+## Default layer set: default layers get their stock color / weight / line type / cut flag and are
+## shown and unlocked (missing ones come back), in stock order; other layers follow, back to theme
+## color, hairline, solid, shown and unlocked. Shapes stay on their layers. Undoable.
+func reset_layers() -> void:
+	push_layer_undo()
+	var defs := ProjectData.default_layers()
+	var old := project.layers
+	var used := {}
+	var order: Array = []  # old index per new slot, -1 = new default layer
+	var out: Array[Dictionary] = []
+	for d in defs:
+		var at := -1
+		for k in old.size():
+			if not used.has(k) and String(old[k].name).to_lower() == String(d.name).to_lower():
+				at = k
+				break
+		if at >= 0:
+			used[at] = true
+		order.append(at)
+		out.append(d.duplicate())
+	for k in old.size():
+		if used.has(k):
+			continue
+		var l: Dictionary = old[k].duplicate()
+		var base := ProjectData.make_layer(String(l.name), null, 0.0, "solid", bool(l.get("cuts", true)))
+		order.append(k)
+		out.append(base)
+	var remap := {}
+	for slot in order.size():
+		if order[slot] >= 0:
+			remap[order[slot]] = slot
+	for s in project.shapes:
+		s["layer"] = remap.get(project.layer_of(s), 0)
+	project.current_layer = remap.get(project.current_layer, 0)
+	project.layers = out
+	selection.clear()
+	layer_list_changed.emit()
+	layers_changed.emit()
+	shapes_changed.emit()
+	queue_redraw()
+
+
+## order[new index] = old index.
+func _apply_layer_order(order: Array) -> void:
+	var remap := {}
+	var out: Array[Dictionary] = []
+	for slot in order.size():
+		remap[order[slot]] = slot
+		out.append(project.layers[order[slot]])
+	for s in project.shapes:
+		s["layer"] = remap.get(int(s.get("layer", 0)), 0)
+	project.current_layer = remap.get(project.current_layer, 0)
+	project.layers = out
+	layer_list_changed.emit()
+	layers_changed.emit()
+	shapes_changed.emit()
+	queue_redraw()
+
+
 func layer_color(i: int) -> Color:
 	var c: Variant = project.layers[i].color
 	return c if c is Color else C_LINE
@@ -276,7 +381,8 @@ func rescale_all(factor: float) -> bool:
 
 ## Recomputes the closed pieces (glass patterns) from the current lines.
 func refresh_pieces() -> void:
-	pieces = Pieces.find_pieces(project.cut_shapes(), Rect2(0, 0, project.width_in, project.height_in))
+	# panel_pieces: the background around a floating design is not a piece (Pieces.PANEL_SHAPES).
+	pieces = Pieces.panel_pieces(project.cut_shapes(), Rect2(0, 0, project.width_in, project.height_in), project.panel_shape)
 	_piece_tris = []
 	for pc in pieces:
 		var poly: PackedVector2Array = pc.poly
@@ -285,6 +391,15 @@ func refresh_pieces() -> void:
 	_rebuild_glass_fx()
 	_rebuild_numbers()
 	queue_redraw()
+
+
+## Panel shape (Pieces.PANEL_SHAPES): is the panel border a cut line? Re-finds the pieces.
+func set_panel_shape(mode: String) -> bool:
+	if not mode in Pieces.PANEL_SHAPES:
+		return false
+	project.panel_shape = mode
+	shapes_changed.emit()  # -> _rebuild_cache -> refresh_pieces
+	return true
 
 
 ## Same numbering as the pattern export (reading order), cached for the overlay.
@@ -342,6 +457,62 @@ func glass_info(id: String) -> Dictionary:
 		if g.get("id", "") == id:
 			return g
 	return {}
+
+
+## Glass tool swatch: a small rounded chip of current_glass (colour, texture hint, ink outline)
+## riding down-right of the cursor while it is over the canvas. Empty Rect2 when hidden.
+const SWATCH_SIZE := Vector2(34, 26)
+const SWATCH_OFFSET := Vector2(18, 16)
+
+
+func glass_swatch_rect() -> Rect2:
+	if current_glass == "" or tool != "glass" or not _mouse_in or glass_info(current_glass).is_empty():
+		return Rect2()
+	var p := _mouse_px + SWATCH_OFFSET
+	if size.x > 0.0 and p.x + SWATCH_SIZE.x > size.x - 4.0:
+		p.x = _mouse_px.x - SWATCH_OFFSET.x - SWATCH_SIZE.x
+	if size.y > 0.0 and p.y + SWATCH_SIZE.y > size.y - 4.0:
+		p.y = _mouse_px.y - SWATCH_OFFSET.y - SWATCH_SIZE.y
+	return Rect2(p, SWATCH_SIZE)
+
+
+func _draw_glass_swatch() -> void:
+	var r := glass_swatch_rect()
+	if not r.has_area():
+		return
+	var g := glass_info(current_glass)
+	var col := Color.from_string(str(g.get("color", "#888888")), Color.GRAY)
+	var sb := StyleBoxFlat.new()
+	sb.set_corner_radius_all(6)
+	sb.bg_color = Color(0, 0, 0, 0.35)
+	draw_style_box(sb, Rect2(r.position + Vector2(3, 3), r.size))
+	sb.bg_color = col
+	draw_style_box(sb, r)
+	var inner := r.grow(-4)
+	var tex := str(g.get("texture", "smooth"))
+	var typ := str(g.get("type", ""))
+	var hint := Color(1, 1, 1, 0.55) if col.get_luminance() < 0.6 else Color(0, 0, 0, 0.3)
+	if tex == "seedy":
+		for k in 6:
+			draw_circle(inner.position + inner.size * Vector2(fposmod(k * 0.37 + 0.1, 1.0), fposmod(k * 0.61 + 0.2, 1.0)), 1.6, hint)
+	elif tex in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip"]:
+		for k in 3:
+			var y := inner.position.y + inner.size.y * (k + 0.5) / 3.0
+			var pts := PackedVector2Array()
+			for j in 9:
+				pts.append(Vector2(inner.position.x + inner.size.x * j / 8.0, y + sin(j * 1.4 + k) * 1.6))
+			draw_polyline(pts, hint, 1.2, true)
+	elif typ in ["streaky", "wispy"] or tex in ["streaky", "wispy"]:
+		for k in 3:
+			var x := inner.position.x + inner.size.x * (k + 0.3) / 3.0
+			draw_line(Vector2(x, inner.position.y), Vector2(x + 6, inner.end.y), hint, 2.0, true)
+	else:  # smooth: a glint
+		draw_line(inner.position + Vector2(2, inner.size.y * 0.7), inner.position + Vector2(inner.size.x * 0.45, 1), Color(1, 1, 1, 0.45), 2.0, true)
+	sb.bg_color = Color(0, 0, 0, 0)
+	sb.draw_center = false
+	sb.set_border_width_all(2)
+	sb.border_color = C_INK
+	draw_style_box(sb, r)
 
 
 ## Assigns glass to the piece containing p (inches). grain_deg rotates streaks / waves.
@@ -485,7 +656,7 @@ func snap(p: Vector2, skip: Array[int] = []) -> Vector2:
 	if snaps.intersection and skip.is_empty():
 		for q in _intersections:
 			consider.call(q, "intersection")
-	if snaps.tangent and not _clicks.is_empty() and tool in ["line"]:
+	if snaps.tangent and not _clicks.is_empty() and tool in ["line", "polyline"]:
 		for q in Geo.tangent_points(_clicks[_clicks.size() - 1], project.shapes):
 			consider.call(q, "tangent")
 	if _snap_kind == "" and trace_guide_snap and trace_guide_visible and trace_guide_id != "":
@@ -567,6 +738,7 @@ func set_tool(t: String) -> void:
 	_press = {}
 	_mod_shape = -1
 	_ttr.clear()
+	_line_ang = null
 	_poly_stage = "sides"
 	_photo_cal.clear()
 	_photo_drag = {}
@@ -631,12 +803,15 @@ func select_all() -> void:
 	queue_redraw()
 
 
-func _snapshot(with_glass := false) -> Dictionary:
+func _snapshot(with_glass := false, with_layers := false) -> Dictionary:
 	var d := {"shapes": project.duplicate_shapes(), "w": project.width_in, "h": project.height_in,
 		"photo": (photo.to_dict() if photo != null else project.photo.duplicate(true)),
 		"guide": project.trace_guide.duplicate()}
 	if with_glass:
 		d["glass"] = project.duplicate_glass()
+	if with_layers:
+		d["layers"] = project.layers.duplicate(true)
+		d["current_layer"] = project.current_layer
 	return d
 
 
@@ -658,9 +833,16 @@ func _restore(d: Dictionary) -> void:
 			photo_changed.emit()
 	if d.has("guide") and d["guide"] != project.trace_guide:
 		_guide_from_project(d["guide"])
+	if d.has("layers"):
+		var ls: Array[Dictionary] = []
+		ls.assign(d["layers"])
+		project.layers = ls
+		project.current_layer = clampi(int(d["current_layer"]), 0, ls.size() - 1)
 	_reset_interaction()
 	selection.clear()
 	shapes_changed.emit()
+	if d.has("layers"):
+		layer_list_changed.emit()
 	if resized_panel:
 		if _fitted:
 			reset_view()
@@ -688,7 +870,7 @@ func undo() -> void:
 	if _undo.is_empty():
 		return
 	var d: Dictionary = _undo.pop_back()
-	_redo.append(_snapshot(d.has("glass")))
+	_redo.append(_snapshot(d.has("glass"), d.has("layers")))
 	_restore(d)
 
 
@@ -702,7 +884,7 @@ func redo() -> void:
 	if _redo.is_empty():
 		return
 	var d: Dictionary = _redo.pop_back()
-	_undo.append(_snapshot(d.has("glass")))
+	_undo.append(_snapshot(d.has("glass"), d.has("layers")))
 	_restore(d)
 
 
@@ -785,12 +967,30 @@ func _draw_click(p: Vector2) -> void:
 		_clicks.clear()
 		return
 	match tool:
-		"line":
+		"line":  # two-point: one segment, then the next click starts a new line
+			_clicks.append(p)
+			if _clicks.size() == 2:
+				if _clicks[0] != _clicks[1]:
+					add_shape({"type": "line", "a": _clicks[0], "b": _clicks[1]})
+				_clicks.clear()
+		"polyline":  # segments chain from the last point until Enter, Esc or right-click
 			_clicks.append(p)
 			if _clicks.size() == 2:
 				if _clicks[0] != _clicks[1]:
 					add_shape({"type": "line", "a": _clicks[0], "b": _clicks[1]})
 				_clicks = [p]
+		"line_al":
+			if _clicks.is_empty():
+				_clicks.append(p)
+				_line_ang = null
+			elif _line_ang == null:
+				if not p.is_equal_approx(_clicks[0]):  # a click gives the angle toward it
+					_line_ang = rad_to_deg((p - _clicks[0]).angle())
+			else:  # a click gives the length: the cursor projected on the angle ray
+				line_al_length((p - _clicks[0]).dot(Vector2.from_angle(deg_to_rad(float(_line_ang)))))
+		"spline_cv":
+			if _clicks.is_empty() or not _clicks[_clicks.size() - 1].is_equal_approx(p):
+				_clicks.append(p)
 		"box":
 			_clicks.append(p)
 			if _clicks.size() == 2:
@@ -1041,7 +1241,7 @@ func _ttr_click(raw: Vector2) -> void:
 		return
 	var i := pick(raw)
 	if i < 0 or _ttr_shape(i, raw).is_empty():
-		status_changed.emit("Circle TTR: click a line, box side, arc or circle.")
+		status_changed.emit("Circle TTR: click a line, rectangle side, arc or circle.")
 		return
 	_ttr.append({"i": i, "at": raw})
 	status_changed.emit(_tool_hint())
@@ -1084,13 +1284,76 @@ func _ttr_finish() -> bool:
 
 ## Spline tool: turn the clicked fit points into a spline shape.
 func finish_spline() -> bool:
+	if tool == "spline_cv":
+		return _finish_spline_cv()
 	var ok := tool == "spline" and _clicks.size() >= 2
 	if ok:
-		add_shape({"type": "spline", "pts": Array(_clicks)})
+		# duplicate(): Array(typed_array) returns the SAME array, so clear() below would empty the shape.
+		add_shape({"type": "spline", "pts": Array(_clicks.duplicate())})
 	_clicks.clear()
 	status_changed.emit(_tool_hint())
 	queue_redraw()
 	return ok
+
+
+## Spline CV: the clicked control vertices pull a smooth (uniform cubic B-spline) curve that
+## starts and ends on the first and last vertex. Saved as an ordinary spline (sampled fit points).
+func _finish_spline_cv() -> bool:
+	var ok := _clicks.size() >= 2
+	if ok:
+		add_shape({"type": "spline", "pts": cv_fit_points(Array(_clicks.duplicate()))})
+	_clicks.clear()
+	status_changed.emit(_tool_hint())
+	queue_redraw()
+	return ok
+
+
+## Fit points (on the curve) for a cubic B-spline with control vertices `cv`, clamped to the
+## end vertices with phantom points, sampled three times per span.
+static func cv_fit_points(cv: Array) -> Array:
+	var n := cv.size()
+	if n < 3:
+		return cv.duplicate()
+	var q: Array = [2.0 * Vector2(cv[0]) - Vector2(cv[1])]
+	q.append_array(cv)
+	q.append(2.0 * Vector2(cv[n - 1]) - Vector2(cv[n - 2]))
+	var out: Array = []
+	for i in n - 1:
+		for t in [0.0, 1.0 / 3.0, 2.0 / 3.0]:
+			out.append(_bspline_pt(q[i], q[i + 1], q[i + 2], q[i + 3], t))
+	out.append(Vector2(cv[n - 1]))
+	return out
+
+
+static func _bspline_pt(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
+	var t2 := t * t
+	var t3 := t2 * t
+	return (p0 * (1.0 - t) * (1.0 - t) * (1.0 - t) + p1 * (3.0 * t3 - 6.0 * t2 + 4.0)
+		+ p2 * (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) + p3 * t3) / 6.0
+
+
+## Line angle and length: draw the segment of this length along the given angle, then chain
+## from its end (the next angle is asked for again).
+func line_al_length(length: float) -> bool:
+	if tool != "line_al" or _clicks.is_empty() or _line_ang == null or absf(length) < 1e-6:
+		status_changed.emit(_tool_hint())
+		return false
+	var a := _clicks[0]
+	var b := a + Vector2.from_angle(deg_to_rad(float(_line_ang))) * length
+	add_shape({"type": "line", "a": a, "b": b})
+	_clicks = [b]
+	_line_ang = null
+	status_changed.emit(_tool_hint())
+	queue_redraw()
+	return true
+
+
+## Polyline / angle-and-length: Enter ends the chain (the tool stays on for a new one).
+func end_chain() -> void:
+	_clicks.clear()
+	_line_ang = null
+	status_changed.emit(_tool_hint())
+	queue_redraw()
 
 
 func _tool_hint() -> String:
@@ -1107,11 +1370,21 @@ func _tool_hint() -> String:
 			return ["Calibrate photo: click the first point on the photo.", "Calibrate photo: click the second point.",
 				"Calibrate photo: type the real distance between the points (math ok, e.g. 3 1/2) and press Enter."][_photo_cal.size()]
 		"select":
-			return "Glass cutter: click to select, Shift or Ctrl adds. Drag right to window select, left to crossing select."
+			return "Pointer: click to select, Shift or Ctrl adds. Drag right to window select, left to crossing select."
 		"line":
-			return "Line: click the start. Keeps chaining. Esc goes back to the cutter." if _clicks.is_empty() else "Line: click the end point."
+			return "Line: click the start. Esc goes back to the pointer." if _clicks.is_empty() else "Line: click the end point."
+		"polyline":
+			return "Polyline: click the start." if _clicks.is_empty() else "Polyline: click the next point. Enter, Esc or right-click ends."
+		"line_al":
+			if _clicks.is_empty():
+				return "Line angle and length: click the start point."
+			if _line_ang == null:
+				return "Line angle and length: type the angle in degrees (counter-clockwise from right) and press Enter, or click a direction."
+			return "Line angle and length: angle %s°. Type the length and press Enter, or click." % String.num(float(_line_ang), 2)
+		"spline_cv":
+			return "Spline CV: click the first control vertex." if _clicks.is_empty() else "Spline CV: click control vertices (%d so far). Enter, Space or right-click finishes, Esc cancels." % _clicks.size()
 		"box":
-			return "Box: click one corner." if _clicks.is_empty() else "Box: click the opposite corner."
+			return "Rectangle: click one corner." if _clicks.is_empty() else "Rectangle: click the opposite corner."
 		"circle":
 			return "Circle: click the center." if _clicks.is_empty() else "Circle: click to set the radius."
 		"arc":
@@ -1131,9 +1404,9 @@ func _tool_hint() -> String:
 				return "Circle TTR: radius %s in. Type a radius, or click to accept." % String.num(ttr_radius, 4)
 			return "Circle TTR: click the %s line or circle (radius %s in, type a number to change)." % ["first" if _ttr.is_empty() else "second", String.num(ttr_radius, 4)]
 		"box_center":
-			return "Box C: click the center." if _clicks.is_empty() else "Box C: click a corner (or type the square side)."
+			return "Rectangle C: click the center." if _clicks.is_empty() else "Rectangle C: click a corner (or type the square side)."
 		"box_3p":
-			return ["Box 3P: click the first edge start.", "Box 3P: click the first edge end.", "Box 3P: click a point for the height (or type it)."][_clicks.size()]
+			return ["Rectangle 3P: click the first edge start.", "Rectangle 3P: click the first edge end.", "Rectangle 3P: click a point for the height (or type it)."][_clicks.size()]
 		"polygon":
 			return _poly_hint()
 		"chamfer":
@@ -1559,12 +1832,14 @@ func _gui_input(event: InputEvent) -> void:
 					_zoom_at(mb.position, 1.0 / 1.12)
 			MOUSE_BUTTON_MIDDLE:
 				_panning = mb.pressed
+				if mb.pressed and mb.double_click:
+					reset_view()  # double-click the wheel: zoom to fit (as Home)
 			MOUSE_BUTTON_RIGHT:
 				if mb.pressed and tool == "glass":
 					clear_glass(to_inches(mb.position))
 				elif mb.pressed and selecting_objects:
 					confirm_objects()
-				elif mb.pressed and tool == "spline" and _clicks.size() >= 2:
+				elif mb.pressed and tool in ["spline", "spline_cv"] and _clicks.size() >= 2:
 					finish_spline()
 				elif mb.pressed and tool == "area" and _clicks.size() >= 3:
 					finish_measure()
@@ -1731,6 +2006,7 @@ func _draw() -> void:
 		_draw_safety()
 	_draw_snap_marker()
 	_draw_hud()
+	_draw_glass_swatch()
 
 
 ## Reading-order piece numbers in small ink-outlined labels.
@@ -1855,14 +2131,29 @@ func _draw_preview() -> void:
 	var a := _clicks[0]
 	var preview := {}
 	match tool:
-		"line":
+		"line", "polyline":
 			preview = {"type": "line", "a": a, "b": _hover}
+		"line_al":
+			if _line_ang == null:
+				preview = {"type": "line", "a": a, "b": _hover}
+			else:
+				var dir := Vector2.from_angle(deg_to_rad(float(_line_ang)))
+				preview = {"type": "line", "a": a, "b": a + dir * maxf((_hover - a).dot(dir), 0.0)}
+		"spline_cv":
+			var cv: Array = Array(_clicks.duplicate())
+			cv.append(_hover)
+			for i in cv.size() - 1:
+				_draw_shape({"type": "line", "a": cv[i], "b": cv[i + 1]}, Color(C_PREVIEW, 0.35), 1.0)
+			if cv.size() >= 2:
+				preview = {"type": "spline", "pts": cv_fit_points(cv)}
 		"box":
 			preview = {"type": "box", "a": a, "b": _hover}
 		"circle":
 			preview = {"type": "circle", "center": a, "radius": a.distance_to(_hover)}
 		"spline":
-			var sp := Array(_clicks)
+			# A copy: Array(_clicks) aliases the typed array, and appending the hover point on every
+			# redraw used to add phantom fit points (the spline "drew lines" all over the place).
+			var sp: Array = Array(_clicks.duplicate())
 			sp.append(_hover)
 			preview = {"type": "spline", "pts": sp}
 		"arc":
@@ -2056,7 +2347,9 @@ func wants_key(event: InputEvent) -> bool:
 		return true
 	if tool == "area" and _clicks.size() >= 3 and k.keycode in [KEY_ENTER, KEY_KP_ENTER]:
 		return true
-	if tool == "spline" and _clicks.size() >= 2 and k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+	if tool in ["spline", "spline_cv"] and _clicks.size() >= 2 and k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		return true
+	if tool in ["polyline", "line_al"] and not _clicks.is_empty() and k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 		return true
 	if tool == "polygon":
 		if _poly_stage in ["sides", "mode"] and k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
@@ -2093,8 +2386,10 @@ func handle_key(event: InputEvent) -> bool:
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
 			if _buf == "" and selecting_objects:
 				confirm_objects()
-			elif _buf == "" and tool == "spline":
+			elif _buf == "" and tool in ["spline", "spline_cv"]:
 				finish_spline()
+			elif _buf == "" and tool in ["polyline", "line_al"]:
+				end_chain()
 			elif _buf == "" and tool == "area":
 				finish_measure()
 			elif _buf == "" and tool == "polygon":
@@ -2133,6 +2428,14 @@ func commit_input() -> bool:
 		status_changed.emit(_tool_hint())
 		queue_redraw()
 		return ok
+	if plain != null and tool == "line_al" and not _clicks.is_empty():
+		_buf = ""
+		if _line_ang == null:
+			_line_ang = float(plain)
+			status_changed.emit(_tool_hint())
+			queue_redraw()
+			return true
+		return line_al_length(float(plain))
 	if plain != null and tool == "photo_cal":
 		return photo_calibrate_typed(float(plain))
 	if plain != null and tool == "offset":

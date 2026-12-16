@@ -123,7 +123,7 @@ func _test_ribbon(m: Node) -> void:
 			check(not pm.is_item_checkable(i), "current variant uses a check mark, not a radio square")
 	check(found, "variant menu shows a check mark on the current variant")
 	pm.hide()
-	check(r.tab_buttons.has("more") and not r.tab_buttons.has("annotate") and not r.tab_buttons.has("viewports"), "Annotate and Viewports collapsed into More")
+	check(r.tab_buttons.is_empty() and r.items.has("text") and r.items.has("new_viewport") and r.item_buttons.has("more"), "Annotate and Viewports collapsed into the ... flyout (no tab row)")
 	m.canvas.set_tool("array")
 	check((r.tool_buttons["array"] as Button).button_pressed and m.canvas.selecting_objects, "ribbon button stays on the chosen tool")
 	m.canvas.set_tool("select")

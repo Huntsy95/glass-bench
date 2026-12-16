@@ -4,9 +4,13 @@ extends Control
 ## (Three Peaks) from Design to Finish. Text lives in data/tutorial.json.
 ## Each step: a card (title, a short body, progress dots, Back / Next / Skip tutorial) and an
 ## optional target that gets a spotlight: everything else is dimmed and blurred
-## (spotlight_backdrop.gdshader, the F1 overlay's blur with a hole), clicks outside the hole are
-## held, and a leader line runs from the card to the target. The card slides and fades in, the
-## spotlight morphs from one target to the next. Juice.reduce_motion makes every change instant.
+## (spotlight_backdrop.gdshader, the F1 overlay's blur with holes), clicks outside the holes are
+## held, and a leader line runs from the card to the target. A step's "clear" specs stay sharp and
+## clickable too, and so do the canvas on a tool step and the active tool's button on a drawing
+## step. The card slides and fades in, the spotlight morphs from one target to the next.
+## Juice.reduce_motion makes every change instant.
+## Keys: Enter or Space = Next (not while the canvas or command line wants them). Esc never ends
+## the tour (it is left to the canvas); only Skip tutorial does, after a quick confirm.
 ## Settings (section "ui" of user://settings.cfg): tutorial_done ("true" once finished or skipped).
 ## Mount: var t := Tutorial.create(main); main.add_child(t); t.start()  (or t.offer() on first run)
 ##
@@ -28,6 +32,8 @@ const T_CARD := 0.18
 const T_MORPH := 0.22
 const T_FADE := 0.16
 const SKIP_NOTE := "Tutorial skipped. Restart it from the ? menu or Settings > Help."
+const Z := 100  ## above the header's z-indexed bits (the step tab underline is z 5)
+const IDLE_TOOLS := ["select", "pointer", "cutter", "glass", ""]
 
 static var _data := {}
 
@@ -41,6 +47,9 @@ var resolvers := {}
 var hole := Rect2()  ## current (animated) spotlight rect, global
 var target := Rect2()  ## where the spotlight is heading
 var leader := PackedVector2Array()  ## [card end, target end] when drawn
+var extras: Array[Rect2] = []  ## extra clear cut-outs this step (global, padded)
+var _avoid: Array[Rect2] = []  ## what the card should keep off: the cut-outs (the paper, for the canvas)
+var confirming := false  ## the "Skip tutorial?" confirm row is showing
 var amount := 0.0  ## backdrop blur / dim 0..1
 
 var backdrop: ColorRect
@@ -58,6 +67,10 @@ var _gloss: Button
 var _back: Button
 var _next: Button
 var _skip: Button
+var _row: HBoxContainer
+var _confirm_row: HBoxContainer
+var _confirm_yes: Button
+var _confirm_no: Button
 var _hole_from := Rect2()
 var _morph := 1.0
 var _slide := Vector2.ZERO
@@ -112,6 +125,7 @@ static func create(p_host: Node) -> Tutorial:
 
 func _init() -> void:
 	name = "Tutorial"
+	z_index = Z
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	steps = step_list()
@@ -192,6 +206,7 @@ func _build() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	v.add_child(row)
+	_row = row
 	_skip = _button("Skip tutorial", "SmallButton")
 	_skip.flat = true
 	_skip.pressed.connect(_on_skip_pressed)
@@ -204,8 +219,28 @@ func _build() -> void:
 	row.add_child(_back)
 	_next = _button("Next", "")
 	_next.custom_minimum_size.x = 84
+	_next.icon = enter_icon()
+	_next.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_next.add_theme_constant_override("h_separation", 6)
+	_next.tooltip_text = "Next (Enter or Space)"
 	_next.pressed.connect(_on_next_pressed)
 	row.add_child(_next)
+
+	_confirm_row = HBoxContainer.new()
+	_confirm_row.name = "SkipConfirm"
+	_confirm_row.add_theme_constant_override("separation", 6)
+	_confirm_row.visible = false
+	v.add_child(_confirm_row)
+	var q := Label.new()
+	q.text = "Skip tutorial?"
+	q.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_confirm_row.add_child(q)
+	_confirm_no = _button("Keep going", "")
+	_confirm_no.pressed.connect(cancel_skip)
+	_confirm_row.add_child(_confirm_no)
+	_confirm_yes = _button("Skip", "")
+	_confirm_yes.pressed.connect(skip)
+	_confirm_row.add_child(_confirm_yes)
 
 	toast = Label.new()
 	toast.name = "TutorialToast"
@@ -234,6 +269,27 @@ func _button(text: String, variation: String) -> Button:
 	return b
 
 
+## A small pixel Enter-arrow (the ↵ glyph) for the Next button: Space Grotesk has no arrow.
+static func enter_icon() -> ImageTexture:
+	var img := Image.create(12, 10, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var w := Color.WHITE
+	for y in range(0, 6):
+		img.set_pixel(10, y, w)
+		img.set_pixel(11, y, w)
+	for x in range(2, 12):
+		img.set_pixel(x, 5, w)
+		img.set_pixel(x, 6, w)
+	for d in range(1, 4):
+		img.set_pixel(1 + d, 5 - d, w)
+		img.set_pixel(1 + d, 6 + d, w)
+		img.set_pixel(2 + d, 5 - d, w)
+		img.set_pixel(2 + d, 6 + d, w)
+	img.set_pixel(1, 5, w)
+	img.set_pixel(1, 6, w)
+	return ImageTexture.create_from_image(img)
+
+
 func _show_layers(on: bool) -> void:
 	for n in [backdrop, blocker, ink, card]:
 		n.visible = on
@@ -247,6 +303,7 @@ func offer() -> void:
 	active = true
 	paused = false
 	index = -1
+	_set_confirm(false)
 	_open_layers()
 	var o: Dictionary = load_data().get("offer", {})
 	_count.text = "Welcome"
@@ -269,6 +326,7 @@ func start(at := 0) -> void:
 	offering = false
 	active = true
 	paused = false
+	_set_confirm(false)
 	_open_layers()
 	_skip.text = "Skip tutorial"
 	_skip.flat = true
@@ -294,6 +352,7 @@ func go_to(i: int) -> void:
 	_auto_t = -1.0
 	_sync_wait()
 	_set_target(_resolve_rect(s.get("target", [])))
+	_update_extras()
 	_animate_card()
 
 
@@ -330,8 +389,11 @@ func finish() -> void:
 func _close(skipped: bool) -> void:
 	active = false
 	offering = false
+	_set_confirm(false)
 	set_done(true)
 	blocker.hole = Rect2()
+	blocker.extra = []
+	extras = []
 	if reduce_motion() or not is_inside_tree():
 		_show_layers(false)
 		_set_amount(0.0)
@@ -353,8 +415,26 @@ func _on_next_pressed() -> void:
 	next()
 
 
+## The card's Skip button: the offer skips at once, a tour step asks first.
 func _on_skip_pressed() -> void:
-	skip()
+	if offering:
+		skip()
+	else:
+		_set_confirm(true)
+
+
+func cancel_skip() -> void:
+	_set_confirm(false)
+
+
+func _set_confirm(on: bool) -> void:
+	confirming = on
+	if _confirm_row == null:
+		return
+	_confirm_row.visible = on
+	_row.visible = not on
+	if is_inside_tree():
+		_layout_card()
 
 
 func _fill_card(s: Dictionary) -> void:
@@ -444,7 +524,7 @@ func wait_met(w: String) -> bool:
 	var c: Node = host.get("canvas")
 	match p[0]:
 		"tool":
-			return c != null and String(c.get("tool")) == arg
+			return c != null and tool_matches(String(c.get("tool")), arg)
 		"pieces":
 			return c != null and (c.get("pieces") as Array).size() >= int(arg)
 		"step":
@@ -459,6 +539,12 @@ func wait_met(w: String) -> bool:
 		"artisan":
 			return _host_mode() == "artisan"
 	return false
+
+
+## A tool id counts as `want` when it is that tool or one of its ribbon variants
+## (polyline and line_al are Line tools, box_center is a Rectangle tool).
+static func tool_matches(t: String, want: String) -> bool:
+	return t == want or t.begins_with(want + "_") or (want == "line" and t == "polyline")
 
 
 func _wait_progress(w: String) -> String:
@@ -575,6 +661,64 @@ static func _find_button(n: Node, text: String, parent := false) -> Control:
 	return null
 
 
+## The specs that stay clear (sharp, clickable) on step `s` besides its target: its "clear"
+## list, the canvas when the target is a tool button, and the active tool's button while drawing.
+func clear_specs(s: Dictionary) -> Array:
+	var out: Array = []
+	for c in s.get("clear", []):
+		out.append(String(c))
+	var tg: Variant = s.get("target", [])
+	var first := ""
+	if tg is Array and not (tg as Array).is_empty():
+		first = String(tg[0])
+	elif tg is String:
+		first = tg
+	if first.begins_with("tool:") and not out.has("canvas"):
+		out.append("canvas")
+	var c: Node = host.get("canvas") if host != null else null
+	if bool(s.get("canvas", false)) and c != null:
+		var t := String(c.get("tool"))
+		if not IDLE_TOOLS.has(t):
+			out.append("tool:" + t)
+		var w := String(s.get("wait", ""))
+		if w.begins_with("tool:") and not out.has(w):
+			out.append(w)
+	return out
+
+
+func _update_extras() -> void:
+	var out: Array[Rect2] = []
+	var avoid: Array[Rect2] = []
+	if index >= 0 and index < steps.size() and not offering:
+		var s: Dictionary = steps[index]
+		for spec in clear_specs(s):
+			var r := _resolve_rect([spec])
+			if r.size == Vector2.ZERO:
+				continue
+			r = r.grow(PAD)
+			if target.size != Vector2.ZERO and target.encloses(r):
+				continue
+			out.append(r)
+			var pr := _paper_rect() if spec == "canvas" else Rect2()
+			avoid.append(pr.intersection(r) if pr.size != Vector2.ZERO and pr.intersects(r) else r)
+			if out.size() >= 3:
+				break
+	extras = out
+	_avoid = avoid
+
+
+## The design paper on screen (the panel's rect inside the canvas), or zero.
+func _paper_rect() -> Rect2:
+	var c: Node = host.get("canvas") if host != null else null
+	if not (c is Control) or not c.has_method("to_screen") or c.get("project") == null:
+		return Rect2()
+	var pj: Variant = c.get("project")
+	var a: Vector2 = c.call("to_screen", Vector2(0, float(pj.get("height_in"))))
+	var b: Vector2 = c.call("to_screen", Vector2(float(pj.get("width_in")), 0))
+	var xf := (c as Control).get_global_transform()
+	return Rect2(xf * a, Vector2.ZERO).expand(xf * b)
+
+
 func _set_target(r: Rect2) -> void:
 	var to := r.grow(PAD) if r.size != Vector2.ZERO else Rect2()
 	if to == target and _morph >= 1.0:
@@ -643,7 +787,15 @@ func _apply_hole() -> void:
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1440, 900)
 	if mat and vp.x > 0 and vp.y > 0:
 		mat.set_shader_parameter("hole", Vector4(hole.position.x / vp.x, hole.position.y / vp.y, hole.size.x / vp.x, hole.size.y / vp.y))
+		var ex: Array[Vector4] = []
+		for e in extras:
+			ex.append(Vector4(e.position.x / vp.x, e.position.y / vp.y, e.size.x / vp.x, e.size.y / vp.y))
+		while ex.size() < 3:
+			ex.append(Vector4.ZERO)
+		mat.set_shader_parameter("extra", ex)
+		mat.set_shader_parameter("extra_count", extras.size())
 	blocker.hole = hole if _morph >= 1.0 else Rect2()
+	blocker.extra = extras
 	ink.queue_redraw()
 
 
@@ -690,6 +842,12 @@ func _layout_card() -> void:
 			Vector2(t.position.x - GAP - cs.x, t.get_center().y - cs.y * 0.5),
 			Vector2(t.get_center().x - cs.x * 0.5, t.position.y - GAP - cs.y),
 		]
+		if not extras.is_empty():
+			# Clear cut-outs (the canvas) should stay in view: also try the window's corners.
+			cands.append_array([area.position, Vector2(area.end.x - cs.x, area.position.y),
+				Vector2(area.position.x, area.end.y - cs.y), area.end - cs,
+				Vector2(t.position.x - GAP - cs.x, area.position.y), Vector2(t.position.x - GAP - cs.x, area.end.y - cs.y),
+				Vector2(t.end.x + GAP, area.position.y), Vector2(t.end.x + GAP, area.end.y - cs.y)])
 		var best := Vector2.INF
 		var best_d := INF
 		for c in cands:
@@ -697,7 +855,7 @@ func _layout_card() -> void:
 			var r := Rect2(p, cs)
 			if r.intersects(t.grow(8)):
 				continue
-			var d := r.get_center().distance_to(t.get_center())
+			var d := r.get_center().distance_to(t.get_center()) + _cover(r) / 15.0
 			if d < best_d - 40.0:
 				best_d = d
 				best = p
@@ -710,6 +868,14 @@ func _layout_card() -> void:
 			# A big target (the canvas): sit inside its top-right corner.
 			pos = _clamp_pos(Vector2(t.end.x - cs.x - 18, t.position.y + 18), cs, area)
 	card.position = pos + _slide
+
+
+## How much of the clear cut-outs a card at `r` would cover (px²).
+func _cover(r: Rect2) -> float:
+	var a := 0.0
+	for e in _avoid:
+		a += r.intersection(e).get_area()
+	return a
 
 
 func _clamp_pos(p: Vector2, s: Vector2, area: Rect2) -> Vector2:
@@ -743,6 +909,7 @@ func _process(dt: float) -> void:
 				_hole_from = hole
 				_morph = 0.0
 			target = to
+		_update_extras()
 		var w := String(s.get("wait", ""))
 		if w != "":
 			var met := wait_met(w)
@@ -784,12 +951,41 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not active or paused or k == null or not k.pressed or k.echo:
 		return
 	if k.keycode == KEY_ESCAPE:
-		# While drawing, Esc belongs to the canvas (put the tool down) first.
-		var c: Node = host.get("canvas") if host != null else null
-		if not offering and index >= 0 and bool((steps[index] as Dictionary).get("canvas", false)) and c != null and String(c.get("tool")) != "select":
+		# Esc never ends the tour: it backs out of the skip confirm, else it is the canvas's
+		# (put the active tool down).
+		if confirming:
+			cancel_skip()
+			get_viewport().set_input_as_handled()
+		return
+	if k.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE] and not k.ctrl_pressed and not k.alt_pressed and not k.meta_pressed:
+		if not advance_key_ok(k):
 			return
-		skip()
+		if confirming:
+			cancel_skip()
+		else:
+			next()
 		get_viewport().set_input_as_handled()
+
+
+## Whether Enter / Space should press Next now: not while a text field has focus, the command
+## line holds typed text, or the canvas wants the key (a spline or polygon in progress); Space
+## also not while a drawing step has a tool in hand.
+func advance_key_ok(k: InputEventKey) -> bool:
+	var vp := get_viewport() if is_inside_tree() else null
+	var f := vp.gui_get_focus_owner() if vp != null else null
+	if f is LineEdit or f is TextEdit:
+		return false
+	if host != null:
+		if bool(host.get("cmdline_on")) and String(host.get("cmd_buf")) != "":
+			return false
+		var c: Node = host.get("canvas")
+		if c != null and int(host.get("step")) == 0:
+			if c.has_method("wants_key") and bool(c.call("wants_key", k)):
+				return false
+			if k.keycode == KEY_SPACE and not offering and index >= 0 and index < steps.size() \
+					and bool((steps[index] as Dictionary).get("canvas", false)) and not IDLE_TOOLS.has(String(c.get("tool"))):
+				return false
+	return true
 
 
 # ---------- glossary ----------
@@ -816,13 +1012,19 @@ func _dim() -> Color:
 class _Blocker extends Control:
 	var tut: Tutorial
 	var hole := Rect2()
+	var extra: Array[Rect2] = []
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
 
 	func _has_point(p: Vector2) -> bool:
 		var g := get_global_transform() * p
-		return not (hole.size != Vector2.ZERO and hole.has_point(g))
+		if hole.size != Vector2.ZERO and hole.has_point(g):
+			return false
+		for e in extra:
+			if e.has_point(g):
+				return false
+		return true
 
 	func _gui_input(ev: InputEvent) -> void:
 		var mb := ev as InputEventMouseButton
@@ -853,6 +1055,15 @@ class _Ink extends Control:
 			sb.border_color = Color(acc, 0.95 * pulse * tut.amount)
 			sb.anti_aliasing = true
 			draw_style_box(sb, h)
+		for e in tut.extras:
+			# Clear cut-outs get a quiet outline so the sharp area reads as intentional.
+			var sb2 := StyleBoxFlat.new()
+			sb2.draw_center = false
+			sb2.set_corner_radius_all(8)
+			sb2.set_border_width_all(1)
+			sb2.border_color = Color(acc, 0.35 * tut.amount)
+			sb2.anti_aliasing = true
+			draw_style_box(sb2, e)
 		if tut.leader.size() == 2 and tut._morph >= 1.0 and tut.card.visible:
 			var a := tut.leader[0] - get_global_position()
 			var b := tut.leader[1] - get_global_position()
@@ -864,7 +1075,7 @@ class _Ink extends Control:
 			draw_circle(b, 2.0, Color(0, 0, 0, col.a * 0.6))
 
 
-## Progress dots: done, current (wider pill), to go.
+## Progress dots: done, current (a wider dash), to go.
 class _Dots extends Control:
 	var count := 0
 	var current := 0

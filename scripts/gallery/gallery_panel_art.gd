@@ -15,6 +15,9 @@ var patina := "silver"
 var light_level := 1.0  ## 0..1, dims the sheen and solder highlights at night
 var pieces: Array = []  ## {poly: PackedVector2Array (inches), color: Color, opacity: String, lines: Array, dots: PackedVector2Array}
 var base_color := Color("#cfd8da")  ## lit clear glass, shown where no piece covers the panel
+## The panel's real outer edge (Pieces.outline, inches). Empty = the panel_size rectangle. A shaped
+## design (a triangle inside the square canvas) renders as that shape, with no background glass.
+var outline := PackedVector2Array()
 
 
 func to_px(p: Vector2) -> Vector2:
@@ -28,7 +31,14 @@ func texture_size() -> Vector2i:
 
 func _draw() -> void:
 	var r := Rect2(to_px(Vector2(0, panel_size.y)), panel_size * ppi)
-	draw_rect(r, base_color)
+	var shaped := outline.size() >= 3
+	if shaped:
+		var op := _screen(outline)
+		var tris := Geometry2D.triangulate_polygon(op)
+		for k in range(0, tris.size(), 3):
+			draw_colored_polygon(PackedVector2Array([op[tris[k]], op[tris[k + 1]], op[tris[k + 2]]]), base_color)
+	else:
+		draw_rect(r, base_color)
 	var pat: Dictionary = GalleryLight.PATINAS.get(patina, GalleryLight.PATINAS.silver)
 	var lead := Color(pat.base)
 	var hi := Color(pat.hi).lerp(lead, 1.0 - clampf(light_level, 0.15, 1.0))
@@ -53,6 +63,21 @@ func _draw() -> void:
 		draw_polyline(hp, Color(hi, 0.75), maxf(1.0, bead * 0.22), true)
 	# perimeter came (U channel), then the frame
 	var came := bead * 1.5
+	if shaped:
+		var oc := _screen(outline)
+		oc.append(oc[0])
+		draw_polyline(oc, INK, came + 3.0, true)
+		draw_polyline(oc, lead, came, true)
+		if frame_in > 0.0:
+			var fw := frame_in * ppi
+			var grown := Geometry2D.offset_polygon(_screen(outline), fw * 0.5 + came * 0.5, Geometry2D.JOIN_MITER)
+			if not grown.is_empty():
+				var fc: PackedVector2Array = grown[0]
+				fc.append(fc[0])
+				var zinc_s := Color("#8d939b").lerp(lead, 0.35) * Color(light_level * 0.7 + 0.3, light_level * 0.7 + 0.3, light_level * 0.7 + 0.3)
+				draw_polyline(fc, INK, fw + 4.0, true)
+				draw_polyline(fc, zinc_s, fw, true)
+		return
 	var cr := r.grow(came * 0.3)
 	draw_rect(cr, INK, false, came + 3.0)
 	draw_rect(cr, lead, false, came)

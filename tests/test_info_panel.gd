@@ -31,11 +31,21 @@ func _init() -> void:
 		for i in poly.size():
 			expect += poly[i].distance_to(poly[(i + 1) % poly.size()])
 	check(absf(expect - 2.0 * (8.0 + 4.0 * sqrt(2.0))) < 0.01 or expect > 20.0, "expected perimeter sane (%.3f)" % expect)
+	# Panel stats moved out of the Properties dock into the F4 StatsOverlay (InfoPanel.stats_rows).
+	var ov := StatsOverlay.new()
+	root.add_child(ov)
+	ov.setup(c)
 	var foil_found := false
-	for lbl in panel.find_children("*", "Label", true, false):
+	for lbl in ov.find_children("*", "Label", true, false):
 		if (lbl as Label).text.begins_with("%.1f in" % expect):
 			foil_found = true
 	check(foil_found, "foil length shown = sum of perimeters")
+	var foil_row := false
+	for r in InfoPanel.stats_rows(c):
+		if String(r[0]).begins_with("Foil (") and String(r[1]).begins_with("%.1f in" % expect):
+			foil_row = true
+	check(foil_row, "stats_rows has the foil row")
+	ov.free()
 	check(panel.fields.is_empty(), "nothing selected -> no fields")
 
 	c.selection = [1]

@@ -248,12 +248,10 @@ func _ensure_pill(first: Button) -> void:
 	sb.set_corner_radius_all(2)
 	pill.add_theme_stylebox_override("panel", sb)
 	first.get_parent().add_child(pill, false, Node.INTERNAL_MODE_BACK)
-	for b in host.get("step_buttons"):
-		(b as Node).set_meta("sfx_cue", "none")  # the step change has its own sound
 
 
+## No sound here: the tab swish was dropped; the step tab's own button press plays the click.
 func _on_step_changed() -> void:
-	Sfx.play("step_change")
 	var targets := []
 	var st = host.get("side_title")
 	if st is Control and is_instance_valid(st) and (st as Control).get_parent() is Control:

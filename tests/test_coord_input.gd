@@ -39,7 +39,7 @@ func _init() -> void:
 
 	var c := DesignCanvas.new()
 	c.grid_step_in = 0.25
-	c.set_tool("line")
+	c.set_tool("polyline")  # chains: the relative point below starts at the last end
 	c.click_at(Vector2(0, 0))
 	type_text(c, "0,7")
 	check(c.input_buffer() == "0,7", "buffer holds typed text")
@@ -55,7 +55,7 @@ func _init() -> void:
 	check(c.input_buffer() == "", "backspace")
 	type_text(c, "5")
 	press(c, KEY_ESCAPE)
-	check(c.input_buffer() == "" and c.tool == "line", "first Esc only clears buffer")
+	check(c.input_buffer() == "" and c.tool == "polyline", "first Esc only clears buffer")
 	var status := []
 	c.status_changed.connect(func(t: String) -> void: status.append(t))
 	type_text(c, "1,")

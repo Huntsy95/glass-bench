@@ -22,6 +22,7 @@ func _init() -> void:
 		root.remove_child(m)
 		m.free()
 		await process_frame
+	await _run_artisan_fresh()
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)
 
@@ -104,7 +105,8 @@ func _run(m: Node, sz: Vector2i) -> void:
 		for i in 3:
 			await process_frame
 		var rect: Rect2 = r.get_global_rect()
-		var btn: Vector2 = (r.tab_buttons.values()[0] as Control).global_position
+		# the ribbon has no tab row any more (tab_buttons stays empty): use its first tool button
+		var btn: Vector2 = ((r.tab_buttons.values()[0] if not r.tab_buttons.is_empty() else r.item_buttons.values()[0]) as Control).global_position
 		var tool: Control = r.tab_boxes[r.cur_tab]
 		var fy: float = m.canvas_frame.global_position.y
 		if first:
@@ -165,4 +167,75 @@ func _run(m: Node, sz: Vector2i) -> void:
 	await _drag(tray_from, target, true)
 	check(not lv.tray_all().has(idx2) and _placement(b, idx2) != null, "%s: dragged from the tray onto the sheet" % tag)
 	m.show_step(0)
+	await process_frame
+
+
+## Artisan, as a player meets it: the Layout step was opened before any glass was assigned, so
+## the manual layout (no auto-layout in Artisan) starts with every piece in the tray. Regression:
+## there was no sheet, Board.refresh_bad() returned before queue_redraw(), so a piece lifted from
+## the tray looked picked up but never followed the cursor, and it could not be dropped anywhere.
+func _run_artisan_fresh() -> void:
+	root.size = Vector2i(1440, 900)
+	var m: Node = load("res://scenes/main.tscn").instantiate()
+	root.add_child(m)
+	for i in 10:
+		await process_frame
+	root.size = Vector2i(1440, 900)
+	for i in 4:
+		await process_frame
+	var c: DesignCanvas = m.canvas
+	m.set_mode("artisan")
+	m.show_step(3)  # Layout first, with nothing to lay out yet
+	for i in 3:
+		await process_frame
+	m.show_step(0)
+	c.project.shapes.append({"type": "line", "a": Vector2(4, 0), "b": Vector2(4, 8), "layer": 0})
+	c.project.shapes.append({"type": "line", "a": Vector2(0, 4), "b": Vector2(8, 4), "layer": 0})
+	c.shapes_changed.emit()
+	c.refresh_pieces()
+	for p in [Vector2(2, 2), Vector2(6, 2), Vector2(2, 6), Vector2(6, 6)]:
+		c.assign_glass(p, m.library[0].id)
+	m.show_step(3)
+	for i in 4:
+		await process_frame
+	var lv: LayoutView = m.layout_view
+	var b = lv._board
+	check(lv.tray_all().size() == 4, "artisan fresh: all 4 pieces start in the tray (%d)" % lv.tray_all().size())
+	check(b.sheet() != null and b.sheet().placements.is_empty(), "artisan fresh: an empty sheet is ready to drop on")
+	var xf: Transform2D = b.get_global_transform_with_canvas()
+	var t0: Dictionary = b.tray_layout()[0]
+	var idx: int = t0.index
+	var from: Vector2 = xf * (t0.rect as Rect2).get_center()
+	var to: Vector2 = xf * b.to_px(Vector2(6, 6))
+	var draws := [0]
+	b.draw.connect(func() -> void: draws[0] += 1)
+	_move(from, Vector2.ZERO, false)
+	await process_frame
+	_button(from, true)
+	await process_frame
+	check(not b.drag.is_empty() and b.drag.index == idx, "artisan fresh: tray piece lifted")
+	var mid: Vector2 = from.lerp(to, 0.5)
+	var d0: int = draws[0]
+	for k in range(1, 5):
+		_move(from.lerp(mid, k / 4.0), (mid - from) / 4.0, true)
+		await process_frame
+	var dp: Dictionary = b.drag_placement()
+	var cur_in: Vector2 = b.to_in(xf.affine_inverse() * mid)
+	check(draws[0] > d0, "artisan fresh: the board redraws while the piece is dragged (%d draws)" % (draws[0] - d0))
+	check(SheetLayout.bounds_of(dp.poly_world).get_center().distance_to(cur_in) < 0.6,
+		"artisan fresh: the lifted piece follows the cursor (%s vs %s)" % [SheetLayout.bounds_of(dp.poly_world).get_center(), cur_in])
+	for k in range(1, 5):
+		_move(mid.lerp(to, k / 4.0), (to - mid) / 4.0, true)
+		await process_frame
+	_button(to, false)
+	await process_frame
+	check(b.drag.is_empty() and _placement(b, idx) != null and not lv.tray_all().has(idx), "artisan fresh: dropped from the tray onto the sheet")
+	# and a second one with the focus flicker (lost release path in Board._input)
+	var t1: Dictionary = b.tray_layout()[0]
+	await _drag(xf * (t1.rect as Rect2).get_center(), xf * b.to_px(Vector2(2.5, 2.5)), true)
+	check(_placement(b, t1.index) != null, "artisan fresh: flicker drag from the tray lands on the sheet")
+	m.set_mode("designer")
+	m.show_step(0)
+	root.remove_child(m)
+	m.free()
 	await process_frame

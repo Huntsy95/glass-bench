@@ -43,7 +43,7 @@ const PE := preload("res://scripts/export/pattern_export.gd")
 const PiecesLib := preload("res://scripts/pieces.gd")
 const CMD_INPUT_START := "0123456789.-@("
 const SETTINGS_PATH := "user://settings.cfg"
-const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line · F2 its history · Ctrl+0 ribbon\n+ on a ribbon button: more options\nF1 all controls"
+const COMMON_KEYS := "V pointer · L line · A arc · C circle · B rectangle\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to pointer · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line · F2 its history · Ctrl+0 ribbon\n+ on a ribbon button: more options\nF1 all controls"
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
 Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
@@ -52,11 +52,12 @@ Ctrl+A selects all. Esc clears the selection, or backs out of a tool.
 Drag a selected shape to move it. Drag a white handle to reshape.
 
 [b]Drawing[/b]  (tools stay on until Esc)
-V cutter (select) · L line · A arc (start, end, point on arc) · C circle · B box · S spline · N polygon
-Right click ends a chain of lines.
+V pointer (select) · L line · A arc (start, end, point on arc) · C circle · B rectangle · S spline · N polygon
+Line + menu: two-point (one segment), polyline (segments until Enter, Esc or right click), angle and length (type the angle, then the length).
+Spline + menu: fit points (the curve passes through your clicks) or control vertices (your clicks pull the curve).
 More ways to draw are in each ribbon button's + menu (or right-click the button):
 Arc: 3-point, start-center-end, center-start-end · Circle: center-radius, center-diameter, 2-point, 3-point, tangent-tangent-radius
-Box: corner to corner, from center, rotated (base edge, then height), polygon. The button then shows the way you picked.
+Rectangle: corner to corner, from center, rotated (base edge, then height), polygon. The button then shows the way you picked.
 N polygon (POLYGON / POL): type the sides (3-64, Enter keeps the last), click the center, then I inscribed (corners on the circle) or C circumscribed (sides touch it), then click the radius: the cursor sets the size and the turn. Or type the radius (flat bottom edge). E at the center prompt: click two ends of one edge instead.
 
 [b]Typed input[/b]  (any drawing or modify tool; type, then Enter or Space)
@@ -75,32 +76,37 @@ F fillet: click two lines (radius in the side panel). Chamfer (Fillet + menu): s
 O offset: click a shape, then the side. Distance in the side panel.
 K scale: pick the base point, then type a factor (2 or 12/8) or click: factor = distance from base in inches. RESCALE 1.5 scales the whole drawing and the panel size.
 
-[b]Layers[/b]  (side panel)
-Click a layer name to make it current: new shapes go there. V shows or hides it, L locks it (drawn, but not pickable), Cut toggles glass cut lines (off = reference, no pieces).
+[b]Layers[/b]  (wrench next to the layer box in the ribbon, or LAYER / LA with no name)
+One row per layer: drag the grip to reorder, click the dot to make it current (new shapes go there), the eye shows or hides it, the lock locks it (drawn, but not pickable), Cut toggles glass cut lines (off = reference, no pieces).
 Weight draws lines at that width in inches (foil width scales with zoom). Pick a line type per layer. "Move selection here" reassigns the selected shapes.
-LAYER name (LA) makes that layer current, creating it if it is missing.
+LAYER name (LA) makes that layer current, creating it if it is missing. Reset to defaults (or RESETLAYERS) restores the stock layers and display colors and widths; Ctrl+Z undoes it.
+
+[b]Properties[/b]  (left dock; the arrow collapses it)
+Selection properties, tool options, the panel name and size, cut safety.
 
 [b]View[/b]
-Wheel zooms. Middle or right drag pans. Home fits the panel.
+Wheel zooms. Middle or right drag pans. Home or a double-click of the wheel (MMB×2) fits the panel.
 
 [b]Ribbon[/b]  (one row above the canvas; hover a button for its name and key)
-Tabs at the left: Home, Glass, and Annotate / Viewports (dim, coming later).
+No tabs: the step bar (1 to 9) picks the tools. Design steps show drawing tools, Glass, Layout and Cut show glass tools. The ... button holds annotation and viewports (coming later).
+The tiny letter in a button's top-left corner is its hotkey. Drag a button to move it within its group, or a group's grip to move the group (Reset ribbon layout in settings).
 Buttons with a small + have more options: click the + or right-click the button, then pick one. The button keeps showing your pick.
-Ctrl+0 or the arrow at the right end minimizes the ribbon and brings it back.
+Ctrl+0 or the arrow at the top right minimizes the ribbon and brings it back (same spot either way).
 
 [b]Canvas overlay[/b]  (translucent, over the bottom edge of the canvas)
 Bottom right: cursor X Y (plus L and angle while drawing), the toggles below, the current layer and the clock.
 F7 or G grid (G cycles square, hex, polar; Shift+G off) · F9 grid snap
 F8 ortho (lock to horizontal or vertical) · F3 object snaps (pick kinds with the arrow)
+F4 or the chart button at the right end: panel stats over the canvas's top-left corner
 X origin and axes · H show or hide the traced photo · F6 piece fill · F12 cursor readout (HUD) · F10 cycle theme
-F1 keyboard overlay (the app dims and blurs; Esc, F1 or a click closes it; Full list shows this text)
+F1 keyboard overlay: hold F1 to peek, double-tap F1 to keep it open (Esc, F1 or a click closes it; Full list shows this text)
 Gear icon (top right): settings for theme, custom color, grid, snaps, command line and clock.
 
 [b]Command line[/b]  (bottom left, one row; Ctrl+9 or the CMD button toggles it; when on, letters type into it instead of firing hotkeys)
 The row shows the tool prompt and your typed text; when idle it shows the last result (a measurement, "Saved 2 pages") or a hint.
 F2 or the small arrow at its left opens the history above it (8 lines, scroll for more).
 Type a command, then Enter or Space. Empty Enter repeats the last command. Esc clears the text.
-LINE L · ARC A · CIRCLE C · BOX B REC RECTANG · TRIM TR T · EXTEND EX · MIRROR MI M · ROTATE RO Q
+LINE L · PLINE PL · ARC A · CIRCLE C · RECTANGLE REC RECTANG BOX B · SPLINE SPL · SPLINECV CV · TRIM TR T · EXTEND EX · MIRROR MI M · ROTATE RO Q
 POLYGON POL · ARRAY AR R · POLAR P · OFFSET O · SCALE SC K · RESCALE factor · LAYER LA name · SELECT V · ERASE E DELETE · UNDO U · REDO · ZOOM Z (fits the panel)
 GRID · SNAP · ORTHO · OSNAP · AXES · FILL (toggle, or add ON / OFF) · THEME name · HELP ?
 While a tool is active, 3,4 or @12<45 typed there is a point; Enter places it.
@@ -150,9 +156,16 @@ var last_grid := "square"
 var controls_dialog: AcceptDialog
 var opt_box: VBoxContainer
 var opt_rows := {}
-var layers_box: VBoxContainer
-var _layers_dirty := false
+var layer_manager: LayerManager  ## layer flyout, built on first open_layer_manager()
+var stats_overlay: StatsOverlay  ## F4 panel stats over the canvas's top-left corner
+var props_dock: PanelContainer  ## left Properties dock (selection, tool options, panel)
+var props_scroll: ScrollContainer
+var props_collapse: Button
+var side_scroll: ScrollContainer  ## right panel: step cards (hidden on the Design step)
+var dock_content: VBoxContainer
 var width_spin: SpinBox
+var panel_shape_opt: OptionButton
+const PANEL_SHAPE_NAMES := ["Auto", "Rectangle (border is a cut)", "Design outline"]
 var height_spin: SpinBox
 var name_edit: LineEdit
 var tool_buttons := {}
@@ -160,7 +173,6 @@ var ribbon: Ribbon
 var clock_label: Label
 var now_playing: NowPlaying
 var clock_timer: Timer
-var layers_nodes: Array[Control] = []
 var current_path := ""
 var library: Array[Dictionary] = []
 var ui_font: Font
@@ -252,6 +264,8 @@ func _ready() -> void:
 	theme = _build_theme()
 	library = GlassLibrary.load_all()
 	_build_ui()
+	# grid step: saved user value wins; new installs get the 1/2 in default
+	canvas.grid_step_in = clampf(float(_load_setting("grid_step", str(DesignCanvas.DEFAULT_GRID_STEP_IN))), 0.0625, 2.0)
 	canvas.status_changed.connect(_on_status)
 	canvas.shapes_changed.connect(_refresh_counts)
 	canvas.shapes_changed.connect(_sync_fields)
@@ -268,12 +282,53 @@ func _ready() -> void:
 	_refresh_counts()
 	_rebuild_layers_ui()
 	set_mode(mode, false)
+	stats_overlay.setup(canvas)
+	set_stats_overlay(_load_setting("stats_overlay", "false") == "true", false)
 	if DisplayServer.get_name() != "headless":
 		get_window().min_size = Vector2i(1280, 720)
 	await get_tree().process_frame
 	canvas.reset_view()
-	if wants_tutorial_offer():
+	if TitleScreen.wants_title():
+		show_title()
+	elif wants_tutorial_offer():
 		tutorial.offer()
+
+
+const TITLE_SCENE := "res://scenes/title/title_screen.tscn"
+var title_screen: TitleScreen  ## launch title overlay (scripts/title/title_screen.gd), null once closed
+
+
+## Shows the title screen over the app. Closing it (any menu choice but Tutorial) offers the
+## first-run tour the same way a plain launch used to.
+func show_title() -> TitleScreen:
+	if is_instance_valid(title_screen):
+		return title_screen
+	title_screen = (load(TITLE_SCENE) as PackedScene).instantiate() as TitleScreen
+	title_screen.setup(self)
+	title_screen.closed.connect(func(id: String) -> void:
+		title_screen = null
+		if id != "tutorial" and wants_tutorial_offer():
+			tutorial.offer())
+	add_child(title_screen)
+	return title_screen
+
+
+## Opens a project file directly (title screen Continue). Returns false if it can't be read.
+func open_project_path(path: String) -> bool:
+	var p := ProjectData.load_from(path)
+	if p == null:
+		_set_status("Could not open %s" % path)
+		return false
+	current_path = path
+	canvas.load_project(p)
+	_reset_session()
+	_sync_fields()
+	_save_setting("last_project", path)
+	var warn := ""
+	if canvas.photo != null and canvas.photo.missing:
+		warn = ". Warning: photo file not found (%s), its position is kept" % canvas.photo.path
+	_set_status("Opened %s%s" % [path.get_file(), warn])
+	return true
 
 
 ## First launch offers the tour (not in headless runs or test / screenshot scripts).
@@ -704,6 +759,10 @@ func _build_ui() -> void:
 	canvas_frame.add_child(hud_layer)
 	hud_layer.add_child(_cmd_panel())
 	hud_layer.add_child(_status_bar())
+	stats_overlay = StatsOverlay.new()
+	stats_overlay.visible = false
+	hud_layer.add_child(stats_overlay)
+	stats_overlay.minimum_size_changed.connect(_layout_hud)
 	status_float = Label.new()
 	status_float.theme_type_variation = "DimLabel"
 	status_float.add_theme_font_size_override("font_size", 12)
@@ -717,14 +776,18 @@ func _build_ui() -> void:
 	cmd_box.minimum_size_changed.connect(_layout_hud)
 	body.add_child(canvas_frame)
 	# Scrolls when the window is short, so a tall ribbon never pushes the canvas off screen.
-	var side_scroll := ScrollContainer.new()
+	side_scroll = ScrollContainer.new()
+	side_scroll.name = "SidePanel"
 	side_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var side := _side_panel()
 	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	side_scroll.add_child(side)
 	side_scroll.custom_minimum_size.x = 304
+	side_scroll.visible = false  # the app opens on Design, whose cards live in the left dock
 	body.add_child(side_scroll)
+	body.add_child(_properties_dock())
+	body.move_child(props_dock, left_holder.get_index() + 1)
 	body.add_child(right_holder)
 	root.add_child(bottom_holder)
 
@@ -781,15 +844,13 @@ func _header() -> Control:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(spacer)
-	ribbon_restore = icon_button("chevron_down", "▾", "Show the ribbon (Ctrl+0)")
-	ribbon_restore.visible = false
-	ribbon_restore.pressed.connect(func() -> void: ribbon.toggle_minimized())
-	h.add_child(ribbon_restore)
 	for item in FILE_BUTTONS:
 		var b := icon_button(item[0], item[1], item[2])
 		b.pressed.connect(Callable(self, item[3]))
 		file_buttons[item[0]] = b
 		h.add_child(b)
+		if HEADER_HOTKEYS.has(item[0]):
+			_header_caption(b, HEADER_HOTKEYS[item[0]])
 	h.add_child(VSeparator.new())
 	var gal_b := icon_button("gallery", "\u25a9", "Gallery: see the finished panel in light, time of day, god rays (GALLERY)")
 	gal_b.name = "HeaderGallery"
@@ -812,10 +873,17 @@ func _header() -> Control:
 	help_b.name = "HeaderHelp"
 	help_b.pressed.connect(open_controls)
 	h.add_child(help_b)
+	_header_caption(help_b, HEADER_HOTKEYS["keyboard"])
 	settings_button = icon_button("settings", "\u2699", "Settings: theme, grid, snaps, command line, clock")
 	settings_button.name = "Settings"
 	settings_button.pressed.connect(open_settings)
 	h.add_child(settings_button)
+	# Last in the row: the show-ribbon arrow takes the minimize arrow's far-right spot.
+	# It is also the minimize button: one spot, whatever the ribbon's dock (on_ribbon_minimized).
+	ribbon_restore = icon_button("chevron_up", "▴", "Minimize the ribbon (Ctrl+0)")
+	ribbon_restore.name = "RibbonRestore"
+	ribbon_restore.pressed.connect(func() -> void: ribbon.toggle_minimized())
+	h.add_child(ribbon_restore)
 	return h
 
 
@@ -846,6 +914,44 @@ func open_settings() -> void:
 
 
 ## Small square icon button (text fallback when the icon file is missing).
+## Hotkey captions printed beside the most-used header icons (keep in step with _global_key).
+const HEADER_HOTKEYS := {"open": "Ctrl+O", "save": "Ctrl+S", "keyboard": "F1"}
+const HEADER_CAPTION_SIZE := 10
+
+
+## Tiny white hotkey caption with a thin dark outline beside a header icon (the ribbon badge look).
+## The button grows sideways only; its height, and so the header's, stays the same.
+func _header_caption(b: Button, key: String) -> void:
+	if b.icon == null:
+		return  # text fallback already shows a label
+	var l := Label.new()
+	l.name = "HotkeyCaption"
+	l.text = key
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", HEADER_CAPTION_SIZE)
+	l.add_theme_color_override("font_color", Color.WHITE)
+	l.add_theme_color_override("font_outline_color", Color("0e1117"))
+	l.add_theme_constant_override("outline_size", 2)
+	l.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	b.add_child(l)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var fit := func() -> void:
+		var w := ceilf(l.get_theme_font("font").get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, HEADER_CAPTION_SIZE).x)
+		b.custom_minimum_size.x = 28.0 + w + 1.0
+		l.offset_left = -(w + 5.0)
+		l.offset_right = -5.0
+		l.offset_top = 0.0
+		l.offset_bottom = 0.0
+		# Light themes: white on a pale button washes out, so the caption turns ink with no outline.
+		var bg := b.get_theme_stylebox("normal") as StyleBoxFlat
+		var pale := bg != null and bg.bg_color.get_luminance() > 0.55
+		l.add_theme_color_override("font_color", Color("0e1117") if pale else Color.WHITE)
+		l.add_theme_constant_override("outline_size", 0 if pale else 2)
+	b.theme_changed.connect(func() -> void: fit.call_deferred())
+	fit.call()
+
+
 func icon_button(icon_id: String, fallback: String, tip: String) -> Button:
 	var b := Button.new()
 	b.theme_type_variation = "IconButton"
@@ -892,24 +998,17 @@ func _side_panel() -> Control:
 	v.add_child(h)
 	side_title = h
 
-	v.add_child(_small_label("Project name"))
-	name_edit = LineEdit.new()
-	name_edit.text = "Untitled panel"
-	name_edit.text_changed.connect(func(t: String) -> void: canvas.project.name = t)
-	v.add_child(name_edit)
-
-	v.add_child(_small_label("Panel size (in)"))
-	var size_row := HBoxContainer.new()
-	width_spin = _spin(8.0)
-	height_spin = _spin(8.0)
-	width_spin.value_changed.connect(func(x: float) -> void: canvas.project.width_in = x; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh())
-	height_spin.value_changed.connect(func(y: float) -> void: canvas.project.height_in = y; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh())
-	size_row.add_child(width_spin)
-	var times := Label.new()
-	times.text = "×"
-	size_row.add_child(times)
-	size_row.add_child(height_spin)
-	v.add_child(size_row)
+	# Design content lives in the left Properties dock (Revit style): Properties, tool options,
+	# photo / guide cards, Panel (name and size), Cut safety, Bench. The dock scrolls as a whole.
+	dock_content = VBoxContainer.new()
+	dock_content.name = "DockContent"
+	dock_content.add_theme_constant_override("separation", 8)
+	dock_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_panel = InfoPanel.new()
+	info_panel.library_count = library.size()
+	dock_content.add_child(info_panel)
+	info_panel.build_cards()
+	var dv := info_panel  # cards and option boxes stack inside the info panel's VBox
 
 	opt_box = VBoxContainer.new()
 	opt_box.add_theme_constant_override("separation", 6)
@@ -927,57 +1026,56 @@ func _side_panel() -> Control:
 	for k in opt_rows:
 		opt_box.add_child(opt_rows[k])
 	opt_box.visible = false
-	v.add_child(opt_box)
+	dv.add_child(opt_box)
+	dv.move_child(opt_box, 1)
 
-	# Cards: Properties, Layers, Panel stats, Bench. The side panel scrolls as a whole,
-	# so the layer list is a plain box (no nested scroll that could collapse to 0 height).
-	info_panel = InfoPanel.new()
-	info_panel.library_count = library.size()
-	v.add_child(info_panel)
-	info_panel.build_cards()
-	var layers_body := info_panel.add_card("Layers", 1)
-	layers_box = VBoxContainer.new()
-	layers_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	layers_box.add_theme_constant_override("separation", 6)
-	layers_body.add_child(layers_box)
-	var lbtns := HBoxContainer.new()
-	var add_b := icon_button("expand_plus", "+", "Add a layer")
-	add_b.name = "AddLayer"
-	add_b.pressed.connect(func() -> void: canvas.add_layer("Layer %d" % (canvas.project.layers.size() + 1)))
-	lbtns.add_child(add_b)
-	var mv_b := Button.new()
-	mv_b.text = "Move here"
-	mv_b.theme_type_variation = "SmallButton"
-	mv_b.tooltip_text = "Put the selected shapes on the current layer"
-	mv_b.focus_mode = Control.FOCUS_NONE
-	mv_b.clip_text = true
-	mv_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mv_b.pressed.connect(func() -> void: canvas.move_selection_to_layer(canvas.project.current_layer))
-	lbtns.add_child(mv_b)
-	layers_body.add_child(lbtns)
-	layers_nodes = [layers_body.get_parent().get_parent() as Control]
+	var panel_body := info_panel.add_card("Panel", 2)
+	panel_body.add_child(_small_label("Project name"))
+	name_edit = LineEdit.new()
+	name_edit.text = "Untitled panel"
+	name_edit.text_changed.connect(func(t: String) -> void: canvas.project.name = t)
+	panel_body.add_child(name_edit)
+	panel_body.add_child(_small_label("Panel size (in)"))
+	var size_row := HBoxContainer.new()
+	width_spin = _spin(8.0)
+	height_spin = _spin(8.0)
+	width_spin.value_changed.connect(func(x: float) -> void: canvas.project.width_in = x; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh())
+	height_spin.value_changed.connect(func(y: float) -> void: canvas.project.height_in = y; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh())
+	size_row.add_child(width_spin)
+	var times := Label.new()
+	times.text = "×"
+	size_row.add_child(times)
+	size_row.add_child(height_spin)
+	panel_body.add_child(size_row)
+	panel_body.add_child(_small_label("Panel edge"))
+	panel_shape_opt = OptionButton.new()
+	panel_shape_opt.name = "PanelShape"
+	for t in PANEL_SHAPE_NAMES:
+		panel_shape_opt.add_item(t)
+	panel_shape_opt.tooltip_text = "Auto: if nothing you drew reaches the panel border, your design's outline is the panel edge and the glass around it is not a piece.\nRectangle: the panel border is always a cut (background glass is a piece).\nDesign outline: regions touching the border are never pieces. (PANELSHAPE)"
+	panel_shape_opt.item_selected.connect(func(i: int) -> void: canvas.set_panel_shape(PiecesLib.PANEL_SHAPES[i]); _pat_refresh())
+	panel_body.add_child(panel_shape_opt)
 	info_panel.setup.call_deferred(canvas)
 	_no_focus.call_deferred(info_panel)
 
 	photo_card = _photo_card()
 	photo_card.visible = false
-	v.add_child(photo_card)
-	v.move_child(photo_card, opt_box.get_index() + 1)
+	dv.add_child(photo_card)
+	dv.move_child(photo_card, opt_box.get_index() + 1)
 	canvas.photo_changed.connect(_photo_card_sync)
 	canvas.tool_changed.connect(func(_t: String) -> void: _photo_card_sync())
 	guide_card = _guide_card()
 	guide_card.visible = false
-	v.add_child(guide_card)
-	v.move_child(guide_card, photo_card.get_index() + 1)
+	dv.add_child(guide_card)
+	dv.move_child(guide_card, photo_card.get_index() + 1)
 	canvas.trace_guide_changed.connect(_guide_card_sync)
 	var keys := Label.new()
 	keys.theme_type_variation = "DimLabel"
 	keys.add_theme_font_size_override("font_size", 12)
 	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	keys.text = COMMON_KEYS
-	v.add_child(keys)
-	for i in range(1, v.get_child_count()):
-		design_nodes.append(v.get_child(i) as Control)
+	dock_content.add_child(keys)
+	design_nodes = [info_panel, keys]
 	picker = GlassPicker.new()
 	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	picker.setup(canvas, library)
@@ -1003,88 +1101,132 @@ func _side_panel() -> Control:
 	return panel
 
 
+## Layer list changed: the status cluster's layer name follows (the layer manager rebuilds itself).
 func _rebuild_layers_ui() -> void:
-	if layers_box == null or _layers_dirty:
-		return
-	_layers_dirty = true
-	_do_rebuild_layers.call_deferred()
-
-
-func _do_rebuild_layers() -> void:
-	_layers_dirty = false
-	for c in layers_box.get_children():
-		layers_box.remove_child(c)
-		c.queue_free()
-	var group := ButtonGroup.new()
-	var pr := canvas.project
-	for i in pr.layers.size():
-		var l: Dictionary = pr.layers[i]
-		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 3)
-		var r1 := HBoxContainer.new()
-		var name_b := Button.new()
-		name_b.text = l.name
-		name_b.toggle_mode = true
-		name_b.button_group = group
-		name_b.button_pressed = i == pr.current_layer
-		name_b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		name_b.theme_type_variation = "SmallButton"
-		name_b.focus_mode = Control.FOCUS_NONE
-		name_b.clip_text = true
-		name_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_b.tooltip_text = "Make current: new shapes go on this layer"
-		name_b.pressed.connect(func() -> void: pr.current_layer = i; _refresh_layer_label())
-		r1.add_child(name_b)
-		var cp := ColorPickerButton.new()
-		cp.custom_minimum_size = Vector2(30, 0)
-		cp.edit_alpha = false
-		cp.color = canvas.layer_color(i)
-		cp.tooltip_text = "Layer color"
-		cp.color_changed.connect(func(c: Color) -> void: canvas.set_layer_prop(i, "color", c))
-		r1.add_child(cp)
-		r1.add_child(_layer_toggle("V", "Visible", l.visible, func(on: bool) -> void: canvas.set_layer_prop(i, "visible", on)))
-		r1.add_child(_layer_toggle("L", "Locked: drawn but not pickable", l.locked, func(on: bool) -> void: canvas.set_layer_prop(i, "locked", on)))
-		r1.add_child(_layer_toggle("Cut", "On: glass cut lines that form pieces. Off: reference only", l.cuts, func(on: bool) -> void: canvas.set_layer_prop(i, "cuts", on)))
-		box.add_child(r1)
-		var r2 := HBoxContainer.new()
-		var wo := OptionButton.new()
-		var wnames := ["Hairline", "1/8 in", "3/16 in", "7/32 in", "1/4 in", "3/8 in"]
-		for k in wnames.size():
-			wo.add_item(wnames[k])
-		var best := 0
-		for k in ProjectData.WEIGHTS.size():
-			if absf(ProjectData.WEIGHTS[k] - float(l.weight)) < absf(ProjectData.WEIGHTS[best] - float(l.weight)):
-				best = k
-		wo.select(best)
-		wo.add_theme_font_size_override("font_size", 13)
-		wo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		wo.tooltip_text = "Line weight"
-		wo.item_selected.connect(func(k: int) -> void: canvas.set_layer_prop(i, "weight", ProjectData.WEIGHTS[k]))
-		r2.add_child(wo)
-		var lo := OptionButton.new()
-		for t in ["Solid", "Dashed", "Dotted", "Center"]:
-			lo.add_item(t)
-		lo.select(maxi(0, ProjectData.LINETYPES.find(l.linetype)))
-		lo.add_theme_font_size_override("font_size", 13)
-		lo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lo.tooltip_text = "Line type"
-		lo.item_selected.connect(func(k: int) -> void: canvas.set_layer_prop(i, "linetype", ProjectData.LINETYPES[k]))
-		r2.add_child(lo)
-		box.add_child(r2)
-		layers_box.add_child(box)
-		_no_focus(box)
 	_refresh_layer_label()
 
 
-func _layer_toggle(text: String, tip: String, on: bool, cb: Callable) -> Button:
-	var b := Button.new()
-	b.theme_type_variation = "StatusToggle"
-	b.text = text
-	b.toggle_mode = true
-	b.button_pressed = on
-	b.tooltip_text = tip
-	b.toggled.connect(cb)
-	return b
+## Left Properties dock (Revit style): a narrow scrolling column of the Design cards. The arrow
+## collapses it to a slim strip (saved as "props_dock").
+func _properties_dock() -> Control:
+	props_dock = PanelContainer.new()
+	props_dock.name = "PropertiesDock"
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	props_dock.add_child(v)
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	var t := Label.new()
+	t.name = "DockTitle"
+	t.text = "Properties"
+	t.add_theme_font_size_override("font_size", 16)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(t)
+	props_collapse = Button.new()
+	props_collapse.name = "DockCollapse"
+	props_collapse.theme_type_variation = "IconButton"
+	props_collapse.focus_mode = Control.FOCUS_NONE
+	props_collapse.custom_minimum_size = Vector2(24, 24)
+	props_collapse.pressed.connect(func() -> void: set_props_dock_collapsed(not props_dock_collapsed()))
+	head.add_child(props_collapse)
+	props_scroll = ScrollContainer.new()
+	props_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	props_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	props_scroll.add_child(dock_content)
+	v.add_child(props_scroll)
+	_props_dock_auto()
+	resized.connect(_props_dock_auto)
+	return props_dock
+
+
+## Below this window width the dock starts as a thin strip unless the user opened it.
+const PROPS_DOCK_AUTO_W := 1366.0
+
+
+## "props_dock" setting: "open" / "collapsed" once the user clicks the arrow; "" (auto) collapses
+## the dock on small windows so the canvas stays big.
+func _props_dock_auto() -> void:
+	if props_scroll == null:
+		return
+	var saved := _load_setting("props_dock", "")
+	if saved == "open" or saved == "collapsed":
+		if props_dock_collapsed() != (saved == "collapsed"):
+			set_props_dock_collapsed(saved == "collapsed", false)
+		return
+	var w := get_viewport_rect().size.x if is_inside_tree() else 1440.0
+	var want := w > 0.0 and w < PROPS_DOCK_AUTO_W
+	if props_dock_collapsed() != want or props_collapse.text == "":
+		set_props_dock_collapsed(want, false)
+
+
+func props_dock_collapsed() -> bool:
+	return props_scroll != null and not props_scroll.visible
+
+
+func set_props_dock_collapsed(on: bool, persist := true) -> void:
+	props_scroll.visible = not on
+	(props_dock.find_child("DockTitle", true, false) as Label).visible = not on
+	props_dock.custom_minimum_size.x = 0.0 if on else 252.0
+	props_collapse.text = "»" if on else "«"
+	props_collapse.tooltip_text = "Show the Properties dock" if on else "Collapse the Properties dock"
+	if persist:
+		_save_setting("props_dock", "collapsed" if on else "open")
+
+
+## Opens the layer flyout over the canvas's top-left corner (next to the Properties dock).
+func open_layer_manager() -> LayerManager:
+	if layer_manager == null:
+		layer_manager = LayerManager.new()
+		add_child(layer_manager)
+		layer_manager.setup(self)
+	layer_manager.rebuild()
+	var at := Vector2i(canvas_frame.get_screen_position()) + Vector2i(10, 10) if canvas_frame else Vector2i(40, 80)
+	layer_manager.popup(Rect2i(at, Vector2i.ZERO))
+	layer_manager.reset_size()
+	return layer_manager
+
+
+func toggle_layer_manager() -> void:
+	if layer_manager != null and layer_manager.visible:
+		layer_manager.hide()
+	else:
+		open_layer_manager()
+
+
+## Layers back to the default set (DesignCanvas.reset_layers, undoable) plus the canvas display:
+## theme line, snap / intersection marker and fill colors, line width, piece fill on, all
+## object snap kinds (intersection included) on.
+func reset_layers_to_defaults() -> void:
+	canvas.reset_layers()
+	canvas.apply_theme(_theme_dict(theme_id))
+	canvas.show_pieces = true
+	for k in canvas.snaps:
+		if k != "grid":
+			canvas.snaps[k] = true
+	_sync_status_bar()
+	_refresh_layer_label()
+	var msg := "Layers and display reset to defaults (Ctrl+Z undoes the layers)."
+	_set_status(msg)
+	_cmd_log(msg)
+
+
+## Public: show or hide the F4 panel stats overlay (saved as "stats_overlay").
+func set_stats_overlay(on: bool, persist := true) -> void:
+	if stats_overlay == null:
+		return
+	stats_overlay.visible = on
+	if on:
+		stats_overlay.library_count = library.size()
+		stats_overlay.refresh()
+	if sb_buttons.has("stats"):
+		sb_buttons["stats"].set_pressed_no_signal(on)
+	if persist:
+		_save_setting("stats_overlay", "true" if on else "false")
+	_layout_hud()
+
+
+func toggle_stats_overlay() -> void:
+	set_stats_overlay(not stats_overlay.visible)
 
 
 func _small_label(t: String) -> Label:
@@ -1125,6 +1267,8 @@ func _sync_fields() -> void:
 		name_edit.text = canvas.project.name
 	width_spin.set_value_no_signal(canvas.project.width_in)
 	height_spin.set_value_no_signal(canvas.project.height_in)
+	if panel_shape_opt != null:
+		panel_shape_opt.select(maxi(0, PiecesLib.PANEL_SHAPES.find(canvas.project.panel_shape)))
 
 
 func _setup_cursors() -> void:
@@ -1202,7 +1346,53 @@ func _sb_toggle(row: HBoxContainer, key: String, text: String, tip: String, on: 
 	b.toggled.connect(cb)
 	sb_buttons[key] = b
 	row.add_child(b)
+	if SB_HOTKEYS.has(key):
+		_sb_hotkey(b, SB_HOTKEYS[key])
 	return b
+
+
+## Hotkey shown after each bottom status button's word ("GRID F7"); keep in step with _unhandled_key.
+const SB_HOTKEYS := {"grid": "F7", "gsnap": "F9", "ortho": "F8", "osnap": "F3", "axes": "X",
+	"hud": "F12", "fill": "F6", "cmd": "Ctrl+9", "stats": "F4"}
+const SB_HOTKEY_SIZE := 9
+
+
+## A smaller, dimmer hotkey tag inside a status button, after its word. The button widens to fit;
+## its height (the row height) stays the same.
+func _sb_hotkey(b: Button, key: String) -> void:
+	var l := Label.new()
+	l.name = "HotkeyTag"
+	l.text = key
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", SB_HOTKEY_SIZE)
+	l.add_theme_constant_override("line_spacing", 0)
+	l.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	b.add_child(l)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var fit := func() -> void:
+		var font := l.get_theme_font("font")
+		var w := ceilf(font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, SB_HOTKEY_SIZE).x)
+		var sb := b.get_theme_stylebox("normal")
+		var mr := sb.content_margin_right if sb and sb.content_margin_right >= 0.0 else 4.0
+		b.custom_minimum_size.x = 0.0
+		b.custom_minimum_size.x = b.get_minimum_size().x + w + 3.0
+		l.offset_left = -(w + mr)
+		l.offset_right = -mr
+		l.offset_top = 0.0
+		l.offset_bottom = 0.0
+		_sb_hotkey_tint(b)
+	b.theme_changed.connect(func() -> void: fit.call_deferred())
+	b.toggled.connect(func(_on: bool) -> void: _sb_hotkey_tint(b))
+	fit.call()
+
+
+## The tag follows its button's word color (dim when off, bright when on), a little fainter.
+func _sb_hotkey_tint(b: Button) -> void:
+	var l := b.get_node_or_null("HotkeyTag") as Label
+	if l:
+		var c := b.get_theme_color("font_pressed_color" if b.button_pressed else "font_color")
+		l.add_theme_color_override("font_color", Color(c, 0.8) if b.button_pressed else c)
 
 
 func _sb_arrow(row: HBoxContainer, tip: String) -> PopupMenu:
@@ -1264,6 +1454,7 @@ func _status_bar() -> Control:
 	grid_menu.id_pressed.connect(func(id: int) -> void:
 		if id >= 100:
 			canvas.grid_step_in = steps[id - 100]
+			_save_setting("grid_step", str(steps[id - 100]))
 			canvas.queue_redraw()
 		else:
 			_set_grid(DesignCanvas.GRID_MODES[id])
@@ -1304,6 +1495,11 @@ func _status_bar() -> Control:
 	clock_timer.autostart = true
 	clock_timer.timeout.connect(_update_clock)
 	add_child(clock_timer)
+	row.add_child(_hud_sep())
+	var st_b := _sb_toggle(row, "stats", "", "Panel stats over the canvas, top left (F4)", false, func(on: bool) -> void: set_stats_overlay(on))
+	st_b.name = "StatsToggle"
+	st_b.icon = Ribbon.icon("stats")
+	st_b.text = "" if st_b.icon else "STATS"
 	_sync_status_bar.call_deferred()
 	return panel
 
@@ -1328,6 +1524,10 @@ func _layout_hud() -> void:
 	cmd_box.size = Vector2(maxf(cmd_w, 120.0), bs.y)
 	cmd_box.position = Vector2(m, area.y - bs.y - m)
 	status_float.position = Vector2(m + 2.0, m)
+	if stats_overlay and stats_overlay.visible:
+		stats_overlay.size = stats_overlay.get_combined_minimum_size()
+		stats_overlay.position = Vector2(m, m)
+		status_float.position.y = m + stats_overlay.size.y + 4.0
 	status_float.size = Vector2(maxf(40.0, area.x * 0.6), 18.0)
 	if cmd_prompt_label:
 		_cmd_refresh()
@@ -1382,7 +1582,11 @@ func ribbon_tool(id: String) -> void:
 
 func on_ribbon_minimized(on: bool) -> void:
 	if ribbon_restore:
-		ribbon_restore.visible = on
+		ribbon_restore.visible = true
+		var tex := Ribbon.icon("chevron_down" if on else "chevron_up")
+		ribbon_restore.icon = tex
+		ribbon_restore.text = "" if tex else ("▾" if on else "▴")
+		ribbon_restore.tooltip_text = "Show the ribbon (Ctrl+0)" if on else "Minimize the ribbon (Ctrl+0)"
 
 
 func ribbon_note(text: String) -> void:
@@ -1410,10 +1614,8 @@ func ribbon_action(id: String) -> void:
 		"fill":
 			canvas.show_pieces = not canvas.show_pieces
 			canvas.queue_redraw()
-		"layer_panel":
-			var on := not layers_nodes[0].visible
-			for n in layers_nodes:
-				n.visible = on
+		"layer_panel", "layer_manager":
+			toggle_layer_manager()
 	_sync_status_bar()
 
 
@@ -1427,7 +1629,8 @@ func _set_grid(mode: String) -> void:
 
 func _sync_status_bar() -> void:
 	var states := {"grid": canvas.grid_mode != "off", "gsnap": canvas.snaps["grid"], "ortho": canvas.ortho,
-		"osnap": canvas.snap_enabled, "axes": canvas.show_axes, "fill": canvas.show_pieces, "hud": canvas.show_hud, "cmd": cmdline_on}
+		"osnap": canvas.snap_enabled, "axes": canvas.show_axes, "fill": canvas.show_pieces, "hud": canvas.show_hud, "cmd": cmdline_on,
+		"stats": stats_overlay != null and stats_overlay.visible}
 	for k in states:
 		sb_buttons[k].set_pressed_no_signal(states[k])
 	if ribbon:
@@ -1445,11 +1648,17 @@ func _sync_status_bar() -> void:
 # ---------- F1 controls overlay ----------
 
 ## Public: F1 / help icon. Dims and blurs the app, then pops in the keyboard graphic.
-func open_controls() -> void:
+## latch = false is the F1 hold: the overlay hides again when F1 is let go.
+func open_controls(latch := true) -> void:
 	if kb_overlay.visible and not kb_overlay.closing:
 		return
-	kb_overlay.open()
+	kb_overlay.open(latch)
 	_fade_backdrop(1.0, 0.18)
+
+
+## F1 pressed while the overlay is shut: hold to peek, double-tap to keep it open.
+func _on_f1() -> void:
+	open_controls(kb_overlay.f1_down() == "latch")
 
 
 ## Full-window blur + darken behind the overlay (screen texture, works on GL Compatibility too).
@@ -1567,9 +1776,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_F9: canvas.snaps["grid"] = not canvas.snaps["grid"]; _sync_status_bar()
 			KEY_F8: canvas.ortho = not canvas.ortho; _sync_status_bar()
 			KEY_F3: canvas.snap_enabled = not canvas.snap_enabled; _sync_status_bar()
+			KEY_F4: toggle_stats_overlay()
 			KEY_F12: canvas.set_hud(not canvas.show_hud); _sync_status_bar()
 			KEY_F6: canvas.show_pieces = not canvas.show_pieces; canvas.queue_redraw(); _sync_status_bar()
-			KEY_F1: open_controls()
+			KEY_F1: _on_f1()
 			KEY_F2: toggle_cmd_history()
 			KEY_H: _toggle_photo()
 			KEY_X:
@@ -1605,7 +1815,7 @@ func _global_key(k: InputEventKey) -> void:
 	else:
 		match k.keycode:
 			KEY_F10: _cycle_theme()
-			KEY_F1: open_controls()
+			KEY_F1: _on_f1()
 			KEY_F2: toggle_cmd_history()
 			_: handled = false
 	if handled:
@@ -1885,6 +2095,15 @@ func run_command(text: String) -> bool:
 					_guide_card_sync()
 		"gallery": open_gallery()
 		"bench3d": toggle_bench3d()
+		"panelshape":
+			var ps := String(args[0]) if not args.is_empty() else ""
+			ps = {"rect": "rectangle", "border": "rectangle", "design": "outline"}.get(ps, ps)
+			if canvas.set_panel_shape(ps):
+				_sync_fields()
+				_cmd_log("Panel edge: %s (%d pieces)." % [ps, canvas.pieces.size()])
+			else:
+				_cmd_log("PANELSHAPE AUTO, RECTANGLE or OUTLINE (now %s)." % canvas.project.panel_shape.to_upper())
+				return ps == ""
 		"safety":
 			canvas.set_show_safety(not canvas.show_safety)
 			_cmd_log("Cut safety markers %s." % ("on" if canvas.show_safety else "off"))
@@ -1920,9 +2139,12 @@ func run_command(text: String) -> bool:
 			canvas.rescale_all(float(f))
 			_sync_fields()
 			_cmd_log("Drawing and panel scaled x%s -> %s x %s in" % [String.num(float(f), 4), String.num(canvas.project.width_in, 3), String.num(canvas.project.height_in, 3)])
+		"resetlayers":
+			reset_layers_to_defaults()
 		"layer":
 			var lname := " ".join(args)
 			if lname == "":
+				open_layer_manager()
 				_cmd_log("Current layer: %s. Layers: %s" % [canvas.project.layers[canvas.project.current_layer].name, ", ".join(canvas.project.layers.map(func(l: Dictionary) -> String: return l.name))])
 			else:
 				var li := canvas.project.find_layer(lname)
@@ -2306,18 +2528,7 @@ func _reset_session() -> void:
 func _on_open() -> void:
 	var d := _dialog(FileDialog.FILE_MODE_OPEN_FILE)
 	d.file_selected.connect(func(path: String) -> void:
-		var p := ProjectData.load_from(path)
-		if p == null:
-			_set_status("Could not open %s" % path)
-		else:
-			current_path = path
-			canvas.load_project(p)
-			_reset_session()
-			_sync_fields()
-			var warn := ""
-			if canvas.photo != null and canvas.photo.missing:
-				warn = ". Warning: photo file not found (%s), its position is kept" % canvas.photo.path
-			_set_status("Opened %s%s" % [path.get_file(), warn])
+		open_project_path(path)
 		d.queue_free())
 
 
@@ -2349,6 +2560,8 @@ func _on_export() -> void:
 
 func _write(path: String) -> void:
 	var err := canvas.project.save_to(path)
+	if err == OK:
+		_save_setting("last_project", path)
 	_set_status("Saved %s" % path.get_file() if err == OK else "Save failed (error %d)" % err)
 	_cmd_log(status.text)
 
@@ -2369,6 +2582,10 @@ func show_step(i: int) -> void:
 	side_title.text = STEP_TITLES[step]
 	for n in design_nodes:
 		n.visible = step == 0
+	if props_dock:
+		props_dock.visible = step == 0
+	if side_scroll:
+		side_scroll.visible = step != 0
 	if step == 0:
 		opt_box.visible = opt_rows.has(canvas.tool)
 	else:
@@ -2387,10 +2604,7 @@ func show_step(i: int) -> void:
 		if tool_buttons.has("select"):
 			tool_buttons["select"].set_pressed_no_signal(true)
 	if ribbon:
-		if step == 1 or step == STEP_LAYOUT or step == STEP_CUT:
-			ribbon.select_tab("glass")
-		elif ribbon.cur_tab == "glass":
-			ribbon.select_tab("home")
+		ribbon.show_for_step(step)  # no tab row: the step picks the tool set
 	if step == STEP_LAYOUT:
 		_ensure_layout_view()
 		layout_view.refresh(mode == "designer")  # designer: auto layout for buying; artisan: manual
@@ -2437,6 +2651,8 @@ func set_mode(m: String, persist := true) -> void:
 			"Finish: design the hanging hardware (the rest is Artisan mode)" if i == STEP_FINISH else "%s: Artisan mode" % STEPS[i])
 	if mode_pill:
 		mode_pill.text = "Artisan" if art else "Designer"
+		mode_pill.icon = Ribbon.icon("artisan" if art else "designer")
+		mode_pill.add_theme_constant_override("icon_max_width", 16)
 		mode_pill.tooltip_text = ("Artisan mode: lay out, cut, grind, foil and solder at the bench. Click for Designer."
 			if art else "Designer mode: design, glass, pattern and a buying layout. Click for Artisan.")
 	if ribbon and ribbon.has_method("set_mode"):
@@ -3078,7 +3294,7 @@ func _pat_pieces() -> Array:
 	if not canvas.pieces.is_empty() or canvas.show_pieces:
 		return canvas.pieces
 	var pr := canvas.project
-	return PiecesLib.find_pieces(pr.cut_shapes(), Rect2(0, 0, pr.width_in, pr.height_in))
+	return PiecesLib.panel_pieces(pr.cut_shapes(), Rect2(0, 0, pr.width_in, pr.height_in), pr.panel_shape)
 
 
 func _pat_glass_colors(pieces: Array) -> Dictionary:
@@ -3185,5 +3401,5 @@ func toggle_bench3d() -> Control:
 	bench3d.closed.connect(func() -> void:
 		bench3d = null
 		overlay_active = cut_game != null or edge_game != null or gallery != null)
-	_cmd_log("3D bench: RMB/MMB orbit, Shift+drag pan, wheel zoom, X axes, click the nav ball to snap. Esc returns to 2D.")
+	_cmd_log("3D bench: RMB/MMB orbit, Shift+drag pan, wheel zoom, MMB×2 fit, X axes, click the nav ball to snap. Esc returns to 2D.")
 	return bench3d

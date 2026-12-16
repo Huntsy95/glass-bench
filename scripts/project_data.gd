@@ -28,6 +28,9 @@ var hardware: Dictionary = {}
 ## Preset trace guide {id, opacity, visible, snap}; empty = none. Optional key: older format-5
 ## files simply have none. Kept in step by DesignCanvas.
 var trace_guide: Dictionary = {}
+## Is the panel border a cut line? "auto" | "rectangle" | "outline" (see Pieces.PANEL_SHAPES).
+## Optional key: older files have none and get "auto".
+var panel_shape := "auto"
 ## Folder the project was loaded from (not saved); used to find a moved photo.
 var source_path := ""
 
@@ -100,6 +103,7 @@ func to_dict() -> Dictionary:
 		"photo": photo,
 		"hardware": hardware,
 		"trace_guide": trace_guide,
+		"panel_shape": panel_shape,
 	}
 
 
@@ -140,6 +144,8 @@ static func from_dict(d: Dictionary) -> ProjectData:
 	if d.get("hardware") is Dictionary:
 		p.hardware = d["hardware"]
 	p.trace_guide = _trace_guide_valid(d.get("trace_guide"))
+	var ps := str(d.get("panel_shape", "auto"))
+	p.panel_shape = ps if ps in ["auto", "rectangle", "outline"] else "auto"
 	for e in d.get("log", []):
 		if e is Dictionary:
 			p.log_entries.append(e)

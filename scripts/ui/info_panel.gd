@@ -1,6 +1,7 @@
 class_name InfoPanel
 extends VBoxContainer
-## Side-panel info cards: Properties (editable selected shape), Panel stats, Bench placeholder.
+## Properties dock cards: Properties (editable selected shape), Cut safety, Bench placeholder.
+## Panel stats are rows for the F4 stats overlay (stats_rows(), shown by StatsOverlay).
 ## Uses only theme defaults and the DimLabel type variation so it follows live themes.
 
 const STEP := 0.0625
@@ -11,7 +12,6 @@ var canvas: DesignCanvas
 var fields: Dictionary = {}
 
 var _props_body: VBoxContainer
-var _stats_body: VBoxContainer
 var _safety_body: VBoxContainer
 var _safety_sig := ""
 var _sig := ""
@@ -54,7 +54,6 @@ func build_cards() -> void:
 		return
 	add_theme_constant_override("separation", 8)
 	_props_body = _card("Properties")
-	_stats_body = _card("Panel stats")
 	_safety_body = _card("Cut safety")
 	var bench := _card("Bench")
 	var skill_row := HBoxContainer.new()
@@ -131,7 +130,6 @@ func refresh() -> void:
 	_dirty = false
 	_sel_hash = hash(canvas.selection)
 	_refresh_props()
-	_refresh_stats()
 	_refresh_safety()
 
 
@@ -287,12 +285,12 @@ func _edited(idx: int, key := "") -> void:
 	canvas.queue_redraw()
 
 
-func _refresh_stats() -> void:
-	_clear(_stats_body)
-	var p := canvas.project
+## Panel stats as [label, value] rows: counts, size, glass area, cut and foil lengths, solder.
+static func stats_rows(c: DesignCanvas, library_count := -1) -> Array:
+	var p := c.project
 	var area := 0.0
 	var foil := 0.0
-	for pc in canvas.pieces:
+	for pc in c.pieces:
 		area += float(pc.area)
 		foil += _perimeter(pc.poly)
 		for h in pc.get("holes", []):
@@ -302,7 +300,7 @@ func _refresh_stats() -> void:
 		cut += shape_length(s)
 	var rows := [
 		["Shapes", str(p.shapes.size())],
-		["Pieces", str(canvas.pieces.size())],
+		["Pieces", str(c.pieces.size())],
 		["Panel", "%s x %s in" % [_n(p.width_in), _n(p.height_in)]],
 		["Glass area", "%.1f in²  (%.2f ft²)" % [area, area / 144.0]],
 		["Cut length", _fmt_len(cut)],
@@ -312,16 +310,7 @@ func _refresh_stats() -> void:
 	]
 	if library_count >= 0:
 		rows.append(["Glass library", "%d sheets" % library_count])
-	var grid := GridContainer.new()
-	grid.columns = 2
-	_stats_body.add_child(grid)
-	for r in rows:
-		grid.add_child(_dim(r[0]))
-		var v := _label(r[1])
-		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		grid.add_child(v)
-	_stats_body.add_child(_dim("Foil, waste and solder are estimates."))
+	return rows
 
 
 # ---------------------------------------------------------------- math

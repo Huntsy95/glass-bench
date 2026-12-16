@@ -75,7 +75,7 @@ func _run(m: Node) -> void:
 			check(menu.position.x + menu.size.x <= int(bx.position.x) + 2, "right: flyout opens to the side")
 		menu.hide()
 		r.select_tab("glass")
-		check((r.tab_boxes["glass"] as Control).visible and not (r.tab_boxes["home"] as Control).visible, "%s: tab switch" % mode)
+		check((r.tab_boxes["glass"] as Control).visible and not (r.tab_boxes["home"] as Control).visible, "%s: tool set switch" % mode)
 		r.select_tab("home")
 	m.run_command("RIBBON BOTTOM")
 	check(r.pos == "bottom", "RIBBON BOTTOM command")
@@ -91,8 +91,82 @@ func _run(m: Node) -> void:
 	check(Ribbon.parse_variants("[1]") == Ribbon.default_variants(), "bad variants fall back to default")
 	c.set_tool("select")
 
-	(r.item_buttons["text"] as Button).pressed.emit()
+	# No tab row: the step bar picks the tool set; the old More tab lives in the "..." flyout.
+	var tabs := 0
+	for b in r.find_children("*", "Button", true, false):
+		if (b as Button).theme_type_variation == "RibbonTab" or (b as Button).text in ["Home", "Glass", "More ▾"]:
+			tabs += 1
+	check(tabs == 0 and r.tab_buttons.is_empty(), "no Home / Glass / More tab buttons")
+	m.show_step(1)
+	await process_frame
+	check(r.cur_tab == "glass" and (r.tab_boxes["glass"] as Control).is_visible_in_tree() and not (r.tab_boxes["home"] as Control).visible, "step 2 (Glass) shows the glass tools")
+	m.show_step(0)
+	await process_frame
+	check(r.cur_tab == "home" and (r.item_buttons["line"] as Control).is_visible_in_tree(), "step 1 (Design) shows the drawing tools")
+	check(Ribbon.set_for_step(3) == "glass" and Ribbon.set_for_step(2) == "home", "Layout shows glass tools, Pattern drawing tools")
+	var more := r.item_buttons.get("more") as Button
+	check(more != null and more.is_visible_in_tree(), "... overflow button in the ribbon")
+	var om := r.open_overflow()
+	await process_frame
+	check(om.visible and om.item_count == 7, "overflow lists the 7 former More tools (%d)" % om.item_count)
+	om.hide()
+	r.run_overflow("text")
 	check(m.status.text.begins_with("Coming later"), "placeholder shows status")
+
+	# Hotkey badges: a tiny letter in the top-left corner of each button with a hotkey.
+	r.reset_layout()
+	await process_frame
+	for pair in [["select", "V"], ["line", "L"], ["arc", "A"], ["circle", "C"], ["box", "B"], ["spline", "S"], ["trim", "T"], ["mirror", "M"], ["fillet", "F"], ["grid", "F7"], ["fill", "F6"]]:
+		var bb := r.item_buttons[pair[0]] as Button
+		var lb := bb.find_child("Hotkey", false, false) as Label
+		var ok: bool = lb != null and lb.visible and lb.text == pair[1] and r.hotkey_of(pair[0]) == pair[1]
+		if ok:
+			var lr := Rect2(lb.position, lb.get_combined_minimum_size())
+			ok = lr.position.x <= 4 and lr.position.y <= 2 and lr.size.y <= 14 and lr.size.x <= 16
+			ok = ok and lb.get_theme_color("font_color") == Color.WHITE and lb.get_theme_constant("outline_size") > 0
+		check(ok, "%s shows hotkey badge %s" % [pair[0], pair[1]])
+	check(r.hotkey_of("photo_insert") == "" and r.item_buttons["photo_insert"].find_child("Hotkey", false, false) == null, "no badge without a hotkey")
+	r.choose_variant("arc", "arc_sce")
+	check(r.hotkey_of("arc") == "", "variant without a hotkey hides the badge")
+	r.choose_variant("arc", "arc")
+	check(r.hotkey_of("arc") == "A", "badge follows the variant")
+
+	# Renames: Pointer and Rectangle.
+	check((r.item_buttons["select"] as Button).tooltip_text.begins_with("Pointer"), "select tool is called Pointer")
+	check((r.item_buttons["box"] as Button).tooltip_text.begins_with("Rectangle"), "box tool is called Rectangle")
+	var stale := 0
+	for k in r.items:
+		var nm: String = r.items[k]["name"]
+		if nm.contains("Cutter") or nm.begins_with("Box"):
+			stale += 1
+	for gid in r.variant_defs:
+		if String(r.variant_defs[gid]["name"]).begins_with("Box"):
+			stale += 1
+	check(stale == 0, "no Cutter / Box names left in the ribbon")
+	c.set_tool("box")
+	check(m.status.text.begins_with("Rectangle"), "command prompt says Rectangle: %s" % m.status.text)
+	for w in ["BOX", "REC", "RECTANGLE", "RECTANG"]:
+		c.set_tool("select")
+		m.run_command(w)
+		check(c.tool == "box", "%s command still draws a rectangle" % w)
+	c.set_tool("select")
+	check(not KeyboardOverlay.BINDINGS.any(func(k: Dictionary) -> bool: return String(k["label"]) in ["Box", "Cutter"]), "F1 overlay labels renamed")
+
+	# Line and spline variants in their flyouts.
+	var lm := r.open_variants("line")
+	await process_frame
+	check(lm.item_count == 3 and lm.get_item_text(0).contains("two-point") and lm.get_item_text(1).contains("polyline") and lm.get_item_text(2).contains("angle"), "line flyout: two-point, polyline, angle and length")
+	lm.hide()
+	var smn := r.open_variants("spline")
+	await process_frame
+	check(smn.item_count == 2 and smn.get_item_text(0).contains("fit points") and smn.get_item_text(1).contains("control vertices"), "spline flyout: fit points, control vertices")
+	smn.hide()
+	r.choose_variant("line", "polyline")
+	check(c.tool == "polyline" and r.face_of("line") == "polyline", "polyline variant picked")
+	r.choose_variant("spline", "spline_cv")
+	check(c.tool == "spline_cv" and r.face_of("spline") == "spline_cv", "spline CV variant picked")
+	r.reset_layout()
+	c.set_tool("select")
 
 	r.toggle_minimized()
 	await process_frame
@@ -105,7 +179,7 @@ func _run(m: Node) -> void:
 	# Header icon buttons
 	for id in ["new_file", "open", "save", "save_as", "export"]:
 		var b: Button = m.file_buttons.get(id)
-		check(b != null and b.is_visible_in_tree() and b.tooltip_text != "" and b.size.x <= 34, "header icon %s" % id)
+		check(b != null and b.is_visible_in_tree() and b.tooltip_text != "" and b.size.x <= (72 if b.has_node("HotkeyCaption") else 34) and b.size.y <= 34, "header icon %s" % id)
 	check((m.file_buttons["save_as"] as Button).tooltip_text.contains("Ctrl+Shift+S"), "save as tooltip has hotkey")
 	check((m.file_buttons["new_file"] as Button).tooltip_text.contains("Ctrl+N"), "new tooltip has hotkey")
 	check(m.get("font_option") == null and not "FONTS" in m, "font dropdown gone")

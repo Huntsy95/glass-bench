@@ -61,6 +61,7 @@ static func make_hook(type: String, pos: Vector2) -> Dictionary:
 ## The model as plain JSON types (positions as [x, y]); what ProjectData stores.
 static func to_json(m: Dictionary) -> Dictionary:
 	var out: Dictionary = m.duplicate(true)
+	out.erase("_outline")  # runtime only (set_outline), always re-derived from the pieces
 	for h in out.hooks:
 		var p: Vector2 = h.pos
 		h.pos = [p.x, p.y]
@@ -266,39 +267,110 @@ static func frame_width(m: Dictionary) -> float:
 	return float(find("frames", str(m.get("frame", "none"))).get("width_in", 0.0))
 
 
-## Outer outline (panel plus frame) in panel inches.
-static func outer_rect(m: Dictionary, w: float, h: float) -> Rect2:
+## The panel's real outer edge (Pieces.outline of the pieces, inches, counter-clockwise), so hooks
+## and chain anchors sit on the glass, not on the square canvas. Runtime only: not saved.
+## An empty poly means "use the w x h rectangle".
+static func set_outline(m: Dictionary, poly: PackedVector2Array) -> void:
+	m["_outline"] = poly if poly.size() >= 3 else PackedVector2Array()
+
+
+## Panel edge without the frame: the outline from set_outline(), else the w x h rectangle.
+static func panel_outline(m: Dictionary, w: float, h: float) -> PackedVector2Array:
+	var o: Variant = m.get("_outline")
+	if o is PackedVector2Array and (o as PackedVector2Array).size() >= 3:
+		return o
+	return PackedVector2Array([Vector2.ZERO, Vector2(w, 0), Vector2(w, h), Vector2(0, h)])
+
+
+## Outer edge (panel plus frame) as a polygon, counter-clockwise.
+static func outer_outline(m: Dictionary, w: float, h: float) -> PackedVector2Array:
+	var po := panel_outline(m, w, h)
 	var fw := frame_width(m)
-	return Rect2(-fw, -fw, w + 2.0 * fw, h + 2.0 * fw)
+	if fw <= 0.0:
+		return po
+	for g in Geometry2D.offset_polygon(po, fw, Geometry2D.JOIN_MITER):
+		if not Geometry2D.is_polygon_clockwise(g):
+			return g
+	return po
 
 
-static func _nearest_on_rect(r: Rect2, p: Vector2) -> Vector2:
-	var x := clampf(p.x, r.position.x, r.end.x)
-	var y := clampf(p.y, r.position.y, r.end.y)
-	var q := Vector2(x, y)
-	if r.has_point(p):  # inside: push out to the nearest side
-		var dl := absf(p.x - r.position.x)
-		var dr := absf(r.end.x - p.x)
-		var db := absf(p.y - r.position.y)
-		var dt := absf(r.end.y - p.y)
-		var mn := minf(minf(dl, dr), minf(db, dt))
-		if mn == dl: q = Vector2(r.position.x, y)
-		elif mn == dr: q = Vector2(r.end.x, y)
-		elif mn == db: q = Vector2(x, r.position.y)
-		else: q = Vector2(x, r.end.y)
-	return q
+## Bounds of the outer outline (panel plus frame) in panel inches.
+static func outer_rect(m: Dictionary, w: float, h: float) -> Rect2:
+	var o := outer_outline(m, w, h)
+	var r := Rect2(o[0], Vector2.ZERO)
+	for p in o:
+		r = r.expand(p)
+	return r
 
 
-## Snap p to the panel outline (or the frame's outer edge). Corner hooks snap to the nearest corner.
+## Vertices of poly where the edge turns by more than 20 degrees (where a corner hook can sit).
+static func corners(poly: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var n := poly.size()
+	for i in n:
+		var d0 := (poly[i] - poly[(i - 1 + n) % n]).normalized()
+		var d1 := (poly[(i + 1) % n] - poly[i]).normalized()
+		if d0.angle_to(d1) > deg_to_rad(20.0) or d0.angle_to(d1) < -deg_to_rad(20.0):
+			out.append(poly[i])
+	return out if not out.is_empty() else poly
+
+
+static func _nearest_on_poly(poly: PackedVector2Array, p: Vector2) -> Vector2:
+	var best := poly[0]
+	var bd := INF
+	for i in poly.size():
+		var q := Geometry2D.get_closest_point_to_segment(p, poly[i], poly[(i + 1) % poly.size()])
+		var d := q.distance_squared_to(p)
+		if d < bd:
+			bd = d
+			best = q
+	return best
+
+
+## Outward unit normal of the outer outline at (or nearest to) p; corners average both sides.
+static func outward_normal(p: Vector2, m: Dictionary, w: float, h: float) -> Vector2:
+	var poly := outer_outline(m, w, h)
+	var n := Vector2.ZERO
+	var bd := INF
+	for i in poly.size():
+		var a := poly[i]
+		var b := poly[(i + 1) % poly.size()]
+		var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b))
+		var nrm := Vector2((b - a).y, -(b - a).x).normalized()  # CCW: right of the edge is outside
+		if d < bd - 1e-3:
+			bd = d
+			n = nrm
+		elif absf(d - bd) <= 1e-3:
+			n += nrm
+	return n.normalized() if n != Vector2.ZERO else Vector2.UP
+
+
+static func _poly_area(poly: PackedVector2Array) -> float:
+	var s := 0.0
+	for i in poly.size():
+		s += poly[i].cross(poly[(i + 1) % poly.size()])
+	return absf(s) * 0.5
+
+
+static func _poly_perimeter(poly: PackedVector2Array) -> float:
+	var l := 0.0
+	for i in poly.size():
+		l += poly[i].distance_to(poly[(i + 1) % poly.size()])
+	return l
+
+
+## Snap p to the panel's outer edge (or the frame's outer edge): the real outline when one is set
+## (set_outline), else the rectangle. Corner hooks snap to the nearest corner of that outline.
 static func snap_to_perimeter(p: Vector2, m: Dictionary, w: float, h: float, hook_type := "") -> Vector2:
-	var r := outer_rect(m, w, h)
+	var poly := outer_outline(m, w, h)
 	if str(find("hooks", hook_type).get("snap", "edge")) == "corner":
-		var best := r.position
-		for c in [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]:
+		var cs := corners(poly)
+		var best := cs[0]
+		for c in cs:
 			if p.distance_to(c) < p.distance_to(best):
 				best = c
 		return best
-	return _nearest_on_rect(r, p)
+	return _nearest_on_poly(poly, p)
 
 
 static func on_perimeter(p: Vector2, m: Dictionary, w: float, h: float) -> bool:
@@ -347,8 +419,9 @@ static func validate(m: Dictionary, w: float, h: float) -> Array:
 
 static func weight_lb(m: Dictionary, w: float, h: float) -> Dictionary:
 	var d := data()
-	var glass := w * h / 144.0 * float(d.get("glass_lb_per_sqft", 1.5)) * float(d.get("assembly_factor", 1.15))
-	var perim_ft := 2.0 * (w + h) / 12.0
+	var po := panel_outline(m, w, h)
+	var glass := _poly_area(po) / 144.0 * float(d.get("glass_lb_per_sqft", 1.5)) * float(d.get("assembly_factor", 1.15))
+	var perim_ft := _poly_perimeter(po) / 12.0
 	var fr := float(find("frames", str(m.frame)).get("lb_per_ft", 0.0)) * perim_ft
 	return {"glass": glass, "frame": fr, "total": glass + fr}
 
@@ -447,7 +520,7 @@ static func price_estimate(m: Dictionary, w: float, h: float) -> float:
 	for hk in m.hooks:
 		total += float(find("hooks", str(hk.type)).get("price", 0.0))
 	var fr := find("frames", str(m.frame))
-	total += float(fr.get("price_per_ft", 0.0)) * 2.0 * (w + h) / 12.0
+	total += float(fr.get("price_per_ft", 0.0)) * _poly_perimeter(panel_outline(m, w, h)) / 12.0
 	if m.stand != "":
 		total += float(find("stands", str(m.stand)).get("price", 0.0))
 	if str(m.stand) in ["", "suction_hook"]:
