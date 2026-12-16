@@ -4,7 +4,7 @@ extends RefCounted
 ## Saved as JSON with a .glassbench extension. Units are inches, Y up, origin at the
 ## panel's bottom-left corner.
 
-const FORMAT := 4  ## 4 adds the optional photo underlay; 1-3 still load
+const FORMAT := 5  ## 5 adds finish hardware; 4 added the photo underlay; 1-4 still load
 const LINETYPES := ["solid", "dashed", "dotted", "center"]
 const WEIGHTS := [0.0, 0.125, 0.1875, 0.21875, 0.25, 0.375]  ## inches; 0 = hairline
 const EXTENSION := "glassbench"
@@ -23,6 +23,8 @@ var log_entries: Array[Dictionary] = []
 var glass_assignments: Array = []
 ## Photo underlay (PhotoTrace.to_dict()); empty = none. Kept in step by DesignCanvas.
 var photo: Dictionary = {}
+## Finish hardware (Hardware.to_json()); empty = not designed yet.
+var hardware: Dictionary = {}
 ## Folder the project was loaded from (not saved); used to find a moved photo.
 var source_path := ""
 
@@ -93,6 +95,7 @@ func to_dict() -> Dictionary:
 		"log": log_entries,
 		"glass": _glass_to_json(),
 		"photo": photo,
+		"hardware": hardware,
 	}
 
 
@@ -127,6 +130,8 @@ static func from_dict(d: Dictionary) -> ProjectData:
 				"glass_id": str(g.get("glass_id", "")), "grain_deg": float(g.get("grain_deg", 0.0))})
 	if d.get("photo") is Dictionary:
 		p.photo = d["photo"]
+	if d.get("hardware") is Dictionary:
+		p.hardware = d["hardware"]
 	for e in d.get("log", []):
 		if e is Dictionary:
 			p.log_entries.append(e)

@@ -84,7 +84,7 @@ func _init() -> void:
 	f2.close()
 	var old: ProjectData = ProjectData.load_from("user://test_glass2.glassbench")
 	check(old != null and old.glass_assignments.is_empty() and old.shapes.size() == 2, "format 2 file loads")
-	check(ProjectData.FORMAT == 4, "FORMAT is 4")
+	check(ProjectData.FORMAT == 5, "FORMAT is 5")
 
 	if failures == 0:
 		print("All tests passed.")

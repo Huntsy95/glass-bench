@@ -35,6 +35,7 @@ const ALIASES := {
 	"area": "area", "aa": "area",
 	"photo": "photo", "imageattach": "photo", "trace": "photo", "photomove": "photo_move", "photocal": "photo_cal", "calibrate": "photo_cal",
 	"ribbon": "ribbon", "hud": "hud", "numbers": "numbers", "num": "numbers",
+	"safety": "safety", "cutcheck": "safety",
 }
 
 

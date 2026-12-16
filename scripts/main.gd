@@ -14,7 +14,8 @@ const UI_FONT_PATH := "res://assets/fonts/SpaceGrotesk.ttf"
 
 const STEPS := ["Design", "Glass", "Pattern", "Layout", "Cut", "Grind", "Foil", "Solder", "Finish"]
 const STEP_LAYOUT := 3
-const STEP_CUT := 4  ## Cut and every step after it are Artisan-only (bench work).
+const STEP_CUT := 4  ## Cut and every step after it are Artisan-only (bench work)...
+const STEP_FINISH := 8  ## ...except Finish, which Designer mode opens for hardware design only.
 const MODES := ["designer", "artisan"]
 const CUT_SCENE := "res://scenes/game/cut_minigame.tscn"
 ## Grind / Foil / Solder / Finish placeholders: [icon glyph, what the minigame will be].
@@ -22,7 +23,6 @@ const STEP_SOON := {
 	5: ["◎", "Grind every edge smooth on the grinder: keep the piece on the pattern line, don't over-grind, watch the water."],
 	6: ["▤", "Wrap each piece in copper foil: centre the tape on the edge, crimp and burnish it flat with no gaps."],
 	7: ["♨", "Tack the panel, then run smooth, domed solder beads along every seam at the right iron heat."],
-	8: ["✦", "Clean off the flux, apply patina, polish, and frame the finished panel."],
 }
 var SB_ON := Color("3e8ed0")
 var TEXT_ON_ACCENT := Color("0e1117")
@@ -203,6 +203,9 @@ var cut_results := {}
 var soon_card: Control
 var soon_icon: Label
 var soon_text: Label
+var finish_view: FinishView
+var finish_card: Control
+var finish_info: Label
 var overlay_active := false  ## true while a full-window minigame owns the keyboard
 
 
@@ -872,7 +875,8 @@ func _side_panel() -> Control:
 	layout_card = _layout_card()
 	cut_card = _cut_card()
 	soon_card = _soon_card()
-	for n in [layout_card, cut_card, soon_card]:
+	finish_card = _finish_card()
+	for n in [layout_card, cut_card, soon_card, finish_card]:
 		n.visible = false
 		v.add_child(n)
 		v.move_child(n, 1)
@@ -1704,6 +1708,9 @@ func run_command(text: String) -> bool:
 			_sync_status_bar()
 			_cmd_log("Cursor readout %s." % ("on" if canvas.show_hud else "off"))
 		"photo": _on_photo_insert()
+		"safety":
+			canvas.set_show_safety(not canvas.show_safety)
+			_cmd_log("Cut safety markers %s." % ("on" if canvas.show_safety else "off"))
 		"numbers":
 			canvas.set_show_numbers(not canvas.show_numbers)
 			_cmd_log("Piece numbers %s." % ("on" if canvas.show_numbers else "off"))
@@ -2022,7 +2029,7 @@ const STEP_TITLES := ["Design", "Glass", "Print pattern", "Layout", "Cut", "Grin
 
 func show_step(i: int) -> void:
 	i = clampi(i, 0, STEPS.size() - 1)
-	if i >= STEP_CUT and mode != "artisan":
+	if i >= STEP_CUT and i != STEP_FINISH and mode != "artisan":
 		ribbon_note("%s is a bench step: switch to Artisan mode (Settings or the mode pill)." % STEPS[i])
 		i = STEP_LAYOUT
 	step = i
@@ -2041,6 +2048,7 @@ func show_step(i: int) -> void:
 	layout_card.visible = step == STEP_LAYOUT
 	cut_card.visible = step == STEP_CUT
 	soon_card.visible = STEP_SOON.has(step)
+	finish_card.visible = step == STEP_FINISH
 	if step != 1 and canvas.tool == "glass":
 		_pick_tool("select")
 	if ribbon:
@@ -2055,6 +2063,13 @@ func show_step(i: int) -> void:
 		_layout_info_refresh()
 	elif layout_view != null:
 		layout_view.hide()
+	if step == STEP_FINISH:
+		_ensure_finish_view()
+		finish_view.refresh()
+		finish_view.show()
+		_finish_info_refresh()
+	elif finish_view != null:
+		finish_view.hide()
 	if step == 1:
 		picker.refresh_usage()
 	elif step == 2:
@@ -2078,9 +2093,11 @@ func set_mode(m: String, persist := true) -> void:
 	var art := mode == "artisan"
 	for i in range(STEP_CUT, step_buttons.size()):
 		var b := step_buttons[i]
-		b.disabled = not art
-		b.modulate.a = 1.0 if art else 0.55
-		b.tooltip_text = "Step %d: %s" % [i + 1, STEPS[i]] if art else "%s: Artisan mode" % STEPS[i]
+		var open := art or i == STEP_FINISH
+		b.disabled = not open
+		b.modulate.a = 1.0 if open else 0.55
+		b.tooltip_text = "Step %d: %s" % [i + 1, STEPS[i]] if art else (
+			"Finish: design the hanging hardware (the rest is Artisan mode)" if i == STEP_FINISH else "%s: Artisan mode" % STEPS[i])
 	if mode_pill:
 		mode_pill.text = "Artisan" if art else "Designer"
 		mode_pill.tooltip_text = ("Artisan mode: lay out, cut, grind, foil and solder at the bench. Click for Designer."
@@ -2089,7 +2106,7 @@ func set_mode(m: String, persist := true) -> void:
 		ribbon.set_mode(mode)
 	if settings_panel and settings_panel.visible and settings_panel.has_method("refresh"):
 		settings_panel.refresh()
-	if step >= STEP_CUT and not art:
+	if step >= STEP_CUT and step != STEP_FINISH and not art:
 		show_step(STEP_LAYOUT)
 	elif step == STEP_LAYOUT:
 		show_step(STEP_LAYOUT)
@@ -2113,6 +2130,46 @@ func _ensure_layout_view() -> void:
 	layout_view.setup(canvas, library)
 	layout_view.close_requested.connect(func() -> void: show_step(0))
 	layout_view.layout_changed.connect(_layout_info_refresh)
+
+
+func _ensure_finish_view() -> void:
+	if finish_view != null:
+		return
+	finish_view = FinishView.new()
+	finish_view.name = "FinishView"
+	var holder := Control.new()
+	holder.name = "FinishHolder"
+	holder.clip_contents = true
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas_frame.add_child(holder)
+	finish_view.visible = false
+	holder.add_child(finish_view)
+	finish_view.visibility_changed.connect(func() -> void: holder.visible = finish_view.visible)
+	finish_view.setup(canvas)
+	finish_view.changed.connect(_finish_info_refresh)
+
+
+func _finish_card() -> Control:
+	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	card.add_child(box)
+	finish_info = Label.new()
+	finish_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(finish_info)
+	var b := Button.new()
+	b.text = "Back to design"
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(show_step.bind(0))
+	box.add_child(b)
+	return card
+
+
+func _finish_info_refresh() -> void:
+	if finish_info != null and finish_view != null:
+		finish_info.text = ("Finish: pick a frame, hooks and chain (or a stand) for the panel. "
+			+ "Drag a hook along the edge to move it.\n\n" + finish_view.summary_text())
 
 
 func _layout_card() -> Control:

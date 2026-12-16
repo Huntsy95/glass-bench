@@ -82,7 +82,7 @@ func _run(m: Node) -> void:
 			n_pl += sh.placements.size()
 	check(n_sheets >= 1 and n_pl == 4, "auto layout: %d sheet(s), %d placed" % [n_sheets, n_pl])
 	check(m.layout_card.visible and m.layout_info.text.contains("buy"), "side card shows the buying summary")
-	for i in range(4, 9):
+	for i in range(4, 8):
 		check(m.step_buttons[i].disabled and m.step_buttons[i].tooltip_text.contains("Artisan mode"), "step %d disabled in Designer" % (i + 1))
 	check(not m.ribbon.item_buttons["cut"].visible and m.ribbon.item_buttons.has("layout"), "ribbon: Layout button, Cut hidden")
 	m.show_step(4)
@@ -160,7 +160,11 @@ func _run(m: Node) -> void:
 	m.step_buttons[5].pressed.emit()
 	check(m.step == 5 and m.soon_card.visible and m.soon_text.text.contains("Coming soon"), "Grind shows the coming-soon card")
 	m.step_buttons[8].pressed.emit()
-	check(m.soon_text.text.contains("Finish"), "Finish placeholder")
+	check(m.finish_card.visible and m.finish_view != null and m.finish_view.visible, "Finish opens the hardware designer")
+	m.set_mode("designer", false)
+	check(m.step == 8 and m.finish_view.visible and not m.step_buttons[8].disabled, "Designer keeps the Finish hardware designer open")
+	m.set_mode("artisan", false)
+	m.step_buttons[5].pressed.emit()
 	# Back to Designer from an Artisan step.
 	m.set_mode("designer")
 	check(m.step == 3 and m.step_buttons[4].disabled and m.mode_pill.text == "Designer", "Designer from Cut lands on Layout")

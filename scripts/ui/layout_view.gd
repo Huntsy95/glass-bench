@@ -419,7 +419,7 @@ func glass_color(id: String) -> Color:
 func glass_name(id: String) -> String:
 	for g in library:
 		if g.get("id", "") == id:
-			return str(g.get("name", id))
+			return Brands.display(str(g.get("name", id)))
 	return id
 
 

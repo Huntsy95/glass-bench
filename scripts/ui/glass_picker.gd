@@ -99,7 +99,7 @@ func setup(p_canvas: Node, p_library: Array) -> void:
 		filter.add_item("Type: " + t)
 	for m in makers:
 		_filters.append("maker:" + m)
-		filter.add_item("Maker: " + m)
+		filter.add_item("Maker: " + Brands.display(m))
 	filter.item_selected.connect(func(_i: int) -> void: _apply_filter())
 	add_child(filter)
 	current_label = Label.new()
@@ -140,7 +140,7 @@ func _make_tile(g: Dictionary) -> Control:
 	tile.theme_type_variation = "CanvasFrame"
 	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tile.mouse_filter = Control.MOUSE_FILTER_STOP
-	tile.tooltip_text = "%s (%s)\n%s, %s, %s\nSKU %s" % [g.name, g.maker, g.type, g.texture, g.opacity, g.sku]
+	tile.tooltip_text = "%s (%s)\n%s, %s, %s\nSKU %s" % [Brands.display(str(g.name)), Brands.display(str(g.maker)), g.type, g.texture, g.opacity, g.sku]
 	var box := VBoxContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_PASS
 	tile.add_child(box)
@@ -154,13 +154,13 @@ func _make_tile(g: Dictionary) -> Control:
 	sw.mouse_filter = Control.MOUSE_FILTER_PASS
 	box.add_child(sw)
 	var n := Label.new()
-	n.text = str(g.name)
+	n.text = Brands.display(str(g.name))
 	n.clip_text = true
 	n.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	n.mouse_filter = Control.MOUSE_FILTER_PASS
 	box.add_child(n)
 	var sub := Label.new()
-	sub.text = "%s  $%.2f" % [g.maker, float(g.price_from_usd)]
+	sub.text = "%s  $%.2f" % [Brands.display(str(g.maker)), float(g.price_from_usd)]
 	sub.theme_type_variation = "DimLabel"
 	sub.mouse_filter = Control.MOUSE_FILTER_PASS
 	box.add_child(sub)
@@ -179,7 +179,7 @@ func select_glass(id: String) -> void:
 
 func _on_current(id: String) -> void:
 	var g: Dictionary = canvas.glass_info(id)
-	current_label.text = "Click a piece to assign" if g.is_empty() else "Glass: %s (Shift+click picks, right-click clears)" % g.name
+	current_label.text = "Click a piece to assign" if g.is_empty() else "Glass: %s (Shift+click picks, right-click clears)" % Brands.display(str(g.name))
 	current_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for tid in _tiles:
 		(_tiles[tid] as Control).modulate = Color.WHITE if (id == "" or tid == id) else Color(1, 1, 1, 0.7)
@@ -190,7 +190,7 @@ func _apply_filter() -> void:
 	var f: String = _filters[filter.selected]
 	for g in library:
 		var show := true
-		if q != "" and q not in ("%s %s %s %s" % [g.name, g.maker, g.sku, g.type]).to_lower():
+		if q != "" and q not in ("%s %s %s %s %s" % [Brands.display(str(g.name)), Brands.display(str(g.maker)), g.name, g.sku, g.type]).to_lower():
 			show = false
 		if f.begins_with("type:") and str(g.type) != f.substr(5):
 			show = false
@@ -223,7 +223,7 @@ func refresh_usage() -> void:
 		chip.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		row.add_child(chip)
 		var l := Label.new()
-		l.text = "%s\n%d pc, %.1f sq in, ~$%.2f" % [g.get("name", id), u.pieces, u.area_in2, u.est_sheet_cost]
+		l.text = "%s\n%d pc, %.1f sq in, ~$%.2f" % [Brands.display(str(g.get("name", id))), u.pieces, u.area_in2, u.est_sheet_cost]
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(l)

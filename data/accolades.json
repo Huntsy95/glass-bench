@@ -1,0 +1,237 @@
+{
+ "format": 1,
+ "cap": 2.0,
+ "par": {
+  "sec_per_piece": 45,
+  "sec_per_inch": 4
+ },
+ "grade_rank": {
+  "S": 4,
+  "A": 3,
+  "B": 2,
+  "C": 1
+ },
+ "accolades": [
+  {
+   "id": "all_perfect",
+   "name": "All Perfect Breaks",
+   "color": "#d4a017",
+   "icon": "glass",
+   "desc": "Every piece graded perfect.",
+   "criteria": [
+    {
+     "metric": "perfect_ratio",
+     "op": ">=",
+     "value": 1.0
+    }
+   ],
+   "multiplier": 1.15
+  },
+  {
+   "id": "grain_master",
+   "name": "Grain Master",
+   "color": "#2e8b57",
+   "icon": "layer",
+   "desc": "100% grain alignment.",
+   "criteria": [
+    {
+     "metric": "grain_alignment_pct",
+     "op": ">=",
+     "value": 100
+    }
+   ],
+   "multiplier": 1.1
+  },
+  {
+   "id": "zero_blowouts",
+   "name": "Zero Blowouts",
+   "color": "#c0392b",
+   "icon": "trash",
+   "desc": "No cracked pieces.",
+   "criteria": [
+    {
+     "metric": "cracked_count",
+     "op": "<=",
+     "value": 0
+    }
+   ],
+   "multiplier": 1.05
+  },
+  {
+   "id": "thrifty",
+   "name": "Thrifty Cutter",
+   "color": "#3b7dd8",
+   "icon": "area",
+   "desc": "Under 10% waste.",
+   "criteria": [
+    {
+     "metric": "waste_pct",
+     "op": "<",
+     "value": 10
+    }
+   ],
+   "multiplier": 1.1
+  },
+  {
+   "id": "scrap_saver",
+   "name": "Scrap Saver",
+   "color": "#8e6bbf",
+   "icon": "pin",
+   "desc": "Built from offcuts only.",
+   "criteria": [
+    {
+     "metric": "offcuts_only",
+     "op": "==",
+     "value": true
+    }
+   ],
+   "multiplier": 1.1
+  },
+  {
+   "id": "factory_edge",
+   "name": "Factory-Edge Master",
+   "color": "#e07b39",
+   "icon": "ortho",
+   "desc": "Used 12 in or more of factory edge.",
+   "criteria": [
+    {
+     "metric": "factory_edge_in",
+     "op": ">=",
+     "value": 12
+    }
+   ],
+   "multiplier": 1.1
+  },
+  {
+   "id": "fast",
+   "name": "Fast",
+   "color": "#7fb069",
+   "icon": "clock",
+   "desc": "Finished within par time.",
+   "criteria": [
+    {
+     "metric": "time_ratio",
+     "op": "<=",
+     "value": 1.0
+    }
+   ],
+   "multiplier": 1.05,
+   "group": "time",
+   "tier": "1"
+  },
+  {
+   "id": "faster",
+   "name": "Faster",
+   "color": "#4aa3a2",
+   "icon": "clock",
+   "desc": "Finished in 80% of par time.",
+   "criteria": [
+    {
+     "metric": "time_ratio",
+     "op": "<=",
+     "value": 0.8
+    }
+   ],
+   "multiplier": 1.1,
+   "group": "time",
+   "tier": "2"
+  },
+  {
+   "id": "fastest",
+   "name": "Fastest",
+   "color": "#d94f70",
+   "icon": "clock",
+   "desc": "Finished in 60% of par time.",
+   "criteria": [
+    {
+     "metric": "time_ratio",
+     "op": "<=",
+     "value": 0.6
+    }
+   ],
+   "multiplier": 1.2,
+   "group": "time",
+   "tier": "3"
+  },
+  {
+   "id": "relief_diligent",
+   "name": "Relief Cuts Kept",
+   "color": "#5c6bc0",
+   "icon": "trim",
+   "desc": "No relief cut missed.",
+   "criteria": [
+    {
+     "metric": "relief_missed",
+     "op": "<=",
+     "value": 0
+    }
+   ],
+   "multiplier": 1.1
+  },
+  {
+   "id": "steady_hand",
+   "name": "Steady Hand",
+   "color": "#26a69a",
+   "icon": "line",
+   "desc": "Average line accuracy 95% or better.",
+   "criteria": [
+    {
+     "metric": "avg_accuracy",
+     "op": ">=",
+     "value": 95
+    }
+   ],
+   "multiplier": 1.1
+  },
+  {
+   "id": "first_try",
+   "name": "First Try",
+   "color": "#f2c14e",
+   "icon": "select",
+   "desc": "No recuts.",
+   "criteria": [
+    {
+     "metric": "recuts",
+     "op": "<=",
+     "value": 0
+    }
+   ],
+   "multiplier": 1.1
+  },
+  {
+   "id": "clean_sheet",
+   "name": "Clean Sheet",
+   "color": "#9ccc65",
+   "icon": "fill",
+   "desc": "No piece below grade B.",
+   "criteria": [
+    {
+     "metric": "min_grade_rank",
+     "op": ">=",
+     "value": 2
+    }
+   ],
+   "multiplier": 1.05
+  },
+  {
+   "id": "big_job",
+   "name": "Big Job",
+   "color": "#8d6e63",
+   "icon": "bench",
+   "desc": "25+ pieces with no blowouts.",
+   "criteria": [
+    {
+     "metric": "piece_count",
+     "op": ">=",
+     "value": 25
+    },
+    {
+     "metric": "cracked_count",
+     "op": "<=",
+     "value": 0
+    }
+   ],
+   "multiplier": 1.1
+  }
+ ]
+}

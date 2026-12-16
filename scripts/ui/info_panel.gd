@@ -12,6 +12,8 @@ var fields: Dictionary = {}
 
 var _props_body: VBoxContainer
 var _stats_body: VBoxContainer
+var _safety_body: VBoxContainer
+var _safety_sig := ""
 var _sig := ""
 var _sel_hash := 0
 var _dirty := false
@@ -53,6 +55,7 @@ func build_cards() -> void:
 	add_theme_constant_override("separation", 8)
 	_props_body = _card("Properties")
 	_stats_body = _card("Panel stats")
+	_safety_body = _card("Cut safety")
 	var bench := _card("Bench")
 	var skill_row := HBoxContainer.new()
 	bench.add_child(skill_row)
@@ -129,6 +132,7 @@ func refresh() -> void:
 	_sel_hash = hash(canvas.selection)
 	_refresh_props()
 	_refresh_stats()
+	_refresh_safety()
 
 
 func _refresh_props() -> void:
@@ -349,3 +353,68 @@ static func _n(v: float) -> String:
 
 static func _fmt_len(inches: float) -> String:
 	return "%.1f in  (%.2f ft)" % [inches, inches / 12.0]
+
+
+# ---------------------------------------------------------------- cut safety
+
+const SAFETY_COL := {"danger": Color("e5484d"), "warn": Color("f2a93b"), "info": Color("5aa0e6")}
+
+
+func _refresh_safety() -> void:
+	if _safety_body == null:
+		return
+	var issues: Array = canvas.safety_issues
+	var sig := str(issues.size()) + str(hash(str(issues.map(func(x: Dictionary) -> Array: return [x.piece, x.kind, snappedf(x.value, 0.01)]))))
+	if sig == _safety_sig:
+		return
+	_safety_sig = sig
+	_clear(_safety_body)
+	if issues.is_empty():
+		_safety_body.add_child(_dim("No cut problems found."))
+		return
+	var info: Dictionary = preload("res://scripts/export/pattern_export.gd").piece_info(canvas.pieces)
+	var order := issues.duplicate()
+	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ra: int = CutSafety.RANK[a.severity]
+		var rb: int = CutSafety.RANK[b.severity]
+		return ra > rb if ra != rb else info.number[a.piece] < info.number[b.piece])
+	var counts := {"danger": 0, "warn": 0, "info": 0}
+	for x in issues:
+		counts[x.severity] += 1
+	_safety_body.add_child(_dim("%d risky, %d caution, %d notes. Click to jump." % [counts.danger, counts.warn, counts.info]))
+	var rows: Array = []  # one row per (piece, kind), first issue wins, with a count
+	var seen := {}
+	for x in order:
+		var key := "%d:%s" % [x.piece, x.kind]
+		if seen.has(key):
+			seen[key].n += 1
+		else:
+			seen[key] = {"x": x, "n": 1}
+			rows.append(seen[key])
+	var tight := StyleBoxEmpty.new()
+	tight.content_margin_top = 1
+	tight.content_margin_bottom = 1
+	tight.content_margin_left = 2
+	var shown := 0
+	for row in rows:
+		if shown >= 8:
+			_safety_body.add_child(_dim("+ %d more" % (rows.size() - shown)))
+			break
+		shown += 1
+		var x: Dictionary = row.x
+		var b := Button.new()
+		b.flat = true
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.focus_mode = Control.FOCUS_NONE
+		b.clip_text = true
+		for st in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(st, tight)
+		b.text = "▲ #%d  %s%s" % [info.number[x.piece], String(x.kind).replace("_", " "), "" if row.n == 1 else " x%d" % row.n]
+		b.add_theme_color_override("font_color", SAFETY_COL[x.severity])
+		b.add_theme_color_override("font_hover_color", SAFETY_COL[x.severity].lightened(0.3))
+		b.tooltip_text = x.tip
+		b.pressed.connect(func() -> void: canvas.focus_point(x.pos))
+		_safety_body.add_child(b)
+	var tip := _dim(String(order[0].tip))
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_safety_body.add_child(tip)

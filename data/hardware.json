@@ -1,0 +1,44 @@
+{
+ "format": 1,
+ "note": "All prices, weights and rated loads are rough ESTIMATES for planning, not engineering values.",
+ "glass_lb_per_sqft": 1.5,
+ "assembly_factor": 1.15,
+ "safety_factor": 3.0,
+ "hooks": [
+  {"id": "solder_loop", "name": "Soldered wire loop", "snap": "edge", "rated_lb": 8.0, "price": 0.40, "default_size_in": 0.30, "desc": "A loop of brass wire soldered onto the edge."},
+  {"id": "jump_ring", "name": "Jump ring", "snap": "edge", "rated_lb": 5.0, "price": 0.25, "default_size_in": 0.25, "desc": "Opened ring closed through a soldered eye."},
+  {"id": "brass_hook", "name": "Brass hanging hook", "snap": "edge", "rated_lb": 12.0, "price": 1.20, "default_size_in": 0.40, "desc": "Cast hook, soldered to the came."},
+  {"id": "zinc_corner", "name": "Zinc came frame corner hook", "snap": "corner", "rated_lb": 15.0, "price": 1.50, "default_size_in": 0.45, "desc": "Eyelet formed into a zinc frame corner."}
+ ],
+ "chains": [
+  {"id": "cable", "name": "Cable", "pitch": 0.80, "strength": 1.0, "price_per_ft": 2.50, "link_ratio": 0.62, "default_link_in": 0.35, "default_thick_in": 0.04},
+  {"id": "curb", "name": "Curb", "pitch": 0.70, "strength": 1.2, "price_per_ft": 3.50, "link_ratio": 0.70, "default_link_in": 0.30, "default_thick_in": 0.05},
+  {"id": "ball", "name": "Ball chain", "pitch": 1.00, "strength": 0.55, "price_per_ft": 1.50, "link_ratio": 1.00, "default_link_in": 0.20, "default_thick_in": 0.05},
+  {"id": "rolo", "name": "Rolo", "pitch": 0.75, "strength": 1.1, "price_per_ft": 3.00, "link_ratio": 0.85, "default_link_in": 0.28, "default_thick_in": 0.045},
+  {"id": "figaro", "name": "Figaro-ish", "pitch": 0.72, "strength": 1.05, "price_per_ft": 4.00, "link_ratio": 0.65, "default_link_in": 0.32, "default_thick_in": 0.045},
+  {"id": "beaded", "name": "Beaded (glass beads)", "pitch": 0.80, "strength": 0.6, "price_per_ft": 6.00, "link_ratio": 0.62, "default_link_in": 0.35, "default_thick_in": 0.035}
+ ],
+ "materials": [
+  {"id": "brass", "name": "Brass", "strength": 1.0, "color": "d9a73a", "dark": "8c6618", "light": "fff0a8", "price_mult": 1.0},
+  {"id": "copper", "name": "Copper", "strength": 0.85, "color": "c8693a", "dark": "7a3a1c", "light": "ffc9a0", "price_mult": 0.9},
+  {"id": "black", "name": "Black", "strength": 1.1, "color": "2c2e35", "dark": "0e1015", "light": "8f94a3", "price_mult": 0.8},
+  {"id": "silver", "name": "Silver tone", "strength": 1.0, "color": "bfc6d1", "dark": "6b7385", "light": "ffffff", "price_mult": 1.1}
+ ],
+ "beads": [
+  {"id": "round", "name": "Round", "price_each": 0.20},
+  {"id": "faceted", "name": "Faceted", "price_each": 0.35},
+  {"id": "seed", "name": "Seed", "price_each": 0.05},
+  {"id": "drop", "name": "Drop", "price_each": 0.40}
+ ],
+ "stands": [
+  {"id": "easel", "name": "Easel stand", "rated_lb": 10.0, "price": 6.00, "needs_chain": false, "min_base_ratio": 0.35, "desc": "A folding strut that props the panel up."},
+  {"id": "wood_base", "name": "Wooden base groove", "rated_lb": 18.0, "price": 9.00, "needs_chain": false, "min_base_ratio": 0.0, "desc": "A routed groove holds the bottom edge."},
+  {"id": "suction_hook", "name": "Suction cup hook", "rated_lb": 3.0, "price": 2.50, "needs_chain": true, "min_base_ratio": 0.0, "desc": "Sticks to a window; the chain hangs from it."}
+ ],
+ "frames": [
+  {"id": "zinc", "name": "Zinc came", "width_in": 0.375, "lb_per_ft": 0.25, "price_per_ft": 2.20, "color": "9aa3ad"},
+  {"id": "lead", "name": "Lead came U-channel", "width_in": 0.25, "lb_per_ft": 0.30, "price_per_ft": 1.60, "color": "4a4d55"},
+  {"id": "wood", "name": "Wooden frame", "width_in": 0.75, "lb_per_ft": 0.60, "price_per_ft": 5.00, "color": "8a5a34"},
+  {"id": "none", "name": "No frame", "width_in": 0.0, "lb_per_ft": 0.0, "price_per_ft": 0.0, "color": "000000"}
+ ]
+}

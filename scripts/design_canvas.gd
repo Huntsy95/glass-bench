@@ -26,6 +26,7 @@ const PatternExport := preload("res://scripts/export/pattern_export.gd")
 const Fillet := preload("res://scripts/modify/fillet.gd")
 const Coord := preload("res://scripts/coord_input.gd")
 const Measure := preload("res://scripts/measure.gd")
+const Safety := preload("res://scripts/safety.gd")
 const GlassAssign := preload("res://scripts/glass_assign.gd")
 const MEASURE_TOOLS := ["dist", "radius", "angle", "area"]  ## never change shapes
 const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar", "scale", "path_array"]
@@ -88,6 +89,8 @@ var selecting_objects := false  ## selection tool picked with nothing selected: 
 var show_numbers := false  ## overlay the export's reading-order piece numbers
 var _number_labels: Array = []  ## cached per refresh_pieces: {text, at (inches)}
 var show_pieces := true
+var show_safety := true  ## advisory cut-safety markers (Designer mode)
+var safety_issues: Array = []  ## cached Safety.analyze(pieces), rebuilt in refresh_pieces
 var array_cols := 3
 var array_rows := 1
 var polar_count := 6
@@ -268,6 +271,7 @@ func refresh_pieces() -> void:
 	for pc in pieces:
 		var poly: PackedVector2Array = pc.poly
 		_piece_tris.append(Geometry2D.triangulate_polygon(poly) if poly.size() >= 3 else PackedInt32Array())
+	safety_issues = Safety.analyze(pieces)
 	_rebuild_glass_fx()
 	_rebuild_numbers()
 	queue_redraw()
@@ -281,6 +285,41 @@ func _rebuild_numbers() -> void:
 	var info: Dictionary = PatternExport.piece_info(pieces)
 	for i in pieces.size():
 		_number_labels.append({"text": str(info.number[i]), "at": info.points[i]})
+
+
+func set_show_safety(on: bool) -> void:
+	show_safety = on
+	queue_redraw()
+
+
+## Centres the view on p (inches), zooming in a little if the view is wide.
+func focus_point(p: Vector2, min_zoom := 1.5) -> void:
+	_fitted = false
+	zoom = maxf(zoom, min_zoom)
+	pan = size * 0.5 - Vector2(p.x, project.height_in - p.y) * scale_px()
+	queue_redraw()
+
+
+## Safety issue marker under the cursor (inches), or {}.
+func safety_at(p: Vector2) -> Dictionary:
+	if not show_safety:
+		return {}
+	var r := 11.0 / scale_px()
+	for x in safety_issues:
+		if x.pos.distance_to(p) <= r:
+			return x
+	return {}
+
+
+func _draw_safety() -> void:
+	for x in safety_issues:
+		var c := to_screen(x.pos)
+		var col: Color = {"danger": C_X, "warn": Color("f2a93b"), "info": Color("5aa0e6")}[x.severity]
+		var tri := PackedVector2Array([c + Vector2(0, -9), c + Vector2(8, 6), c + Vector2(-8, 6)])
+		draw_colored_polygon(tri, col)
+		draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), C_INK, 1.5)
+		if _font != null and x.severity != "info":
+			draw_string(_font, c + Vector2(-2.5, 4.5), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, C_INK)
 
 
 func set_show_numbers(on: bool) -> void:
@@ -1542,6 +1581,8 @@ func _draw() -> void:
 		_draw_axes()
 	if show_numbers:
 		_draw_numbers()
+	if show_safety:
+		_draw_safety()
 	_draw_snap_marker()
 	_draw_hud()
 
@@ -2218,6 +2259,9 @@ func _draw_measure() -> void:
 ## Text rows of the cursor tooltip (without the typed input row).
 func hud_lines() -> Array[String]:
 	var out: Array[String] = []
+	var warn := safety_at(_hover_raw)
+	if not warn.is_empty():
+		out.append("Cut safety: " + String(warn.tip))
 	var last: Variant = _last_point()
 	if last != null:
 		out.append(Measure.length_angle_text(last, _hover))
