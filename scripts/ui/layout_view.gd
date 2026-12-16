@@ -35,6 +35,9 @@ var _stock: Array = []  ## GlassStock items available to lay out on
 var consumed_ids: Array = []  ## stock ids used up by the last cut_pieces()
 var _bench := Color("1b1e27")
 var _cut_btn: Button
+var _off_btn: CheckButton
+var _bg_sb: StyleBoxFlat
+var _stock_provided := false  ## true once set_stock() was called; the offcut controls stay hidden until then
 
 
 ## Drawing and mouse handling for the sheet and the tray strip.
@@ -360,6 +363,46 @@ const MARGIN := 0.25
 const _PE = preload("res://scripts/export/pattern_export.gd")
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED:
+		_restyle()
+
+
+## Re-reads the theme colors that are baked into the backdrop and the sheet drawing.
+func _restyle() -> void:
+	if _bg_sb == null:
+		return
+	var card := get_theme_stylebox("panel", "Card")
+	_bg_sb.bg_color = (card.bg_color if card is StyleBoxFlat else Color("1b1e27")).darkened(0.3)
+	_bench = _bg_sb.bg_color
+	if _board != null:
+		_board.queue_redraw()
+
+
+## Forgets placements, sheet state, rotations and stock (a different project was opened).
+func reset_state() -> void:
+	_state.clear()
+	_rot.clear()
+	_stock = []
+	_stock_provided = false
+	consumed_ids = []
+	pieces = []
+	numbers = []
+	_by_glass = {}
+	_shape.clear()
+	_glass_of.clear()
+	gid = ""
+	sheet_i = 0
+	if _off_btn != null:
+		_off_btn.visible = false
+	if _cut_btn != null:
+		_cut_btn.visible = false
+	if _board != null:
+		_rebuild_tabs()
+		_board.refresh_bad()
+		_board.queue_redraw()
+
+
 func _init() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -483,6 +526,11 @@ func _stock_map() -> Dictionary:
 ## Inventory to lay out on (GlassStock items). Re-runs auto-layout.
 func set_stock(items: Array) -> void:
 	_stock = items
+	_stock_provided = true
+	if _off_btn != null:
+		_off_btn.visible = true
+	if _cut_btn != null:
+		_cut_btn.visible = true
 	if canvas != null and _board != null:
 		auto_layout()
 
@@ -524,10 +572,33 @@ func cut_pieces() -> Array:
 	return remaining
 
 
+## Shape signature of a normalized piece polygon: area plus a hash of the rounded vertices.
+static func poly_sig(poly: PackedVector2Array) -> String:
+	var a := 0.0
+	var h := 17
+	for i in poly.size():
+		var q := poly[(i + 1) % poly.size()]
+		a += poly[i].x * q.y - q.x * poly[i].y
+		h = (h * 31 + roundi(poly[i].x * 100.0)) % 1000000007
+		h = (h * 31 + roundi(poly[i].y * 100.0)) % 1000000007
+	return "%d:%d:%d" % [poly.size(), roundi(absf(a) * 50.0), h]
+
+
+func _stamp_sigs() -> void:
+	for g in _state:
+		for s in _state[g].sheets:
+			for p in s.placements:
+				if not p.has("sig") and _shape.has(p.index):
+					p["sig"] = poly_sig(_shape[p.index])
+
+
 func _drop_stale() -> void:
 	for g in _state:
 		for s in _state[g].sheets:
-			s.placements = s.placements.filter(func(p): return _shape.has(p.index) and _glass_of[p.index] == g)
+			s.placements = s.placements.filter(func(p):
+				if not _shape.has(p.index) or _glass_of[p.index] != g:
+					return false
+				return not p.has("sig") or p.sig == poly_sig(_shape[p.index]))
 	if not _by_glass.has(gid):
 		gid = _by_glass.keys()[0] if not _by_glass.is_empty() else ""
 
@@ -550,6 +621,7 @@ func unplace(index: int) -> void:
 
 
 func _after_change() -> void:
+	_stamp_sigs()
 	var s := sheets()
 	var keep: Array = []
 	for k in s.size():
@@ -573,6 +645,7 @@ func _build_ui() -> void:
 	var card := get_theme_stylebox("panel", "Card")
 	sb.bg_color = (card.bg_color if card is StyleBoxFlat else Color("1b1e27")).darkened(0.3)
 	_bench = sb.bg_color
+	_bg_sb = sb
 	bg.add_theme_stylebox_override("panel", sb)
 	add_child(bg)
 	var root := VBoxContainer.new()
@@ -619,9 +692,12 @@ func _build_ui() -> void:
 	off.theme_type_variation = "SmallButton"
 	off.button_pressed = use_offcuts
 	off.toggled.connect(set_use_offcuts)
+	off.visible = _stock_provided
+	_off_btn = off
 	head.add_child(off)
 	_cut_btn = _btn("Cut these pieces", "Commit: cut the placed pieces and keep the leftover glass")
 	_cut_btn.pressed.connect(cut_pieces)
+	_cut_btn.visible = _stock_provided
 	head.add_child(_cut_btn)
 	var close := _btn("Close", "Back to the design (Esc)")
 	close.pressed.connect(func() -> void: close_requested.emit())

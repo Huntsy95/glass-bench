@@ -585,7 +585,7 @@ func _pick_tab(tid: String) -> void:
 	select_tab(tid)
 	if tid == "glass":
 		host.show_step(1)
-	elif host.step == 1:
+	elif host.step != 0:
 		host.show_step(0)
 
 

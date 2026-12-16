@@ -1380,9 +1380,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if overlay_active:  # the cut minigame reads Space / 1 / 2 / R / S / K / Enter / Esc itself
 		return
-	if layout_view != null and layout_view.is_visible_in_tree() and not k.ctrl_pressed:
-		return  # drawing hotkeys would act on the hidden design
 	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	if step != 0:
+		_global_key(k)  # drawing/editing keys would act on the hidden design
 		return
 	if cmdline_on and _cmdline_key(k):
 		get_viewport().set_input_as_handled()
@@ -1453,6 +1454,32 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				canvas.cancel()
 				tool_buttons[canvas.tool].button_pressed = true
 			KEY_DELETE, KEY_BACKSPACE: canvas.delete_selected()
+			_: handled = false
+	if handled:
+		get_viewport().set_input_as_handled()
+
+
+## Keys that still work outside the Design step: F-keys, Ctrl+S/O/N/P/0/9. Esc is left to the views.
+func _global_key(k: InputEventKey) -> void:
+	var handled := true
+	if k.ctrl_pressed:
+		match k.keycode:
+			KEY_0: ribbon.toggle_minimized()
+			KEY_9: _set_cmdline(not cmdline_on)
+			KEY_S:
+				if k.shift_pressed:
+					_on_save_as()
+				else:
+					_on_save()
+			KEY_O: _on_open()
+			KEY_N: _on_new()
+			KEY_P: _on_export()
+			_: handled = false
+	else:
+		match k.keycode:
+			KEY_F10: _cycle_theme()
+			KEY_F1: open_controls()
+			KEY_F2: toggle_cmd_history()
 			_: handled = false
 	if handled:
 		get_viewport().set_input_as_handled()
@@ -1805,6 +1832,8 @@ func _cmd_flag(args: Array, cur: bool) -> bool:
 
 
 func _pick_tool(id: String) -> void:
+	if step != 0 and id != "glass" and id != "select":
+		show_step(0)
 	canvas.set_tool(id)
 	if tool_buttons.has(canvas.tool):
 		tool_buttons[canvas.tool].button_pressed = true
@@ -1837,7 +1866,10 @@ func _on_new() -> void:
 
 func _do_new() -> void:
 	current_path = ""
-	canvas.load_project(ProjectData.new())
+	var np := ProjectData.new()
+	np.foil = _load_setting("foil_width", "7/32")
+	canvas.load_project(np)
+	_reset_session()
 	_sync_fields()
 	_set_status("New panel.")
 
@@ -1983,6 +2015,20 @@ func _toggle_photo() -> void:
 	_set_status("Photo %s." % ("shown" if canvas.photo.visible else "hidden"))
 
 
+## Clears everything tied to the previous project (cut grades, layout, finish, glass pick).
+func _reset_session() -> void:
+	cut_results = {}
+	cut_piece = -1
+	cut_summary = {}
+	if layout_view != null and layout_view.has_method("reset_state"):
+		layout_view.reset_state()
+	if finish_view != null and finish_view.has_method("reset_state"):
+		finish_view.reset_state()
+	if canvas != null:
+		canvas.current_glass = ""
+	show_step(0)
+
+
 func _on_open() -> void:
 	var d := _dialog(FileDialog.FILE_MODE_OPEN_FILE)
 	d.file_selected.connect(func(path: String) -> void:
@@ -1992,6 +2038,7 @@ func _on_open() -> void:
 		else:
 			current_path = path
 			canvas.load_project(p)
+			_reset_session()
 			_sync_fields()
 			var warn := ""
 			if canvas.photo != null and canvas.photo.missing:
@@ -2059,8 +2106,10 @@ func show_step(i: int) -> void:
 	cut_card.visible = step == STEP_CUT
 	soon_card.visible = STEP_SOON.has(step)
 	finish_card.visible = step == STEP_FINISH
-	if step != 1 and canvas.tool == "glass":
-		_pick_tool("select")
+	if (step != 0 and not (step == 1 and canvas.tool == "glass")) or (step == 0 and canvas.tool == "glass"):
+		canvas.set_tool("select")
+		if tool_buttons.has("select"):
+			tool_buttons["select"].set_pressed_no_signal(true)
 	if ribbon:
 		if step == 1 or step == STEP_LAYOUT or step == STEP_CUT:
 			ribbon.select_tab("glass")
@@ -2493,6 +2542,7 @@ func _pattern_card() -> Control:
 	g.add_theme_constant_override("v_separation", 4)
 	box.add_child(g)
 	pat["paper"] = _pat_option(g, "Paper", ["Letter", "Ledger"])
+	(pat["paper"] as OptionButton).select(1 if _load_setting("paper", "letter") == "ledger" else 0)
 	pat["orient"] = _pat_option(g, "Orientation", ["Auto", "Portrait", "Landscape"])
 	pat["margin"] = _pat_spin(g, "Margin (in)", 0.25, 0.0, 2.0)
 	pat["overlap"] = _pat_spin(g, "Overlap (in)", 0.5, 0.0, 3.0)
@@ -2573,13 +2623,18 @@ func _pat_pieces() -> Array:
 	return PiecesLib.find_pieces(pr.cut_shapes(), Rect2(0, 0, pr.width_in, pr.height_in))
 
 
-func _pat_opts(pieces: Array) -> Dictionary:
+func _pat_glass_names(pieces: Array) -> Dictionary:
 	var names := {}
 	var res := GlassAssign.resolve(pieces, canvas.project.glass_assignments)
 	for i in res:
 		var gi: Dictionary = canvas.glass_info(str(res[i].glass_id))
 		if not gi.is_empty():
-			names[i] = str(gi.name)
+			names[i] = Brands.display(str(gi.name))
+	return names
+
+
+func _pat_opts(pieces: Array) -> Dictionary:
+	var names := _pat_glass_names(pieces)
 	var date := Time.get_date_dict_from_system()
 	return {"numbers": (pat["numbers"] as CheckBox).button_pressed, "labels": (pat["names"] as CheckBox).button_pressed,
 		"calibration": (pat["cal"] as CheckBox).button_pressed, "glass_names": names,

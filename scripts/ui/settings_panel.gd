@@ -134,13 +134,15 @@ func _build() -> void:
 	card.add_child(_dim("Glass Bench · design core preview"))
 	card.add_child(_dim("Font: Space Grotesk (OFL)"))
 	card.add_child(_dim("Settings file: user://settings.cfg"))
-	_reset_btn = _small("Reset settings", func() -> void: _confirm.popup_centered())
+	_reset_btn = _small("Reset settings", func() -> void:
+		hide()
+		_confirm.popup_centered())
 	card.add_child(_reset_btn)
 	_confirm = ConfirmationDialog.new()
 	_confirm.dialog_text = "Reset all settings to their defaults?"
 	_confirm.ok_button_text = "Reset"
 	_confirm.confirmed.connect(reset_settings)
-	add_child(_confirm)
+	main.add_child(_confirm)  # not a child of this popup: it would be lost when the popup closes
 
 
 func _card(parent: Control, title: String) -> VBoxContainer:
@@ -386,7 +388,7 @@ func refresh() -> void:
 	checks["gsnap"].set_pressed_no_signal(canvas.snaps["grid"])
 	checks["ortho"].set_pressed_no_signal(canvas.ortho)
 	paper.select(maxi(0, PAPERS.find(_read("paper", "letter"))))
-	foil.select(maxi(0, FOILS.find(_read("foil_width", "1/4"))))
+	foil.select(maxi(0, FOILS.find(_read("foil_width", "7/32"))))
 	_syncing = false
 
 
@@ -439,6 +441,12 @@ func reset_settings() -> void:
 		canvas.snaps[k] = true
 	_set_cmdline(true)
 	_set_clock(true)
+	main.set("clock_24h", false)
+	main.set("last_grid", "square")
+	canvas.show_safety = true
+	canvas.queue_redraw()
+	if main.get("ribbon") != null and main.ribbon.has_method("reset_layout"):
+		main.ribbon.reset_layout()
 	if main.has_method("set_mode"):
 		main.call("set_mode", "designer", false)
 	# main's setters write the file again; remove it so it is truly defaults.

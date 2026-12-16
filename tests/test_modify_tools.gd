@@ -143,7 +143,7 @@ func _test_pieces() -> void:
 	check(c.pieces.size() == 2, "box with a diagonal gives 2 pieces (%d)" % c.pieces.size())
 	c.show_pieces = false
 	c.refresh_pieces()
-	check(c.pieces.is_empty(), "show_pieces off clears pieces")
+	check(c.pieces.size() == 2, "show_pieces off keeps pieces (draw-only)")
 	c.free()
 
 

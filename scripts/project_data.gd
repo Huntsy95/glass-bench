@@ -102,8 +102,8 @@ func to_dict() -> Dictionary:
 static func from_dict(d: Dictionary) -> ProjectData:
 	var p := ProjectData.new()
 	p.name = str(d.get("name", p.name))
-	p.width_in = float(d.get("width_in", p.width_in))
-	p.height_in = float(d.get("height_in", p.height_in))
+	p.width_in = _dim(d.get("width_in", null), p.width_in)
+	p.height_in = _dim(d.get("height_in", null), p.height_in)
 	p.foil = str(d.get("foil", p.foil))
 	var loaded: Array[Dictionary] = []
 	for l in d.get("layers", []):
@@ -121,6 +121,9 @@ static func from_dict(d: Dictionary) -> ProjectData:
 	p.current_layer = clampi(int(d.get("current_layer", 0)), 0, p.layers.size() - 1)
 	for s in d.get("shapes", []):
 		var shape := _shape_from_json(s)
+		if not shape.is_empty() and not _shape_valid(shape):
+			push_warning("Skipping invalid shape in project: %s" % str(s).left(80))
+			shape = {}
 		if not shape.is_empty():
 			shape["layer"] = clampi(int(shape.get("layer", 0)), 0, p.layers.size() - 1)
 			p.shapes.append(shape)
@@ -136,6 +139,33 @@ static func from_dict(d: Dictionary) -> ProjectData:
 		if e is Dictionary:
 			p.log_entries.append(e)
 	return p
+
+
+## Panel dimension: non-numeric falls back to the default, numbers clamp to at least 0.5 in.
+static func _dim(v: Variant, default: float) -> float:
+	if v is float or v is int:
+		var f := float(v)
+		return clampf(f, 0.5, 1.0e6) if is_finite(f) else default
+	return default
+
+
+static func _shape_valid(s: Dictionary) -> bool:
+	var need: Array = []
+	match str(s.get("type", "")):
+		"line", "box":
+			need = [["a", TYPE_VECTOR2], ["b", TYPE_VECTOR2]]
+		"circle":
+			need = [["center", TYPE_VECTOR2], ["radius", TYPE_FLOAT]]
+		"arc":
+			need = [["center", TYPE_VECTOR2], ["radius", TYPE_FLOAT], ["start", TYPE_FLOAT], ["sweep", TYPE_FLOAT]]
+		"spline":
+			return s.get("pts") is Array and s.pts.size() >= 2
+		_:
+			return true  # unknown types are kept as they were
+	for n in need:
+		if typeof(s.get(n[0])) != n[1]:
+			return false
+	return true
 
 
 func _glass_to_json() -> Array:

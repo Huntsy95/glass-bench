@@ -71,6 +71,7 @@ var line_width := 1.0  ## theme scale for shape line widths
 var project := ProjectData.new()
 var photo: PhotoTrace  ## photo underlay (null = none); mirrored into project.photo by photo_sync()
 var _photo_cal: Array[Vector2] = []  ## calibrate tool: the two picked photo points (inches)
+var _photo_op_tick := -100000
 var _photo_drag := {}  ## active photo move / scale / rotate drag
 const PHOTO_HANDLE_PX := 7.0
 const PHOTO_ROT_OFFSET_PX := 28.0
@@ -263,10 +264,7 @@ func rescale_all(factor: float) -> bool:
 
 ## Recomputes the closed pieces (glass patterns) from the current lines.
 func refresh_pieces() -> void:
-	if show_pieces:
-		pieces = Pieces.find_pieces(project.cut_shapes(), Rect2(0, 0, project.width_in, project.height_in))
-	else:
-		pieces = []
+	pieces = Pieces.find_pieces(project.cut_shapes(), Rect2(0, 0, project.width_in, project.height_in))
 	_piece_tris = []
 	for pc in pieces:
 		var poly: PackedVector2Array = pc.poly
@@ -618,7 +616,8 @@ func select_all() -> void:
 
 
 func _snapshot(with_glass := false) -> Dictionary:
-	var d := {"shapes": project.duplicate_shapes(), "w": project.width_in, "h": project.height_in}
+	var d := {"shapes": project.duplicate_shapes(), "w": project.width_in, "h": project.height_in,
+		"photo": (photo.to_dict() if photo != null else project.photo.duplicate(true))}
 	if with_glass:
 		d["glass"] = project.duplicate_glass()
 	return d
@@ -631,6 +630,15 @@ func _restore(d: Dictionary) -> void:
 	project.height_in = d["h"]
 	if d.has("glass"):
 		project.glass_assignments = d["glass"]
+	if d.has("photo"):
+		var pd: Dictionary = d["photo"]
+		var cur: Dictionary = photo.to_dict() if photo != null else project.photo
+		if pd != cur:
+			project.photo = pd.duplicate(true)
+			photo = PhotoTrace.from_dict(project.photo, project.source_path.get_base_dir() if project.source_path != "" else "")
+			_photo_cal.clear()
+			_photo_drag = {}
+			photo_changed.emit()
 	_reset_interaction()
 	selection.clear()
 	shapes_changed.emit()
@@ -2319,6 +2327,7 @@ func attach_photo(file: String) -> bool:
 		if not photo.reload(file):
 			status_changed.emit("Could not read the image %s." % file)
 			return false
+		_push_undo()
 		photo_sync()
 		status_changed.emit("Photo relinked: %s" % file.get_file())
 		return true
@@ -2326,6 +2335,7 @@ func attach_photo(file: String) -> bool:
 	if p == null:
 		status_changed.emit("Could not read the image %s. Use PNG, JPG or WEBP." % file)
 		return false
+	_push_undo()
 	photo = p
 	photo_sync()
 	status_changed.emit("Photo inserted at 45%% opacity. Use Move photo or Calibrate in the Photo trace card.")
@@ -2333,6 +2343,8 @@ func attach_photo(file: String) -> bool:
 
 
 func remove_photo() -> void:
+	if photo != null:
+		_push_undo()
 	photo = null
 	_photo_cal.clear()
 	_photo_drag = {}
@@ -2343,6 +2355,10 @@ func remove_photo() -> void:
 
 func set_photo_opacity(v: float) -> void:
 	if photo != null:
+		var now := Time.get_ticks_msec()
+		if now - _photo_op_tick > 700:
+			_push_undo()
+		_photo_op_tick = now
 		photo.opacity = clampf(v, 0.0, 1.0)
 		photo_sync()
 
@@ -2368,21 +2384,30 @@ func set_photo_visible(on: bool) -> void:
 
 
 func set_photo_rotation(deg: float) -> bool:
-	if photo == null or not photo.set_rotation(deg):
+	if photo == null:
+		return false
+	_push_undo()
+	if not photo.set_rotation(deg):
 		return false
 	photo_sync()
 	return true
 
 
 func photo_move_by(d: Vector2) -> bool:
-	if photo == null or not photo.move_by(d):
+	if photo == null:
+		return false
+	_push_undo()
+	if not photo.move_by(d):
 		return false
 	photo_sync()
 	return true
 
 
 func photo_scale(factor: float) -> bool:
-	if photo == null or not photo.scale_about(photo.center, factor):
+	if photo == null:
+		return false
+	_push_undo()
+	if not photo.scale_about(photo.center, factor):
 		return false
 	photo_sync()
 	return true
@@ -2414,6 +2439,7 @@ func photo_calibrate_typed(real_in: float) -> bool:
 		queue_redraw()
 		return false
 	var before := photo.width_in
+	_push_undo()
 	var ok := photo.calibrate(_photo_cal[0], _photo_cal[1], real_in)
 	_photo_cal.clear()
 	if ok:
@@ -2445,6 +2471,7 @@ func _photo_press(sp: Vector2) -> void:
 	var hs := _photo_handles_px()
 	for k in hs:
 		if sp.distance_to(hs[k]) <= PHOTO_HANDLE_PX + 5.0:
+			_push_undo()
 			_photo_drag = {"mode": k, "w0": photo.width_in, "c0": photo.center}
 			if k.begins_with("c"):
 				var opp: Vector2 = photo.corners()[(int(k.substr(1)) + 2) % 4]
@@ -2453,6 +2480,7 @@ func _photo_press(sp: Vector2) -> void:
 			return
 	var p := to_inches(sp)
 	if photo.contains(p):
+		_push_undo()
 		_photo_drag = {"mode": "move", "grab": p - photo.center}
 
 
@@ -2490,6 +2518,8 @@ func _draw_photo() -> void:
 	var pts := PackedVector2Array()
 	for c in photo.corners():
 		pts.append(to_screen(c))
+	if absf((pts[2] - pts[0]).cross(pts[3] - pts[1])) < 1.0:
+		return  # degenerate quad: would log a triangulation error
 	draw_colored_polygon(pts, Color(1, 1, 1, photo.opacity), PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]), tex)
 	if tool == "photo_move" or tool == "photo_cal":
 		var edge := Color(C_PREVIEW, 0.8)

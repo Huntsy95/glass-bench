@@ -74,7 +74,16 @@ func refresh() -> void:
 	selected = clampi(selected, 0, maxi(0, model.hooks.size() - 1))
 	_snap_all()
 	_sync_controls()
-	_commit(false)
+	_update_info()  # display only: the model is written to the project on user edits (_commit)
+	_stage.queue_redraw()
+
+
+## Forgets the selection and re-reads the model from the project without writing it back.
+func reset_state() -> void:
+	selected = 0
+	_dragging = false
+	if canvas != null and _stage != null:
+		refresh()
 
 
 func _snap_all() -> void:
