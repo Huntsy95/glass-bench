@@ -24,6 +24,11 @@ const ALIASES := {
 	"axes": "axes", "fill": "fill",
 	"theme": "theme", "font": "font",
 	"help": "help", "?": "help",
+	"dist": "dist", "di": "dist", "measuregeom": "dist", "mea": "dist", "measure": "dist",
+	"radius": "radius", "rad": "radius",
+	"angle": "angle", "ang": "angle",
+	"area": "area", "aa": "area",
+	"hud": "hud",
 }
 
 

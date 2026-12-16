@@ -19,15 +19,6 @@ const FONTS := [
 ]
 
 const STEPS := ["Design", "Glass", "Pattern", "Cut", "Grind", "Foil", "Solder", "Finish"]
-const DRAW_TOOLS := [
-	["select", "Cutter", "V"], ["line", "Line", "L"], ["arc", "Arc", "A"],
-	["circle", "Circle", "C"], ["box", "Box", "B"],
-]
-const MOD_TOOLS := [
-	["trim", "Trim", "T"], ["mirror", "Mirror", "M"], ["rotate", "Rotate", "Q"],
-	["array", "Array", "R"], ["polar", "Polar array", "P"], ["offset", "Offset", "O"], ["scale", "Scale", "K"],
-]
-const LATER_TOOLS := [["Spline", "S"], ["Fillet", "F"]]
 var SB_ON := Color("3e8ed0")
 var TEXT_ON_ACCENT := Color("0e1117")
 var TEXT_DISABLED := Color("6b7385")
@@ -40,7 +31,7 @@ const Commands := preload("res://scripts/commands.gd")
 const Coord := preload("res://scripts/coord_input.gd")
 const CMD_INPUT_START := "0123456789.-@("
 const SETTINGS_PATH := "user://settings.cfg"
-const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line\nF1 all controls"
+const COMMON_KEYS := "V cutter · L line · A arc · C circle · B box\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to cutter · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line · Ctrl+0 ribbon\nF1 all controls"
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
 Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
@@ -75,10 +66,15 @@ LAYER name (LA) makes that layer current, creating it if it is missing.
 [b]View[/b]
 Wheel zooms. Middle or right drag pans. Home fits the panel.
 
+[b]Ribbon[/b]  (tabs above the canvas)
+Click a tab for its panels. Ctrl+0 minimizes the ribbon to its tabs and back. Buttons marked dim are coming later.
+Dock menu: Top, Left or Floating (drag the grip to move it). Pin: unpinned collapses to the tabs until you hover or click one.
+The gear opens Customize: show or hide tools, reorder the Home panels, show the clock, or reset to default.
+
 [b]Status bar toggles[/b]
 F7 or G grid (G cycles square, hex, polar; Shift+G off) · F9 grid snap
 F8 ortho (lock to horizontal or vertical) · F3 object snaps (pick kinds with the arrow)
-X origin and axes · F6 piece fill · F1 this window · F10 cycle theme · Shift+F10 cycle font
+X origin and axes · F6 piece fill · F12 cursor readout (HUD) · F1 this window · F10 cycle theme · Shift+F10 cycle font
 
 [b]Command line[/b]  (Ctrl+9 or the CMD button toggles it; when on, letters type into it instead of firing hotkeys)
 Type a command, then Enter or Space. Empty Enter repeats the last command. Esc clears the text.
@@ -103,6 +99,7 @@ var cmd_prompt_label: Label
 var cmd_input_label: Label
 var cursor_label: Label
 var shape_count: Label
+var info_panel: InfoPanel
 var sb_buttons := {}
 var grid_menu: PopupMenu
 var osnap_menu: PopupMenu
@@ -116,6 +113,10 @@ var width_spin: SpinBox
 var height_spin: SpinBox
 var name_edit: LineEdit
 var tool_buttons := {}
+var ribbon: Ribbon
+var clock_label: Label
+var clock_timer: Timer
+var layers_nodes: Array[Control] = []
 var current_path := ""
 var library: Array[Dictionary] = []
 var pixel_font: Font
@@ -306,12 +307,12 @@ func _sync_theme_option() -> void:
 		theme_option.select(Themes.ids().find(theme_id))
 
 
-func _box(bg: Color, border := INK, width := 3, shadow := 0) -> StyleBoxFlat:
+func _box(bg: Color, border := INK, width := 3, shadow := 0, margin := 8) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
 	sb.set_border_width_all(width)
-	sb.set_content_margin_all(8)
+	sb.set_content_margin_all(margin)
 	if shadow > 0:
 		sb.shadow_color = INK
 		sb.shadow_size = 1
@@ -365,6 +366,25 @@ func _build_theme() -> Theme:
 	t.set_stylebox("panel", "CmdPanel", _box(STATUS_COLOR, INK, 3, 4))
 	t.set_type_variation("StatusPanel", "PanelContainer")
 	t.set_stylebox("panel", "StatusPanel", _box(STATUS_COLOR, INK, 3, 0))
+	t.set_type_variation("RibbonBar", "PanelContainer")
+	t.set_stylebox("panel", "RibbonBar", _box(PANEL, INK, 3, 4, 6))
+	t.set_type_variation("RibbonPanel", "PanelContainer")
+	t.set_stylebox("panel", "RibbonPanel", _box(PANEL_DARK, INK, 2, 0, 4))
+	t.set_type_variation("RibbonButton", "Button")
+	t.set_stylebox("normal", "RibbonButton", _box(BUTTON, INK, 2, 2, 3))
+	t.set_stylebox("hover", "RibbonButton", _box(BUTTON_HOVER, INK, 2, 2, 3))
+	t.set_stylebox("pressed", "RibbonButton", _box(ACCENT, INK, 2, 0, 3))
+	t.set_stylebox("hover_pressed", "RibbonButton", _box(ACCENT, INK, 2, 0, 3))
+	t.set_font_size("font_size", "RibbonButton", maxi(11, font_size - 3))
+	t.set_constant("icon_max_width", "RibbonButton", 26)
+	t.set_constant("h_separation", "RibbonButton", 2)
+	t.set_type_variation("RibbonTab", "Button")
+	t.set_stylebox("normal", "RibbonTab", _box(SB_OFF, INK, 2, 0, 4))
+	t.set_stylebox("hover", "RibbonTab", _box(BUTTON_HOVER, INK, 2, 0, 4))
+	t.set_stylebox("pressed", "RibbonTab", _box(SB_ON, INK, 2, 0, 4))
+	t.set_stylebox("hover_pressed", "RibbonTab", _box(SB_ON.lightened(0.15), INK, 2, 0, 4))
+	t.set_color("font_pressed_color", "RibbonTab", TEXT)
+	t.set_color("font_hover_pressed_color", "RibbonTab", TEXT)
 	t.set_color("default_color", "RichTextLabel", TEXT)
 	t.set_stylebox("panel", "PopupMenu", _box(PANEL_DARK, INK, 2))
 	t.set_stylebox("hover", "PopupMenu", _box(BUTTON_HOVER, BUTTON_HOVER, 0))
@@ -394,12 +414,15 @@ func _build_ui() -> void:
 
 	root.add_child(_header())
 	root.add_child(_step_bar())
+	var top_holder := VBoxContainer.new()
+	root.add_child(top_holder)
 
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 14)
 	root.add_child(body)
-	body.add_child(_tool_rack())
+	var left_holder := VBoxContainer.new()
+	body.add_child(left_holder)
 
 	var canvas_frame := PanelContainer.new()
 	canvas_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -415,9 +438,24 @@ func _build_ui() -> void:
 	canvas_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	canvas_col.add_child(_cmd_panel())
 	body.add_child(canvas_col)
-	body.add_child(_side_panel())
+	# Scrolls when the window is short, so a tall ribbon never pushes the status bar off screen.
+	var side_scroll := ScrollContainer.new()
+	side_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var side := _side_panel()
+	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side_scroll.add_child(side)
+	side_scroll.custom_minimum_size.x = 300
+	body.add_child(side_scroll)
 
 	root.add_child(_status_bar())
+	var float_layer := Control.new()
+	float_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	float_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(float_layer)
+	ribbon = Ribbon.new()
+	ribbon.setup(self, top_holder, left_holder, float_layer)
+	tool_buttons = ribbon.tool_buttons
 	controls_dialog = AcceptDialog.new()
 	controls_dialog.title = "Controls"
 	controls_dialog.ok_button_text = "Got it"
@@ -494,49 +532,6 @@ func _step_bar() -> Control:
 	return bar
 
 
-func _tool_rack() -> Control:
-	var panel := PanelContainer.new()
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 6)
-	panel.add_child(v)
-	v.add_child(_small_label("Draw"))
-	var group := ButtonGroup.new()
-	for t in DRAW_TOOLS:
-		var b := Button.new()
-		b.text = "%s  %s" % [t[2], t[1]]
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.toggle_mode = true
-		b.button_group = group
-		b.custom_minimum_size = Vector2(128, 40)
-		b.tooltip_text = "%s (%s)" % [t[1], t[2]]
-		var id: String = t[0]
-		b.pressed.connect(func() -> void: canvas.set_tool(id))
-		tool_buttons[id] = b
-		v.add_child(b)
-	v.add_child(_small_label("Modify"))
-	for t in MOD_TOOLS:
-		var b := Button.new()
-		b.text = "%s  %s" % [t[2], t[1]]
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.toggle_mode = true
-		b.button_group = group
-		b.custom_minimum_size = Vector2(128, 36)
-		b.tooltip_text = "%s (%s)" % [t[1], t[2]]
-		var id: String = t[0]
-		b.pressed.connect(func() -> void: _pick_tool(id))
-		tool_buttons[id] = b
-		v.add_child(b)
-	v.add_child(_small_label("Later"))
-	for t in LATER_TOOLS:
-		var b := Button.new()
-		b.text = "%s  %s" % [t[1], t[0]]
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.disabled = true
-		b.custom_minimum_size = Vector2(128, 34)
-		v.add_child(b)
-	return panel
-
-
 func _side_panel() -> Control:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(290, 0)
@@ -579,7 +574,8 @@ func _side_panel() -> Control:
 	opt_box.visible = false
 	v.add_child(opt_box)
 
-	v.add_child(_small_label("Layers"))
+	var layers_title := _small_label("Layers")
+	v.add_child(layers_title)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -600,10 +596,15 @@ func _side_panel() -> Control:
 	mv_b.pressed.connect(func() -> void: canvas.move_selection_to_layer(canvas.project.current_layer))
 	lbtns.add_child(mv_b)
 	v.add_child(lbtns)
+	layers_nodes = [layers_title, scroll, lbtns]
 
 	shape_count = Label.new()
 	shape_count.theme_type_variation = "DimLabel"
 	v.add_child(shape_count)
+
+	info_panel = InfoPanel.new()
+	v.add_child(info_panel)
+	info_panel.setup.call_deferred(canvas)
 
 	var keys := Label.new()
 	keys.theme_type_variation = "DimLabel"
@@ -844,6 +845,7 @@ func _status_bar() -> Control:
 		canvas.snaps[k] = not canvas.snaps[k]
 		_sync_status_bar())
 	_sb_toggle(row, "axes", "AXES", "Origin and XYZ axes (X)", canvas.show_axes, func(on: bool) -> void: canvas.show_axes = on; canvas.queue_redraw())
+	_sb_toggle(row, "hud", "HUD", "Cursor readout that follows the pointer (F12)", canvas.show_hud, func(on: bool) -> void: canvas.set_hud(on))
 	_sb_toggle(row, "fill", "FILL", "Tint detected glass pieces (F6)", canvas.show_pieces, func(on: bool) -> void: canvas.show_pieces = on; canvas.queue_redraw())
 	_sb_toggle(row, "cmd", "CMD", "Command line (Ctrl+9)", cmdline_on, func(on: bool) -> void: _set_cmdline(on))
 	var help := Button.new()
@@ -853,8 +855,64 @@ func _status_bar() -> Control:
 	help.theme_type_variation = "StatusToggle"
 	help.pressed.connect(func() -> void: controls_dialog.popup_centered())
 	row.add_child(help)
+	clock_label = Label.new()
+	clock_label.theme_type_variation = "DimLabel"
+	clock_label.custom_minimum_size.x = 76
+	clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	clock_label.tooltip_text = "Local time"
+	clock_label.visible = _load_setting("show_clock", "true") == "true"
+	row.add_child(clock_label)
+	_update_clock()
+	clock_timer = Timer.new()
+	clock_timer.wait_time = 1.0
+	clock_timer.autostart = true
+	clock_timer.timeout.connect(_update_clock)
+	add_child(clock_timer)
 	_sync_status_bar.call_deferred()
 	return panel
+
+
+static func clock_text(t: Dictionary) -> String:
+	var h := int(t["hour"])
+	return "%d:%02d %s" % [12 if h % 12 == 0 else h % 12, int(t["minute"]), "AM" if h < 12 else "PM"]
+
+
+func _update_clock() -> void:
+	clock_label.text = clock_text(Time.get_time_dict_from_system())
+
+
+func set_clock_visible(on: bool) -> void:
+	clock_label.visible = on
+	_save_setting("show_clock", "true" if on else "false")
+
+
+## Called by the ribbon for tool buttons.
+func ribbon_tool(id: String) -> void:
+	_pick_tool(id)
+
+
+func ribbon_note(text: String) -> void:
+	status.text = text
+	_cmd_log(text)
+
+
+## Called by the ribbon for non-tool buttons.
+func ribbon_action(id: String) -> void:
+	match id:
+		"erase": canvas.delete_selected()
+		"zoom_fit": canvas.reset_view()
+		"grid": _set_grid(last_grid if canvas.grid_mode == "off" else "off")
+		"axes":
+			canvas.show_axes = not canvas.show_axes
+			canvas.queue_redraw()
+		"fill":
+			canvas.show_pieces = not canvas.show_pieces
+			canvas.queue_redraw()
+		"layer_panel":
+			var on := not layers_nodes[1].visible
+			for n in layers_nodes:
+				n.visible = on
+	_sync_status_bar()
 
 
 func _set_grid(mode: String) -> void:
@@ -867,9 +925,11 @@ func _set_grid(mode: String) -> void:
 
 func _sync_status_bar() -> void:
 	var states := {"grid": canvas.grid_mode != "off", "gsnap": canvas.snaps["grid"], "ortho": canvas.ortho,
-		"osnap": canvas.snap_enabled, "axes": canvas.show_axes, "fill": canvas.show_pieces, "cmd": cmdline_on}
+		"osnap": canvas.snap_enabled, "axes": canvas.show_axes, "fill": canvas.show_pieces, "hud": canvas.show_hud, "cmd": cmdline_on}
 	for k in states:
 		sb_buttons[k].set_pressed_no_signal(states[k])
+	if ribbon:
+		ribbon.sync_view()
 	for i in grid_menu.item_count:
 		var id := grid_menu.get_item_id(i)
 		if id >= 100:
@@ -935,6 +995,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_F9: canvas.snaps["grid"] = not canvas.snaps["grid"]; _sync_status_bar()
 			KEY_F8: canvas.ortho = not canvas.ortho; _sync_status_bar()
 			KEY_F3: canvas.snap_enabled = not canvas.snap_enabled; _sync_status_bar()
+			KEY_F12: canvas.set_hud(not canvas.show_hud); _sync_status_bar()
 			KEY_F6: canvas.show_pieces = not canvas.show_pieces; canvas.queue_redraw(); _sync_status_bar()
 			KEY_F1: controls_dialog.popup_centered()
 			KEY_X:
@@ -1090,6 +1151,10 @@ func run_command(text: String) -> bool:
 		"":
 			_cmd_log("Unknown command \"%s\". Press F1 for help." % r["word"])
 			return false
+		"hud":
+			canvas.set_hud(not canvas.show_hud)
+			_sync_status_bar()
+			_cmd_log("Cursor readout %s." % ("on" if canvas.show_hud else "off"))
 		"extend":
 			_pick_tool("trim")
 			canvas.extend_mode = canvas.tool == "trim"

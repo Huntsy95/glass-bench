@@ -28,6 +28,7 @@ This first build covers the Design step only.
 | Grid on/off | F7 or Shift+G |
 | Grid snap, ortho, object snaps | F9, F8, F3 |
 | Piece fill, origin and axes | F6, X |
+| Minimize ribbon to its tabs (dock, pin and customize are in the ribbon header; the gear lists every tool and the clock) | Ctrl+0 |
 | All controls | F1 or the "? Controls" button |
 | Cycle theme, cycle font | F10, Shift+F10 (or the header dropdowns) |
 | Zoom | Mouse wheel |

@@ -12,12 +12,15 @@ signal cursor_moved(p_in: Vector2, from_pt: Variant)
 signal option_changed(key: String, value: float)  ## typed offset distance / polar count
 signal layer_list_changed  ## layers added, current layer moved, project loaded (rebuild the panel list)
 signal layers_changed  ## any layer property changed (redraw, rebuild pieces)
+signal measured(text: String)  ## a measure tool produced a result (for the command line history)
 
 const Trim := preload("res://scripts/modify/trim.gd")
 const Transform := preload("res://scripts/modify/transform.gd")
 const Pieces := preload("res://scripts/pieces.gd")
 const MODIFY_TOOLS := ["trim", "mirror", "rotate", "array", "polar", "offset", "scale"]
 const Coord := preload("res://scripts/coord_input.gd")
+const Measure := preload("res://scripts/measure.gd")
+const MEASURE_TOOLS := ["dist", "radius", "angle", "area"]  ## never change shapes
 const SELECTION_TOOLS := ["mirror", "rotate", "array", "polar", "scale"]
 
 const PX_PER_IN := 48.0
@@ -88,6 +91,12 @@ var _undo: Array = []
 var _redo: Array = []
 var _font: Font
 var _buf := ""  # typed-input buffer
+var show_hud := true  ## cursor tooltip (length/angle, shape and piece readouts)
+var _mouse_px := Vector2.ZERO
+var _mouse_in := false
+var _hover_piece := -1
+var _measure := {}  # result overlay of the last measure tool run
+var _mline: Array[Dictionary] = []  # angle tool: lines picked so far
 
 
 func _init() -> void:
@@ -299,8 +308,18 @@ func _snap_polar(p: Vector2) -> Vector2:
 
 # ---------- tools and state ----------
 
+func set_hud(on: bool) -> void:
+	show_hud = on
+	queue_redraw()
+
+
 func set_tool(t: String) -> void:
+	if t == "hud":  # command HUD toggles the tooltip and keeps the current tool
+		set_hud(not show_hud)
+		return
 	tool = t
+	_measure = {}
+	_mline.clear()
 	extend_mode = false
 	_buf = ""
 	_clicks.clear()
@@ -389,6 +408,8 @@ func redo() -> void:
 ## Esc: drop the half-drawn shape and go back to the glass cutter.
 func cancel() -> void:
 	_buf = ""
+	_measure = {}
+	_mline.clear()
 	_clicks.clear()
 	_press = {}
 	_mod_shape = -1
@@ -500,6 +521,16 @@ func _tool_hint() -> String:
 			return "Polar array: pick the center (%d copies in all)" % polar_count
 		"offset":
 			return "Offset: click a shape (distance %s in)" % offset_dist if _mod_shape < 0 else "Offset: click the side to offset toward"
+		"dist":
+			return "Distance: pick the first point" if _clicks.is_empty() else "Distance: pick the second point"
+		"radius":
+			return "Radius: click an arc or circle"
+		"angle":
+			if not _mline.is_empty():
+				return "Angle: click the second line"
+			return ["Angle: pick the vertex, or click a line", "Angle: pick the first point", "Angle: pick the second point"][mini(_clicks.size(), 2)]
+		"area":
+			return "Area: click inside a piece, or pick points (Shift+click to start a polygon)" if _clicks.is_empty() else "Area: %d points. Enter or right-click closes." % _clicks.size()
 		"scale":
 			return "Scale: pick the base point" if _clicks.is_empty() else "Scale: type a factor (12/8), or click: factor = distance from base in inches"
 	return ""
@@ -527,7 +558,9 @@ func _selected_shapes() -> Array[Dictionary]:
 func click_at(p_in: Vector2, shift := false, exact := false) -> void:
 	if tool == "select":
 		return
-	if tool in MODIFY_TOOLS:
+	if tool in MEASURE_TOOLS:
+		_measure_click(p_in, shift, exact)
+	elif tool in MODIFY_TOOLS:
 		_modify_click(p_in, shift, exact)
 	else:
 		var p := p_in if exact else snap(p_in)
@@ -772,8 +805,11 @@ func _gui_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				_panning = mb.pressed
 			MOUSE_BUTTON_RIGHT:
-				if mb.pressed and (not _clicks.is_empty() or _mod_shape >= 0):
+				if mb.pressed and tool == "area" and _clicks.size() >= 3:
+					finish_measure()
+				elif mb.pressed and (not _clicks.is_empty() or _mod_shape >= 0 or not _mline.is_empty()):
 					_clicks.clear()
+					_mline.clear()
 					_mod_shape = -1
 					queue_redraw()
 				else:
@@ -793,22 +829,37 @@ func _gui_input(event: InputEvent) -> void:
 		var mm := event as InputEventMouseMotion
 		if _panning:
 			pan += mm.relative
-		_hover_raw = to_inches(mm.position)
-		if tool == "select":
-			if not _press.is_empty():
-				_select_drag(mm.position)
-			else:
-				_hover_handle = pick_handle(_hover_raw)
-				_hover_shape = -1 if _hover_handle.x >= 0 else pick(_hover_raw)
-				_hover = snap(_hover_raw)
-				_apply_cursor()
+		hover_at(to_inches(mm.position))
+		_mouse_px = mm.position
+
+
+## Cursor moved to p_in (inches): updates hover state, as a mouse motion would.
+func hover_at(p_in: Vector2) -> void:
+	_hover_raw = p_in
+	_mouse_px = to_screen(p_in)
+	_mouse_in = true
+	if tool == "select":
+		if not _press.is_empty():
+			_select_drag(to_screen(p_in))
 		else:
+			_hover_handle = pick_handle(_hover_raw)
+			_hover_shape = -1 if _hover_handle.x >= 0 else pick(_hover_raw)
 			_hover = snap(_hover_raw)
-			if tool in ["trim", "offset"]:
-				_hover_shape = pick(_hover_raw)
-			if tool == "line" and _clicks.size() == 1:
-				_hover = _ortho_point(_hover)
-		cursor_moved.emit(_hover, _last_point())
+			_apply_cursor()
+	else:
+		_hover = snap(_hover_raw)
+		if tool in ["trim", "offset"]:
+			_hover_shape = pick(_hover_raw)
+		if tool == "line" and _clicks.size() == 1:
+			_hover = _ortho_point(_hover)
+	_hover_piece = Pieces.piece_at(pieces, _hover_raw) if (tool == "select" or tool == "area") and _hover_shape < 0 else -1
+	cursor_moved.emit(_hover, _last_point())
+	queue_redraw()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT:
+		_mouse_in = false
 		queue_redraw()
 
 
@@ -882,6 +933,8 @@ func _draw() -> void:
 				draw_rect(Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), C_INK, false, 2.0)
 
 	_draw_preview()
+	if not _measure.is_empty() and tool not in MEASURE_TOOLS:
+		_draw_measure()
 	if _press.get("mode", "") == "box" and _press.moved:
 		var r := Rect2(_press.start, Vector2.ZERO).expand(_press.end)
 		var crossing: bool = _press.end.x < _press.start.x
@@ -895,7 +948,7 @@ func _draw() -> void:
 	if show_axes:
 		_draw_axes()
 	_draw_snap_marker()
-	_draw_input_box()
+	_draw_hud()
 
 
 ## Pixel width of a shape: theme line width, or the layer weight at zoom if that is bigger.
@@ -959,6 +1012,9 @@ static func _dash_runs(sp: PackedVector2Array, linetype: String, w: float) -> Ar
 
 
 func _draw_preview() -> void:
+	if tool in MEASURE_TOOLS:
+		_draw_measure()
+		return
 	if tool in MODIFY_TOOLS:
 		for g in _ghost_shapes():
 			_draw_shape(g, C_PREVIEW, 1.0)
@@ -1112,6 +1168,8 @@ func wants_key(event: InputEvent) -> bool:
 		return false
 	if _buf != "":
 		return true
+	if tool == "area" and _clicks.size() >= 3 and k.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		return true
 	return k.unicode > 0 and INPUT_START.find(char(k.unicode)) >= 0
 
 
@@ -1128,7 +1186,10 @@ func handle_key(event: InputEvent) -> bool:
 		KEY_ESCAPE:
 			_buf = ""
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-			commit_input()
+			if _buf == "" and tool == "area":
+				finish_measure()
+			else:
+				commit_input()
 		_:
 			if k.unicode > 0 and INPUT_CHARS.find(char(k.unicode)) >= 0 and char(k.unicode) != " ":
 				_buf += char(k.unicode)
@@ -1178,29 +1239,277 @@ func commit_input() -> bool:
 	_buf = ""
 	click_at(pt, false, true)
 	_hover = pt
+	_mouse_px = to_screen(pt)
 	cursor_moved.emit(pt, _last_point())
 	queue_redraw()
 	return true
 
 
-func _draw_input_box() -> void:
-	if _buf == "" or _font == null:
+# ---------- measure tools ----------
+
+func _set_measure(res: Dictionary, text: String) -> void:
+	_measure = res
+	_clicks.clear()
+	_mline.clear()
+	measured.emit(text)
+	status_changed.emit(text)
+	queue_redraw()
+
+
+func _measure_click(raw: Vector2, shift: bool, exact: bool) -> void:
+	if _clicks.is_empty() and _mline.is_empty():
+		_measure = {}
+	var p := raw if exact else snap(raw)
+	match tool:
+		"dist":
+			_clicks.append(p)
+			if _clicks.size() == 2:
+				var a := _clicks[0]
+				var d := p - a
+				_set_measure({"kind": "dist", "a": a, "b": p},
+						"Distance %s   dx %s  dy %s   ∠ %s" % [Measure.fmt_len(d.length()), Measure.fmt_len(absf(d.x)), Measure.fmt_len(absf(d.y)), Measure.fmt_angle_deg(Measure.direction(a, p))])
+		"radius":
+			var i := pick(raw)
+			if i < 0 or project.shapes[i].get("type", "") not in ["arc", "circle"]:
+				status_changed.emit("Radius: click an arc or circle.")
+				return
+			var sh: Dictionary = project.shapes[i]
+			var r: float = sh.radius
+			_set_measure({"kind": "radius", "center": sh.center, "radius": r, "dir": (raw - Vector2(sh.center)).angle()},
+					"Radius %s   Diameter %s" % [Measure.fmt_len(r), Measure.fmt_len(r * 2.0)])
+		"angle":
+			var li := -1 if exact else pick(raw)
+			var line_mode: bool = not _mline.is_empty() or (_clicks.is_empty() and li >= 0 and _snap_kind in ["", "grid"] and project.shapes[li].get("type", "") == "line")
+			if line_mode:
+				if li < 0 or project.shapes[li].get("type", "") != "line":
+					status_changed.emit("Angle: click a line.")
+					return
+				var sh: Dictionary = project.shapes[li]
+				_mline.append({"a": sh.a, "b": sh.b, "at": raw})
+				if _mline.size() == 2:
+					_finish_line_angle()
+			else:
+				_clicks.append(p)
+				if _clicks.size() == 3:
+					_finish_angle(_clicks[0], _clicks[1], _clicks[2])
+		"area":
+			if _clicks.is_empty() and not shift and not exact:
+				var pi := Pieces.piece_at(pieces, raw)
+				if pi >= 0:
+					var pc: Dictionary = pieces[pi]
+					var per := Measure.polygon_perimeter(pc.poly)
+					_set_measure({"kind": "area", "poly": pc.poly, "area": pc.area, "perim": per},
+							"Area %s   Perimeter %s" % [Measure.fmt_area(pc.area), Measure.fmt_perimeter(per)])
+					return
+			_clicks.append(p)
+	status_changed.emit(_tool_hint() if _measure.is_empty() else String(_measure.get("text", _tool_hint())))
+	queue_redraw()
+
+
+func _finish_angle(v: Vector2, p1: Vector2, p2: Vector2) -> void:
+	var ang := Measure.angle_between(p1 - v, p2 - v)
+	_set_measure({"kind": "angle", "v": v, "p1": p1, "p2": p2, "angle": ang}, "Angle %s" % Measure.fmt_angle_deg(ang))
+
+
+func _finish_line_angle() -> void:
+	var l1: Dictionary = _mline[0]
+	var l2: Dictionary = _mline[1]
+	var d1: Vector2 = Vector2(l1.b) - Vector2(l1.a)
+	var d2: Vector2 = Vector2(l2.b) - Vector2(l2.a)
+	var hit: Variant = Geometry2D.line_intersects_line(l1.a, d1, l2.a, d2)
+	if hit == null:
+		_set_measure({"kind": "angle", "v": l1.at, "p1": Vector2(l1.at) + d1.normalized(), "p2": Vector2(l1.at) + d2.normalized(), "angle": 0.0, "text": "Angle 0°"}, "Angle 0° (parallel lines)")
 		return
-	var fs := 15
-	var pt: Variant = Coord.parse_point(_buf, _last_point(), _hover)
-	if pt is Vector2:
-		var c := to_screen(pt)
-		draw_arc(c, 7.0, 0.0, TAU, 24, C_PREVIEW, 2.0)
-		draw_circle(c, 2.0, C_PREVIEW)
-	var text := "\u25b8 " + _buf + "\u2588"
-	var tw := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-	var pos := to_screen(_hover) + Vector2(18, 26)
-	var box := Rect2(pos - Vector2(8, tw.y * 0.5 + 4), Vector2(tw.x + 16, tw.y + 8))
-	if box.end.x > size.x - 4:
-		box.position.x = size.x - 4 - box.size.x
-	if box.end.y > size.y - 4:
-		box.position.y = size.y - 4 - box.size.y
-	draw_rect(Rect2(box.position + Vector2(2, 2), box.size), C_PAPER_SHADOW)
-	draw_rect(box, Color(C_INK, 0.94))
-	draw_rect(box, C_PREVIEW, false, 1.5)
-	draw_string(_font, box.position + Vector2(8, 4 + _font.get_ascent(fs)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, C_PAPER if pt != null else C_SELECT)
+	var v: Vector2 = hit
+	var u1 := d1.normalized() * (1.0 if d1.dot(Vector2(l1.at) - v) >= 0.0 else -1.0)
+	var u2 := d2.normalized() * (1.0 if d2.dot(Vector2(l2.at) - v) >= 0.0 else -1.0)
+	var reach := maxf(0.5, minf(Vector2(l1.at).distance_to(v), Vector2(l2.at).distance_to(v)))
+	_finish_angle(v, v + u1 * reach, v + u2 * reach)
+
+
+## Area tool: close the polygon of picked points (Enter or right-click).
+func finish_measure() -> void:
+	if tool != "area" or _clicks.size() < 3:
+		return
+	var poly := PackedVector2Array(_clicks)
+	var a := Measure.polygon_area(poly)
+	var per := Measure.polygon_perimeter(poly)
+	_set_measure({"kind": "area", "poly": poly, "area": a, "perim": per},
+			"Area %s   Perimeter %s" % [Measure.fmt_area(a), Measure.fmt_perimeter(per)])
+
+
+## The last measure result (empty when none is showing).
+func measure_result() -> Dictionary:
+	return _measure
+
+
+func _label_box(anchor: Vector2, lines: Array, fill := Color(0, 0, 0, 0), text_col := Color(0, 0, 0, 0)) -> Rect2:
+	if _font == null or lines.is_empty():
+		return Rect2()
+	var fs := 13
+	var w := 0.0
+	for l in lines:
+		var lt: String = l[0] if l is Array else String(l)
+		w = maxf(w, _font.get_string_size(lt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var lh := _font.get_height(fs)
+	var box := Rect2(anchor, Vector2(w + 16, lh * lines.size() + 8))
+	box.position.x = clampf(box.position.x, 4.0, maxf(4.0, size.x - 4.0 - box.size.x))
+	box.position.y = clampf(box.position.y, 4.0, maxf(4.0, size.y - 4.0 - box.size.y))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = fill if fill.a > 0.0 else Color(C_PAPER, 0.95)
+	sb.border_color = C_INK
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(5)
+	sb.shadow_color = C_PAPER_SHADOW
+	sb.shadow_size = 3
+	sb.shadow_offset = Vector2(1, 2)
+	draw_style_box(sb, box)
+	var tc := text_col if text_col.a > 0.0 else C_INK
+	for i in lines.size():
+		var c := tc
+		if lines[i] is Array:  # [text, color]
+			c = lines[i][1]
+		var t: String = lines[i][0] if lines[i] is Array else String(lines[i])
+		draw_string(_font, box.position + Vector2(8, 4 + _font.get_ascent(fs) + lh * i), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, c)
+	return box
+
+
+func _tick(c: Vector2, dir: Vector2, col: Color) -> void:
+	var n := dir.orthogonal().normalized() * 6.0
+	draw_line(c - n, c + n, col, 2.0)
+
+
+func _draw_measure() -> void:
+	var col := C_PREVIEW
+	# Half-done pick: rubber band and picked points.
+	match tool:
+		"dist":
+			if _clicks.size() == 1:
+				var a := to_screen(_clicks[0])
+				draw_dashed_line(a, to_screen(_hover), col, 1.5, 6.0)
+				_tick(a, to_screen(_hover) - a, col)
+		"angle":
+			if _clicks.size() >= 1:
+				var v := to_screen(_clicks[0])
+				for k in range(1, _clicks.size()):
+					draw_dashed_line(v, to_screen(_clicks[k]), col, 1.5, 6.0)
+				draw_dashed_line(v, to_screen(_hover), col, 1.0, 6.0)
+			for l in _mline:
+				_draw_shape({"type": "line", "a": l.a, "b": l.b}, C_SELECT, 4.0, true)
+		"area":
+			var sp := PackedVector2Array()
+			for c in _clicks:
+				sp.append(to_screen(c))
+			if sp.size() >= 1:
+				sp.append(to_screen(_hover))
+				draw_polyline(sp, col, 1.5, true)
+				if sp.size() >= 3:
+					draw_dashed_line(sp[sp.size() - 1], sp[0], col, 1.0, 6.0)
+	for c in _clicks:
+		draw_circle(to_screen(c), 4.0, col)
+	if _measure.is_empty():
+		return
+	match _measure.kind:
+		"dist":
+			var a := to_screen(_measure.a)
+			var b := to_screen(_measure.b)
+			var dir := (b - a)
+			var d: Vector2 = Vector2(_measure.b) - Vector2(_measure.a)
+			if absf(d.x) > 1e-6 and absf(d.y) > 1e-6:
+				var corner := Vector2(b.x, a.y)
+				draw_dashed_line(a, corner, Color(col, 0.45), 1.0, 5.0)
+				draw_dashed_line(corner, b, Color(col, 0.45), 1.0, 5.0)
+			draw_dashed_line(a, b, col, 2.0, 7.0)
+			_tick(a, dir, col)
+			_tick(b, dir, col)
+			var mid := (a + b) * 0.5
+			var nrm := dir.orthogonal().normalized() if dir.length() > 1.0 else Vector2(0, -1)
+			if nrm.y > 0.0:
+				nrm = -nrm
+			var anchor := mid + nrm * 14.0 - Vector2(0, 0)
+			_label_box(anchor, [[Measure.fmt_len(d.length()), col],
+					"dx %s  dy %s" % [Measure.fmt_len(absf(d.x)), Measure.fmt_len(absf(d.y))],
+					"∠ %s" % Measure.fmt_angle_deg(Measure.direction(_measure.a, _measure.b))])
+		"radius":
+			var c := to_screen(_measure.center)
+			var rp: float = _measure.radius * scale_px()
+			var dv := Vector2(cos(_measure.dir), -sin(_measure.dir))
+			var e := c + dv * rp
+			draw_line(c, e, col, 2.0)
+			draw_line(c - Vector2(5, 0), c + Vector2(5, 0), col, 1.5)
+			draw_line(c - Vector2(0, 5), c + Vector2(0, 5), col, 1.5)
+			_arrow(e - dv * 14.0, e, col)
+			_label_box((c + e) * 0.5 + Vector2(10, 10), [["R %s" % Measure.fmt_len(_measure.radius), col], "Ø %s" % Measure.fmt_len(_measure.radius * 2.0)])
+		"angle":
+			var v := to_screen(_measure.v)
+			var s1 := to_screen(_measure.p1)
+			var s2 := to_screen(_measure.p2)
+			draw_line(v, s1, Color(col, 0.7), 1.5)
+			draw_line(v, s2, Color(col, 0.7), 1.5)
+			var a1 := (s1 - v).angle()
+			var a2 := (s2 - v).angle()
+			var sw := angle_difference(a1, a2)
+			var ar := clampf(minf(v.distance_to(s1), v.distance_to(s2)) * 0.6, 22.0, 60.0)
+			draw_arc(v, ar, a1, a1 + sw, 32, col, 2.0)
+			var bis := Vector2.from_angle(a1 + sw * 0.5)
+			_label_box(v + bis * (ar + 10.0) - Vector2(0, 8), [[Measure.fmt_angle_deg(_measure.angle), col]])
+		"area":
+			var sp := PackedVector2Array()
+			for q in _measure.poly:
+				sp.append(to_screen(q))
+			if sp.size() >= 3 and not Geometry2D.triangulate_polygon(sp).is_empty():
+				draw_colored_polygon(sp, Color(C_SELECT, 0.3))
+			sp.append(sp[0])
+			draw_polyline(sp, col, 2.0, true)
+			var cen := Measure.polygon_centroid(_measure.poly)
+			var ctr := to_screen(cen)
+			var rowa := "A " + Measure.fmt_area(_measure.area)
+			var rowp := "P " + Measure.fmt_perimeter(_measure.perim)
+			var bw := _font.get_string_size(rowa, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16 if _font else 0.0
+			_label_box(ctr - Vector2(bw * 0.5, 18), [[rowa, col], rowp])
+
+
+# ---------- cursor HUD ----------
+
+## Text rows of the cursor tooltip (without the typed input row).
+func hud_lines() -> Array[String]:
+	var out: Array[String] = []
+	var last: Variant = _last_point()
+	if last != null:
+		out.append(Measure.length_angle_text(last, _hover))
+	elif tool in ["select", "area"] and _press.is_empty() and _mline.is_empty():
+		if _hover_shape >= 0 and _hover_shape < project.shapes.size() and tool == "select":
+			out.append(Measure.shape_text(project.shapes[_hover_shape]))
+		elif _hover_piece >= 0 and _hover_piece < pieces.size():
+			out.append(Measure.piece_text(pieces[_hover_piece].poly, pieces[_hover_piece].area))
+	return out
+
+
+func _draw_hud() -> void:
+	if _font == null or _panning:
+		return
+	var rows: Array = []
+	var typed := _buf != ""
+	if typed:
+		var pt: Variant = Coord.parse_point(_buf, _last_point(), _hover)
+		if pt is Vector2:
+			var c := to_screen(pt)
+			draw_arc(c, 7.0, 0.0, TAU, 24, C_PREVIEW, 2.0)
+			draw_circle(c, 2.0, C_PREVIEW)
+		rows.append(["▸ " + _buf + "█", C_PREVIEW if pt != null else C_X])
+	if show_hud and (_mouse_in or typed):
+		for l in hud_lines():
+			rows.append(l)
+	if rows.is_empty():
+		return
+	var fs := 13
+	var w := 0.0
+	for r in rows:
+		var t: String = r[0] if r is Array else String(r)
+		w = maxf(w, _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var lh := _font.get_height(fs)
+	var bsize := Vector2(w + 16, lh * rows.size() + 8)
+	var cur := _mouse_px if (_mouse_in or not typed) else to_screen(_hover)
+	var off := Measure.HUD_OFFSET + (Vector2(8, 8) if _snap_kind not in ["", "grid"] else Vector2.ZERO)
+	var box := Measure.hud_place(cur, bsize, size, off)
+	_label_box(box.position, rows)
