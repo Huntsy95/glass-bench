@@ -98,12 +98,20 @@ var font_option: OptionButton
 var font_id := "fredoka"
 var font_size := 15
 var bg_rect: ColorRect
+var custom_color := Themes.CUSTOM_DEFAULT
+var custom_dark := true
+var custom_edit_button: Button
+var custom_popup: PopupPanel
+var custom_picker: ColorPicker
+var custom_dark_check: CheckButton
 
 
 func _ready() -> void:
 	theme_id = _load_theme_id()
+	custom_color = Color.from_string(_load_setting("custom_color", Themes.CUSTOM_DEFAULT.to_html(false)), Themes.CUSTOM_DEFAULT)
+	custom_dark = _load_setting("custom_dark", "true") == "true"
 	_set_font(_load_setting("font", "fredoka"))
-	_read_palette(Themes.get_theme(theme_id))
+	_read_palette(_theme_dict(theme_id))
 	theme = _build_theme()
 	library = GlassLibrary.load_all()
 	_build_ui()
@@ -112,7 +120,7 @@ func _ready() -> void:
 	canvas.cursor_moved.connect(_on_cursor_moved)
 	canvas.option_changed.connect(_on_option_changed)
 	canvas.tool_changed.connect(_on_tool_changed)
-	canvas.apply_theme(Themes.get_theme(theme_id))
+	canvas.apply_theme(_theme_dict(theme_id))
 	_sync_theme_option()
 	canvas.set_tool("select")
 	tool_buttons["select"].button_pressed = true
@@ -187,8 +195,14 @@ func _read_palette(t: Dictionary) -> void:
 	STATUS_COLOR = t["status_bar"]
 
 
+func _theme_dict(id: String) -> Dictionary:
+	if id == "custom":
+		return Themes.make_custom(custom_color, custom_dark)
+	return Themes.get_theme(id)
+
+
 func apply_theme(id: String) -> void:
-	var t := Themes.get_theme(id)
+	var t := _theme_dict(id)
 	theme_id = t["id"]
 	_read_palette(t)
 	theme = _build_theme()
@@ -200,12 +214,61 @@ func apply_theme(id: String) -> void:
 	var cf := ConfigFile.new()
 	cf.load(SETTINGS_PATH)
 	cf.set_value("ui", "theme", theme_id)
+	cf.set_value("ui", "custom_color", custom_color.to_html(false))
+	cf.set_value("ui", "custom_dark", "true" if custom_dark else "false")
 	cf.save(SETTINGS_PATH)
+	if custom_edit_button:
+		custom_edit_button.visible = theme_id == "custom"
+	if theme_id != "custom" and custom_popup:
+		custom_popup.hide()
+
+
+func _choose_theme(id: String) -> void:
+	apply_theme(id)
+	if id == "custom":
+		_open_custom_popup()
+
+
+func _ensure_custom_popup() -> void:
+	if custom_popup:
+		return
+	custom_popup = PopupPanel.new()
+	var v := VBoxContainer.new()
+	custom_picker = ColorPicker.new()
+	custom_picker.picker_shape = ColorPicker.SHAPE_HSV_WHEEL
+	custom_picker.edit_alpha = false
+	custom_picker.sliders_visible = false
+	custom_picker.presets_visible = false
+	custom_picker.color_modes_visible = false
+	custom_picker.can_add_swatches = false
+	custom_picker.hex_visible = false
+	custom_picker.color_changed.connect(func(c: Color) -> void:
+		custom_color = c
+		apply_theme("custom"))
+	v.add_child(custom_picker)
+	custom_dark_check = CheckButton.new()
+	custom_dark_check.text = "Dark"
+	custom_dark_check.focus_mode = Control.FOCUS_NONE
+	custom_dark_check.toggled.connect(func(on: bool) -> void:
+		custom_dark = on
+		apply_theme("custom"))
+	v.add_child(custom_dark_check)
+	custom_popup.add_child(v)
+	add_child(custom_popup)
+
+
+func _open_custom_popup() -> void:
+	_ensure_custom_popup()
+	custom_picker.color = custom_color
+	custom_dark_check.set_pressed_no_signal(custom_dark)
+	var pos := Vector2i(theme_option.get_screen_position()) + Vector2i(0, int(theme_option.size.y) + 4)
+	custom_popup.reset_size()
+	custom_popup.popup(Rect2i(pos, Vector2i.ZERO))
 
 
 func _cycle_theme() -> void:
 	var ids := Themes.ids()
-	apply_theme(ids[(ids.find(theme_id) + 1) % ids.size()])
+	_choose_theme(ids[(ids.find(theme_id) + 1) % ids.size()])
 
 
 func _sync_theme_option() -> void:
@@ -346,11 +409,18 @@ func _header() -> Control:
 	theme_option = OptionButton.new()
 	theme_option.tooltip_text = "Color theme (F10 cycles)"
 	theme_option.focus_mode = Control.FOCUS_NONE
-	for tt in Themes.THEMES:
+	for tt in Themes.all():
 		theme_option.add_item(tt["name"])
 	theme_option.select(Themes.ids().find(theme_id))
-	theme_option.item_selected.connect(func(i: int) -> void: apply_theme(Themes.ids()[i]))
+	theme_option.item_selected.connect(func(i: int) -> void: _choose_theme(Themes.ids()[i]))
 	h.add_child(theme_option)
+	custom_edit_button = Button.new()
+	custom_edit_button.text = "Edit"
+	custom_edit_button.tooltip_text = "Edit custom theme color"
+	custom_edit_button.focus_mode = Control.FOCUS_NONE
+	custom_edit_button.visible = theme_id == "custom"
+	custom_edit_button.pressed.connect(_open_custom_popup)
+	h.add_child(custom_edit_button)
 	font_option = OptionButton.new()
 	font_option.tooltip_text = "Font (Shift+F10 cycles)"
 	font_option.focus_mode = Control.FOCUS_NONE

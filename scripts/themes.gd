@@ -125,33 +125,129 @@ const THEMES := [
 		"piece_palette": _PAL_JEWEL, "piece_alpha": 0.45, "line_width": 1.6,
 	},
 	{
-		"id": "night_shift", "name": "Night Shift",
-		"accent": Color("ff2bd6"), "ink": Color("000000"),
-		"panel": Color("15151f"), "panel_dark": Color("0a0a10"),
-		"button": Color("23233a"), "button_hover": Color("30305a"),
-		"text": Color("ffffff"), "text_dim": Color("8ff3ff"),
-		"text_disabled": Color("5a5a75"), "disabled_border": Color("2a2a45"),
-		"text_on_accent": Color("000000"),
-		"sb_off": Color("0f0f18"), "sb_on": Color("00c8e6"),
-		"canvas_frame": Color("07070c"), "status_bar": Color("050509"),
-		"c_bench": Color("07070c"), "c_paper": Color("1a1a22"), "c_paper_edge": Color("19e6ff"),
-		"c_paper_shadow": Color(0, 0, 0, 0.5), "c_paper_inner": Color(1, 0.17, 0.84, 0.4),
-		"c_grid": Color(0.1, 0.9, 1.0, 0.18), "c_grid_major": Color(0.1, 0.9, 1.0, 0.4),
-		"c_line": Color("f5f5ff"), "c_hover": Color(1.0, 0.17, 0.84, 0.5),
-		"c_select": Color("ff2bd6"), "c_preview": Color("7dff3a"), "c_snap": Color("7dff3a"),
-		"c_box": Color(0.1, 0.9, 1.0, 0.15), "c_cross": Color(1.0, 0.17, 0.84, 0.15),
-		"c_cross_edge": Color("ff2bd6"), "c_x": Color("ff4060"), "c_y": Color("7dff3a"),
-		"c_z": Color("19e6ff"), "c_ink": Color("000000"), "c_handle": Color("ffffff"),
-		"piece_palette": _PAL_NEON, "piece_alpha": 0.3, "line_width": 1.0,
+		"id": "lavender", "name": "Lavender",
+		"accent": Color("c9b6f2"), "ink": Color("17131f"),
+		"panel": Color("2f2a3d"), "panel_dark": Color("241f30"),
+		"button": Color("3c3550"), "button_hover": Color("4a4263"),
+		"text": Color("f3eefc"), "text_dim": Color("b9aed3"),
+		"text_disabled": Color("6f6688"), "disabled_border": Color("3c3550"),
+		"text_on_accent": Color("1f1830"),
+		"sb_off": Color("2a2538"), "sb_on": Color("9d8bd6"),
+		"canvas_frame": Color("221d2d"), "status_bar": Color("1d1927"),
+		"c_bench": Color("221d2d"), "c_paper": Color("fbf8ff"), "c_paper_edge": Color("17131f"),
+		"c_paper_shadow": Color(0, 0, 0, 0.35), "c_paper_inner": Color(0.79, 0.71, 0.95, 0.35),
+		"c_grid": Color(0.62, 0.55, 0.84, 0.28), "c_grid_major": Color(0.62, 0.55, 0.84, 0.5),
+		"c_line": Color("2e2840"), "c_hover": Color(0.79, 0.71, 0.95, 0.6),
+		"c_select": Color("9d7fe0"), "c_preview": Color("e58fb1"), "c_snap": Color("e58fb1"),
+		"c_box": Color(0.62, 0.55, 0.84, 0.15), "c_cross": Color(0.55, 0.8, 0.7, 0.15),
+		"c_cross_edge": Color("6fb89c"), "c_x": Color("e5484d"), "c_y": Color("30a46c"),
+		"c_z": Color("3e63dd"), "c_ink": Color("17131f"), "c_handle": Color("ffffff"),
+		"piece_palette": [Color("c9b6f2"), Color("f2b6d0"), Color("b6d8f2"), Color("b6f2d6"), Color("f2e2b6"), Color("d6b6f2")],
+		"piece_alpha": 0.35, "line_width": 1.0,
 	},
 ]
 
 
+const CUSTOM_DEFAULT := Color("e07a3f")
+
+
+## Full palette generated around `primary`. Same keys/types as "workshop".
+static func make_custom(primary: Color, dark: bool) -> Dictionary:
+	var h := primary.h
+	var accent := Color.from_hsv(h, clampf(primary.s, 0.55, 1.0), clampf(primary.v, 0.75, 1.0))
+	var sat := clampf(primary.s * 0.3, 0.1, 0.28)
+	var panel: Color
+	var panel_dark: Color
+	var button: Color
+	var button_hover: Color
+	var frame: Color
+	var status_bar: Color
+	var sb_off: Color
+	var text: Color
+	var text_dim: Color
+	var text_disabled: Color
+	var ink: Color
+	var sb_on: Color
+	if dark:
+		panel = Color.from_hsv(h, sat, 0.24)
+		panel_dark = Color.from_hsv(h, sat, 0.16)
+		button = Color.from_hsv(h, sat, 0.33)
+		button_hover = Color.from_hsv(h, sat, 0.41)
+		frame = Color.from_hsv(h, sat, 0.14)
+		status_bar = Color.from_hsv(h, sat, 0.11)
+		sb_off = Color.from_hsv(h, sat, 0.19)
+		text = Color.from_hsv(h, 0.05, 0.96)
+		text_dim = Color.from_hsv(h, 0.12, 0.74)
+		text_disabled = Color.from_hsv(h, 0.12, 0.47)
+		ink = Color.from_hsv(h, 0.35, 0.07)
+		sb_on = Color.from_hsv(fposmod(h + 0.08, 1.0), 0.6, 0.88)
+	else:
+		panel = Color.from_hsv(h, sat * 0.4, 0.93)
+		panel_dark = Color.from_hsv(h, sat * 0.6, 0.85)
+		button = Color.from_hsv(h, sat * 0.2, 0.98)
+		button_hover = Color.from_hsv(h, sat * 0.1, 1.0)
+		frame = Color.from_hsv(h, sat * 0.8, 0.78)
+		status_bar = Color.from_hsv(h, sat * 0.5, 0.88)
+		sb_off = Color.from_hsv(h, sat * 0.5, 0.90)
+		text = Color.from_hsv(h, 0.3, 0.12)
+		text_dim = Color.from_hsv(h, 0.22, 0.34)
+		text_disabled = Color.from_hsv(h, 0.1, 0.62)
+		ink = Color.from_hsv(h, 0.35, 0.12)
+		sb_on = Color.from_hsv(fposmod(h + 0.08, 1.0), 0.7, 0.62)
+	var on_accent := Color.from_hsv(h, 0.3, 0.08)
+	var light_on := Color.from_hsv(h, 0.03, 0.99)
+	if contrast(light_on, accent) > contrast(on_accent, accent):
+		on_accent = light_on
+	var comp := Color.from_hsv(fposmod(h + 0.5, 1.0), 0.7, 0.9)
+	var pal: Array = []
+	for off in [0.0, 0.083, 0.333, 0.417, 0.667, 0.75]:
+		pal.append(Color.from_hsv(fposmod(h + off, 1.0), 0.5, 0.93))
+	return {
+		"id": "custom", "name": "Custom",
+		"accent": accent, "ink": ink,
+		"panel": panel, "panel_dark": panel_dark,
+		"button": button, "button_hover": button_hover,
+		"text": text, "text_dim": text_dim,
+		"text_disabled": text_disabled, "disabled_border": button,
+		"text_on_accent": on_accent,
+		"sb_off": sb_off, "sb_on": sb_on,
+		"canvas_frame": frame, "status_bar": status_bar,
+		"c_bench": frame, "c_paper": Color.from_hsv(h, 0.04, 0.985), "c_paper_edge": ink,
+		"c_paper_shadow": Color(0, 0, 0, 0.35), "c_paper_inner": Color(0, 0, 0, 0.25),
+		"c_grid": Color(accent, 0.35), "c_grid_major": Color(accent, 0.6),
+		"c_line": Color.from_hsv(h, 0.2, 0.18), "c_hover": Color(accent, 0.55),
+		"c_select": accent, "c_preview": comp, "c_snap": comp,
+		"c_box": Color(accent, 0.15), "c_cross": Color(0.19, 0.64, 0.42, 0.15),
+		"c_cross_edge": Color("30a46c"), "c_x": Color("e5484d"), "c_y": Color("30a46c"),
+		"c_z": Color("3e63dd"), "c_ink": ink, "c_handle": Color.WHITE,
+		"piece_palette": pal, "piece_alpha": 0.25, "line_width": 1.0,
+	}
+
+
+## WCAG-style contrast ratio between two colors.
+static func contrast(a: Color, b: Color) -> float:
+	var la := _lin_lum(a)
+	var lb := _lin_lum(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+static func _lin_lum(c: Color) -> float:
+	var l := c.srgb_to_linear()
+	return 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b
+
+
+## All themes including the generated default custom one (for menus/tests).
+static func all() -> Array:
+	return THEMES + [make_custom(CUSTOM_DEFAULT, true)]
+
+
 static func ids() -> Array:
-	return THEMES.map(func(t: Dictionary) -> String: return t["id"])
+	return THEMES.map(func(t: Dictionary) -> String: return t["id"]) + ["custom"]
 
 
 static func get_theme(id: String) -> Dictionary:
+	if id == "custom":
+		return make_custom(CUSTOM_DEFAULT, true)
 	for t in THEMES:
 		if t["id"] == id:
 			return t
