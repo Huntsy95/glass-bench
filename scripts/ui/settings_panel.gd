@@ -121,7 +121,6 @@ func _build() -> void:
 	_swatch_box.add_child(_custom_btn)
 
 	card = _card(root, "Workspace")
-	_mode_row(card)
 	_ribbon_row(card)
 	var rl := _small("Reset ribbon layout", func() -> void:
 		if main.get("ribbon") != null and main.ribbon.has_method("reset_order"):
@@ -130,35 +129,14 @@ func _build() -> void:
 	rl.tooltip_text = "Put the ribbon's buttons and groups back in their default order"
 	rl.size_flags_horizontal = Control.SIZE_SHRINK_END
 	card.add_child(rl)
-	grid_style = _option(card, "Grid style", ["Square", "Hex", "Polar", "Off"], _on_grid_style)
-	grid_step = _option(card, "Grid step", GRID_STEP_NAMES, _on_grid_step)
-	_check(card, "axes", "Show axes", func(on: bool) -> void: canvas.show_axes = on; canvas.queue_redraw())
-	_check(card, "fill", "Piece fill", func(on: bool) -> void: canvas.show_pieces = on; canvas.queue_redraw())
 	_check(card, "numbers", "Piece numbers", func(on: bool) -> void: canvas.set_show_numbers(on))
-	_check(card, "hud", "Cursor readout (HUD)", func(on: bool) -> void: canvas.set_hud(on))
-	_check(card, "cmd", "Command line", _set_cmdline)
 	_check(card, "clock", "Clock", _set_clock)
 	var np_ok := NowPlaying.is_supported()
 	var npc := _check(card, "now_playing", "Now playing" if np_ok else "Now playing (Windows only)", _set_now_playing)
 	npc.disabled = not np_ok
 	_check(card, "clock24", "24-hour clock", func(on: bool) -> void: _save("clock_24h", "true" if on else "false"))
 
-	card = _card(root, "Snapping")
-	_check(card, "osnap", "Object snap", func(on: bool) -> void: canvas.snap_enabled = on)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	card.add_child(grid)
-	for k in SNAP_KINDS:
-		var cb := _flat_check(String(k).capitalize())
-		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cb.toggled.connect(func(on: bool) -> void:
-			if _syncing: return
-			canvas.snaps[k] = on
-			_after())
-		grid.add_child(cb)
-		checks["snap_" + k] = cb
-	_check(card, "gsnap", "Grid snap", func(on: bool) -> void: canvas.snaps["grid"] = on)
-	_check(card, "ortho", "Ortho", func(on: bool) -> void: canvas.ortho = on)
+	# Grid, snaps, ortho, axes, fill, HUD and the command line are status bar toggles only.
 
 	card = _card(root, "Units and print defaults")
 	paper = _option(card, "Default paper", ["Letter", "Ledger"], func(i: int) -> void: _save("paper", PAPERS[i]))
@@ -491,31 +469,12 @@ func refresh() -> void:
 	for id in _swatches:
 		_style_swatch(_swatches[id], id, id == cur)
 	_custom_btn.button_pressed = cur == "custom"
-	grid_style.select(maxi(0, GRID_STYLES.find(canvas.grid_mode)))
-	var si := 0
-	for i in GRID_STEPS.size():
-		if is_equal_approx(GRID_STEPS[i], canvas.grid_step_in):
-			si = i
-	grid_step.select(si)
-	checks["axes"].set_pressed_no_signal(canvas.show_axes)
-	checks["fill"].set_pressed_no_signal(canvas.show_pieces)
-	checks["hud"].set_pressed_no_signal(canvas.show_hud)
 	checks["numbers"].set_pressed_no_signal(canvas.show_numbers)
 	if main.get("ribbon") != null and ribbon_btns.has(main.ribbon.pos):
 		(ribbon_btns[main.ribbon.pos] as Button).set_pressed_no_signal(true)
-	var md := String(main.get("mode")) if main.get("mode") != null else "designer"
-	if mode_btns.has(md):
-		(mode_btns[md] as Button).set_pressed_no_signal(true)
-	checks["cmd"].set_pressed_no_signal(_cmdline_on())
 	checks["clock"].set_pressed_no_signal(_clock_on())
 	checks["now_playing"].set_pressed_no_signal(_read("now_playing", "false") == "true")
 	checks["clock24"].set_pressed_no_signal(_read("clock_24h", "false") == "true")
-	checks["osnap"].set_pressed_no_signal(canvas.snap_enabled)
-	for k in SNAP_KINDS:
-		checks["snap_" + k].set_pressed_no_signal(canvas.snaps[k])
-		checks["snap_" + k].disabled = not canvas.snap_enabled
-	checks["gsnap"].set_pressed_no_signal(canvas.snaps["grid"])
-	checks["ortho"].set_pressed_no_signal(canvas.ortho)
 	paper.select(maxi(0, PAPERS.find(_read("paper", "letter"))))
 	foil.select(maxi(0, FOILS.find(_read("foil_width", "7/32"))))
 	_sync_offcuts()

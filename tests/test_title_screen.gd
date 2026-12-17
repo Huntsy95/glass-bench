@@ -244,17 +244,17 @@ func _test_title_settings(m: Node, ts: TitleScreen) -> void:
 	var sv := ts.settings_view
 	check(not canvas_open and (m.settings_panel == null or not m.settings_panel.visible), "not the canvas gear popover")
 	check(sv.is_title_styled() and sv.get_parent() == ts and sv.visible, "the sheet is styled for the title and sits over it")
-	check(sv.panel is SettingsPanel and sv.panel.grid_step.is_inside_tree() and sv.is_ancestor_of(sv.panel.grid_step), "it reuses SettingsPanel's controls")
+	check(sv.panel is SettingsPanel and sv.panel.paper.is_inside_tree() and sv.is_ancestor_of(sv.panel.paper), "it reuses SettingsPanel's controls")
 	check(sv.find_child("GlassStrip", true, false) != null and sv.find_child("TitleCard", true, false) != null, "stained glass strip and Title screen card")
 	# A change persists to the same settings file, and the canvas sees it.
-	var gs: OptionButton = sv.panel.grid_step
+	var gs: OptionButton = sv.panel.paper
 	var pick := 0 if gs.selected != 0 else 1
 	gs.select(pick)
 	gs.item_selected.emit(pick)
-	check(is_equal_approx(m.canvas.grid_step_in, SettingsPanel.GRID_STEPS[pick]), "grid step changes live")
-	check(TitleScreen.read_setting("grid_step", "") == str(SettingsPanel.GRID_STEPS[pick]), "and is saved to user://settings.cfg")
+	check(TitleScreen.read_setting("paper", "") == SettingsPanel.PAPERS[pick], "default paper is saved to user://settings.cfg")
 	m.open_settings()
-	check(m.settings_panel.grid_step.selected == pick, "the canvas gear shows the same value")
+	m.settings_panel.refresh()
+	check(m.settings_panel.paper.selected == pick, "the canvas gear shows the same value")
 	m.settings_panel.hide()
 	# Esc closes the sheet but keeps the title.
 	var esc := InputEventKey.new()

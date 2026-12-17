@@ -54,8 +54,7 @@ func _init() -> void:
 	var p := SettingsPanel.new()
 	p.setup(m2)
 	await process_frame
-	p.grid_step.select(1)
-	p.grid_step.item_selected.emit(1)
+	p._on_grid_step(1)
 	check(is_equal_approx(c.grid_step_in, 0.25) and p._read("grid_step", "") == "0.25", "grid step choice persists")
 	# --- glass swatch ---
 	c.glass_library = GlassLibrary.load_all()

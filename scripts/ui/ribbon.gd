@@ -95,15 +95,6 @@ const TABS := [
 			{"id": "gallery", "name": "Gallery", "tip": "Preview the finished panel in light: time of day, god rays, patina (GALLERY)", "kind": "action", "icon": "gallery", "glyph": "▩"},
 			{"id": "panel_toggle", "name": "Panel", "tip": "Show or hide the Properties panel. Drag its title to move it; drop it at the left or right edge to dock it", "kind": "action", "icon": "dock", "glyph": "▯"},
 			{"id": "bench3d", "name": "3D bench", "tip": "See the pattern and cut glass on a 3D Homasote board or cutting mat; Esc returns (BENCH3D)", "kind": "action", "icon": "bench3d", "glyph": "◰"},
-			{"id": "more", "name": "More", "tip": "More: annotation and viewports (coming later)", "kind": "overflow", "glyph": "…", "entries": [
-				{"id": "text", "name": "Text", "kind": "soon", "glyph": "A"},
-				{"id": "dim", "name": "Dimension", "kind": "soon", "glyph": "↔"},
-				{"id": "leader", "name": "Leader", "kind": "soon", "glyph": "↗"},
-				{"id": "dim_style", "name": "Dim style", "tip": "Dimension style", "kind": "soon", "glyph": "⚙"},
-				{"id": "new_viewport", "name": "Viewport", "tip": "New viewport", "kind": "soon", "icon": "viewport", "glyph": "◫"},
-				{"id": "layout_tabs", "name": "Layouts", "tip": "Layout tabs", "kind": "soon", "glyph": "▭"},
-				{"id": "model_paper", "name": "Model/Paper", "tip": "Model / Paper", "kind": "soon", "glyph": "⇄"},
-			]},
 		]},
 	]},
 	{"id": "glass", "name": "Glass", "panels": [

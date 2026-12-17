@@ -104,14 +104,7 @@ func _run(m: Node) -> void:
 	await process_frame
 	check(r.cur_tab == "home" and (r.item_buttons["line"] as Control).is_visible_in_tree(), "step 1 (Design) shows the drawing tools")
 	check(Ribbon.set_for_step(3) == "glass" and Ribbon.set_for_step(2) == "home", "Layout shows glass tools, Pattern drawing tools")
-	var more := r.item_buttons.get("more") as Button
-	check(more != null and more.is_visible_in_tree(), "... overflow button in the ribbon")
-	var om := r.open_overflow()
-	await process_frame
-	check(om.visible and om.item_count == 7, "overflow lists the 7 former More tools (%d)" % om.item_count)
-	om.hide()
-	r.run_overflow("text")
-	check(m.status.text.begins_with("Coming later"), "placeholder shows status")
+	check(not r.item_buttons.has("more") and not r.items.has("text"), "no ... flyout of coming-later placeholders")
 
 	# Hotkey badges: a tiny letter in the top-left corner of each button with a hotkey.
 	r.reset_layout()

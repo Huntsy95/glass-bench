@@ -23,10 +23,17 @@ func _init() -> void:
 	await process_frame
 	check(p.get_parent() == m, "panel parented to main")
 
-	p.checks["axes"].button_pressed = false
-	check(not c.show_axes, "axes toggle reaches canvas")
-	p.checks["hud"].button_pressed = false
-	check(not c.show_hud, "HUD toggle reaches canvas")
+	for k in ["axes", "fill", "hud", "cmd", "osnap", "gsnap", "ortho", "snap_mid"]:
+		check(not p.checks.has(k), "no %s toggle in Settings (status bar has it)" % k)
+	check(p.grid_style == null and p.grid_step == null and p.mode_btns.is_empty(), "no grid or mode controls in Settings")
+	c.show_axes = false
+	c.show_hud = false
+	c.snap_enabled = false
+	c.snaps["mid"] = false
+	c.ortho = true
+	c.grid_mode = "hex"
+	c.grid_step_in = 1.0
+	m._set_cmdline(false)
 	var n0: bool = c.show_numbers
 	p.checks["numbers"].button_pressed = not n0
 	check(c.show_numbers == not n0, "Piece numbers toggle reaches canvas")
@@ -38,21 +45,6 @@ func _init() -> void:
 	m.ribbon.set_position_mode("right")
 	p.refresh()
 	check(p.ribbon_btns["right"].button_pressed, "refresh shows the current position")
-	p.checks["osnap"].button_pressed = false
-	check(not c.snap_enabled, "object snap master")
-	p.checks["snap_mid"].disabled = false
-	p.checks["snap_mid"].button_pressed = false
-	check(not c.snaps["mid"], "per-kind snap")
-	p.checks["ortho"].button_pressed = true
-	check(c.ortho, "ortho")
-	p.grid_style.item_selected.emit(1)
-	p.grid_style.select(1)
-	check(c.grid_mode == "hex", "grid style hex")
-	p.grid_step.select(3)
-	p.grid_step.item_selected.emit(3)
-	check(is_equal_approx(c.grid_step_in, 1.0), "grid step 1 in")
-	p.checks["cmd"].button_pressed = false
-	check(not m.cmdline_on, "command line off")
 	p.paper.select(1)
 	p.paper.item_selected.emit(1)
 	p.foil.select(2)
@@ -74,7 +66,7 @@ func _init() -> void:
 	check(m.theme_id == "workshop" and m.cmdline_on, "reset theme and command line")
 	check(m.ribbon.pos == "top" and not c.show_numbers, "reset ribbon position and numbers")
 	check(p._read("paper", "letter") == "letter" and not FileAccess.file_exists(SettingsPanel.SETTINGS_PATH), "reset clears file")
-	check(p.checks["axes"].button_pressed and not p.checks["ortho"].button_pressed, "controls resynced")
+	check(p.checks["clock24"].button_pressed == false, "controls resynced")
 
 	m.apply_theme("workshop")
 	print("All tests passed." if failures == 0 else "FAILED: %d" % failures)

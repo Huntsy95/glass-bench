@@ -100,9 +100,8 @@ func _run(m: Node) -> void:
 	m.open_settings()
 	await process_frame
 	var sp = m.settings_panel
-	check(sp != null and sp.mode_btns.has("artisan"), "settings has the mode segment")
-	check(sp.mode_btns["designer"].button_pressed, "settings shows Designer")
-	sp.mode_btns["artisan"].pressed.emit()
+	check(sp != null and sp.mode_btns.is_empty(), "mode switch lives only on the top-left button")
+	m.set_mode("artisan")
 	check(m.mode == "artisan" and m.mode_pill.text == "Artisan", "settings switches to Artisan")
 	check(_settings_cfg_mode() == "artisan", "mode persisted")
 	sp.hide()
