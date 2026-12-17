@@ -145,6 +145,8 @@ const CMD_HIST_LINES := 8
 const CMD_HINT := "Type a command: L, TR, MI…   F1 keys · F2 history"
 ## F1 keyboard overlay over a dimmed, blurred app.
 var kb_overlay: KeyboardOverlay
+var pet_town: PetTown
+var pet_town_view: PetTownView
 var blur_backdrop: ColorRect
 var _blur_tween: Tween
 var backdrop_amount := 0.0
@@ -884,6 +886,7 @@ func _build_ui() -> void:
 	kb_overlay.z_index = 31
 	tutorial = Tutorial.create(self)
 	add_child(tutorial)
+	_build_pet_town()
 
 
 ## Header, steps and file buttons share one row to leave the height to the canvas.
@@ -1853,6 +1856,34 @@ func set_backdrop_amount(a: float) -> void:
 		mat.set_shader_parameter("tint", Color(INK, 1.0))
 	else:
 		blur_backdrop.color = Color(0, 0, 0, 0.55 * a)
+
+
+## Pet town: walkers along the bottom edge, and the town strip they open (blur behind it).
+func _build_pet_town() -> void:
+	if _under_test():
+		pet_town = PetTown.new()
+		pet_town.save_path = "user://pet_town_test.json"
+		pet_town.state = PetTown.fresh_state(Time.get_unix_time_from_system())
+	else:
+		pet_town = PetTown.load_saved()
+	pet_town_view = PetTownView.create(pet_town)
+	# walk the bottom edge from the left, stopping short of the status buttons
+	pet_town_view.walk_span = func() -> Vector2:
+		var right := size.x * 0.45
+		for c in [status_cluster, cmd_panel]:
+			if c != null and c.is_visible_in_tree():
+				right = minf(right, c.get_global_rect().position.x - 12.0)
+		return Vector2(12.0, maxf(right, 200.0))
+	pet_town_view.ink = INK
+	pet_town_view.panel = PANEL
+	pet_town_view.accent = ACCENT
+	pet_town_view.opened.connect(func() -> void: _fade_backdrop(1.0, 0.2))
+	pet_town_view.closed.connect(func() -> void: _fade_backdrop(0.0, 0.15))
+	add_child(pet_town_view)
+	pet_town_view.z_index = 32
+	pet_town_view.walkers.z_index = 25  # over the canvas and floating panels, under the blur
+	add_child(pet_town_view.walkers)
+	pet_town_view.sync_walkers()
 
 
 func close_controls() -> void:

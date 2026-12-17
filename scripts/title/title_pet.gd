@@ -7,6 +7,7 @@ extends Control
 ## counter, signals) stays.
 
 signal petted(count: int)
+signal clicked
 
 const SETTINGS_PATH := "user://settings.cfg"
 const PX := 5  ## screen pixels per sprite pixel
@@ -20,11 +21,16 @@ const SHAPES := {
 	"lizard": ["............", "............", "............", ".........bb.", "..bbbbbbbebb", "bbbdbdbdbbb.", "..bbbbbbbb..", "LEGS"],
 	"fish": ["............", "............", "....bbbbb...", "d..bbbbbbb..", "ddbbbbbbebb.", "d..bllllbbp.", "....bbbbb...", "............"],
 	"blob": ["............", "............", "....bbbb....", "...bbbbbb...", "..bbebbebb..", "..bbbbbbbb..", "..bllllllb..", "LEGS"],
+	"spider": ["............", "....bbbb....", "...bbbbbb...", "d.bbebbebb.d", ".dbbbbbbbbd.", "d..bpbbpb..d", ".d..bbbb..d.", "LEGS"],
+	"robot": [".....p......", ".....d......", "...bbbbbb...", "...bebbeb...", "...bbllbb...", "..dbbbbbbd..", "...bbbbbb...", "LEGS"],
+	"goblin": ["............", "b..bbbbbb..b", ".bbbbbbbbbb.", "...bebbebb..", "...bblllbb..", "....bpbbb...", "...ddddddd..", "LEGS"],
 }
 const LEGS := {
 	"cat": [".b.b...b.b..", "..b.b...b.b."], "dog": [".b.b...b.b..", "..b.b...b.b."],
 	"bird": [".....b.b....", "....b...b..."], "lizard": ["..b..b..b.b.", ".b..b..b..b."],
 	"blob": ["...b....b...", "....b..b...."],
+	"spider": ["d.d......d.d", ".d.d....d.d."], "robot": ["...d....d...", "....d..d...."],
+	"goblin": ["...b....b...", "....b..b...."],
 }
 ## pets.json id -> shape and colors [body, dark, light, accent].
 const SPECIES := {
@@ -42,6 +48,10 @@ const SPECIES := {
 	"lizard": ["lizard", "7cc46a", "3f7d3a", "cdeeb5", "f28aa0"],
 	"fish": ["fish", "f28a3a", "c45a1a", "ffd2a0", "ffe08a"],
 	"blob": ["blob", "9fd6f0", "5a9cc0", "e6f6ff", "f28aa0"],
+	"crow": ["bird", "3b4150", "1f232c", "8a93a6", "f2b84b"],
+	"spider": ["spider", "5a4a6e", "2e2540", "9a88b8", "f25a7a"],
+	"robot": ["robot", "9fb4c8", "5d7084", "e2ecf5", "f2c94c"],
+	"goblin": ["goblin", "8fa35a", "5a6b32", "c9d79a", "e0704a"],
 }
 
 var species := "blob"
@@ -54,6 +64,7 @@ var walk_max := 400.0
 var facing := 1  ## 1 right, -1 left
 var walking := false
 var animate := true
+var clicker := true  ## false: a click only emits clicked (pet town walkers), no counter
 var _state_left := 1.5
 var _frame_t := 0.0
 var _frame := 0
@@ -105,7 +116,11 @@ func pet() -> void:
 
 func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		pet()
+		if clicker:
+			pet()
+		else:
+			_hearts.append([0.0, _rng.randf_range(-8.0, 8.0)])
+			clicked.emit()
 		accept_event()
 
 
@@ -179,7 +194,7 @@ func _draw() -> void:
 	for h in _hearts:
 		var a: float = 1.0 - h[0]
 		_heart(Vector2(size.x * 0.5 + h[1], origin.y - 6.0 - h[0] * 26.0), Color(Color("f2557a"), a))
-	if count > 0:
+	if count > 0 and clicker:
 		_heart(Vector2(8, 8), Color("f2557a"))
 		var font := get_theme_default_font()
 		draw_string(font, Vector2(20, 14), str(count), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.85))

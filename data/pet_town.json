@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "note": "Pet town idle layer. EVERYTHING here is a first-pass estimate and easy to change: roster, currencies, rates, costs. Bonuses are PROPOSED (not approved yet) and are not wired into gameplay; Pets code reads them through PetTown.bonus().",
+ "purse_cap": 50,
+ "offline_cap_hours": 8,
+ "bank_scope": "town",
+ "starter_pets": ["crow"],
+ "currencies": {
+  "shinies": {"name": "Shinies", "color": "#f2c94c"},
+  "silk": {"name": "Silk", "color": "#e6e1f5"},
+  "bolts": {"name": "Bolts", "color": "#9fb4c8"},
+  "junk": {"name": "Junk", "color": "#8fa35a"},
+  "notes": {"name": "Notes", "color": "#f28a3a"},
+  "scales": {"name": "Scales", "color": "#7cc46a"},
+  "bones": {"name": "Bones", "color": "#ead2b0"},
+  "yarn": {"name": "Yarn", "color": "#f28aa0"}
+ },
+ "pets": [
+  {"id": "crow", "name": "Crow", "sprite": "crow", "currency": "shinies", "earn_per_min": 1.0, "adopt_cost": {}, "food": 1, "bonus_key": "free_offcut", "bonus_label": "Brings you a shiny free offcut each job", "desc": "Collects anything that sparkles. Including your glass."},
+  {"id": "spider", "name": "Spider", "sprite": "spider", "currency": "silk", "earn_per_min": 0.8, "adopt_cost": {"shinies": 40}, "food": 1, "bonus_key": "silk_chain", "bonus_label": "Unlocks a silk chain hanging finish", "desc": "Spins the finest hanging chain in town."},
+  {"id": "bench_bot", "name": "Bench Bot", "sprite": "robot", "currency": "bolts", "earn_per_min": 0.8, "adopt_cost": {"shinies": 50}, "food": 1, "bonus_key": "aim_assist", "bonus_label": "Aim assist: straight scores pull gently toward the line", "desc": "Runs on solder fumes and optimism."},
+  {"id": "songbird", "name": "Songbird", "sprite": "songbird", "currency": "notes", "earn_per_min": 1.0, "adopt_cost": {"shinies": 30}, "food": 1, "bonus_key": "band_drift", "bonus_label": "Calm hands: pressure drifts slower while it sings", "desc": "Sings while you score. Steady hands follow."},
+  {"id": "gecko", "name": "Gecko", "sprite": "bench_gecko", "currency": "scales", "earn_per_min": 0.8, "adopt_cost": {"notes": 40}, "food": 1, "bonus_key": "foil_center", "bonus_label": "Sticky feet: holds foil centered as you wrap", "desc": "Sticks to everything. Mostly the foil."},
+  {"id": "shop_dog", "name": "Shop Dog", "sprite": "studio_dog", "currency": "bones", "earn_per_min": 1.0, "adopt_cost": {"notes": 30, "shinies": 20}, "food": 2, "bonus_key": "store_discount", "bonus_label": "Charms the clerk: 10% off glass", "desc": "Every glass store clerk's favorite customer."},
+  {"id": "cat", "name": "Cat", "sprite": "shop_cat", "currency": "yarn", "earn_per_min": 0.8, "adopt_cost": {"bones": 40}, "food": 1, "bonus_key": "golden_hour", "bonus_label": "Sleeps in the best light: golden-hour gallery renders", "desc": "Always finds the sunniest pane."},
+  {"id": "goblin", "name": "Goblin", "sprite": "goblin", "currency": "junk", "earn_per_min": 1.2, "adopt_cost": {"bolts": 20}, "food": 2, "bonus_key": "", "bonus_label": "No bonus. Eats double food and chews the odd offcut", "desc": "Nobody knows why you keep him. He knows."}
+ ],
+ "buildings": [
+  {"id": "adoption", "name": "Adoption Center", "kind": "adoption", "cost": {"shinies": 20}, "desc": "Lets you adopt new pets."},
+  {"id": "bank", "name": "Bank", "kind": "bank", "cost": {"shinies": 50}, "cap": 1000, "interest_per_day": 0.2, "desc": "Every purse holds 1,000 instead of 50, and savings earn 20% a day."},
+  {"id": "vault", "name": "Vault", "kind": "bank", "requires": "bank", "cost": {"shinies": 600, "bolts": 300}, "cap": 10000, "interest_per_day": 0.2, "desc": "Every purse holds 10,000. Keeps the interest worth having."},
+  {"id": "house", "name": "Pet house", "kind": "house", "per_pet": true, "cost_own": 30, "earn_mult": 1.5, "desc": "Your pet earns 50% faster and sleeps here."},
+  {"id": "feed_shop", "name": "Feed Shop", "kind": "soon", "cost": {"shinies": 40}, "desc": "Buy food with pet currency, or set up auto-feed. Coming later."},
+  {"id": "sticker_stand", "name": "Sticker Stand", "kind": "soon", "cost": {"junk": 40}, "desc": "Street stickers for your tools. Coming later."},
+  {"id": "museum", "name": "Museum", "kind": "soon", "cost": {"yarn": 50}, "desc": "Shows your finished panels and earns a little per panel. Coming later."},
+  {"id": "market", "name": "Market", "kind": "soon", "cost": {"bones": 50}, "desc": "Swap one currency for another, at a loss. Coming later."}
+ ],
+ "job_payout": {"S+": 25, "S": 20, "A": 15, "B": 10, "C": 6, "D": 3, "F": 1}
+}
