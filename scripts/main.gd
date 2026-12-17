@@ -2267,7 +2267,12 @@ func _dialog(mode: FileDialog.FileMode, filter := "") -> FileDialog:
 	d.file_mode = mode
 	d.access = FileDialog.ACCESS_FILESYSTEM
 	d.filters = PackedStringArray([filter if filter != "" else "*.%s ; Glass Bench project" % ProjectData.EXTENSION])
-	d.use_native_dialog = true
+	# Godot's own dialog, not the OS one: Insert photo (and likely PDF export) did nothing on
+	# Windows with the native dialog, while this one is covered by tests on every platform.
+	d.use_native_dialog = false
+	var start := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES if "png" in filter else OS.SYSTEM_DIR_DOCUMENTS)
+	if start != "" and DirAccess.dir_exists_absolute(start):
+		d.current_dir = start
 	d.canceled.connect(d.queue_free)
 	add_child(d)
 	d.popup_centered_ratio(0.6)

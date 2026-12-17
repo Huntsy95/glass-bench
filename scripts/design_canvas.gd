@@ -2975,7 +2975,7 @@ func attach_photo(file: String) -> bool:
 	_push_undo()
 	photo = p
 	photo_sync()
-	status_changed.emit("Photo inserted at 45%% opacity. Use Move photo or Calibrate in the Photo trace card.")
+	status_changed.emit("Photo inserted at 45% opacity. Use Move photo or Calibrate in the Photo trace card.")
 	return true
 
 
