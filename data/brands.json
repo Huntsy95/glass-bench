@@ -1,7 +1,20 @@
 {
  "format": 1,
  "rule": "Known brand words get their first letter swapped for B (Walmart -> Balmart). Vowel starts get a B prefix (Oceanside -> Boceanside). Words already starting with B, or whose swap would give an unpronounceable cluster, are hand-tuned in overrides.",
- "brands": ["Delphi", "Oceanside", "Kokomo", "Wissmach", "Spectrum", "Youghiogheny", "Bullseye", "Walmart", "Starbucks"],
+ "brands": [
+  "Delphi",
+  "Oceanside",
+  "Kokomo",
+  "Wissmach",
+  "Spectrum",
+  "Youghiogheny",
+  "Delta",
+  "Tiffany",
+  "Uro",
+  "Bullseye",
+  "Walmart",
+  "Starbucks"
+ ],
  "overrides": {
   "Delphi Glass": "Belphi Blass",
   "Spectrum": "Bectrum",

@@ -17,7 +17,8 @@ func ids(a: Array) -> Array:
 
 
 func _init() -> void:
-	var lib := GlassLibrary.load_all()
+	# Counts below are pinned to the original 32-sheet seed (later sheets are appended).
+	var lib := GlassLibrary.load_all().slice(0, 32)
 	var F := GlassLibrary
 	# --- pure filter logic ---
 	check(F.filtered(lib, F.empty_filter()).size() == lib.size(), "empty filter keeps all")
@@ -79,7 +80,7 @@ func _init() -> void:
 		check(ResourceLoader.exists(F.icon_path("opa", o)), "opacity icon " + o)
 	check(ResourceLoader.exists("res://assets/icons/col_palette.svg") and ResourceLoader.exists("res://assets/icons/filter_clear.svg"), "palette + clear icons")
 	var unknown := []
-	for g in lib:
+	for g in GlassLibrary.load_all():
 		for t in F.textures_of(g):
 			if not F.TEXTURES.has(t):
 				unknown.append(t)
@@ -111,7 +112,7 @@ func _init() -> void:
 	p.setup(canvas, lib)
 	await process_frame
 	check(p.count_label.text == "%d of %d" % [lib.size(), lib.size()], "count shows all: " + p.count_label.text)
-	check(p._tex_btns.size() == F.TEXTURES.size() and p._opa_btns.size() == 3, "one icon toggle per texture and opacity")
+	check(p._tex_btns.size() == F.TEXTURES.filter(func(t): return lib.any(func(g): return F.textures_of(g).has(t))).size() and p._opa_btns.size() == 3, "one icon toggle per texture and opacity")
 	check(p._tex_btns.values().all(func(b: Button) -> bool: return b.icon != null and b.tooltip_text != ""), "texture toggles have icons and tooltips")
 	check(p.clear_btn.disabled, "clear disabled with no filters")
 	(p._tex_btns["streaky"] as Button).button_pressed = true

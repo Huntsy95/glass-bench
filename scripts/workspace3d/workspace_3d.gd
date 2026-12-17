@@ -450,7 +450,7 @@ func _glass_piece(pd: Dictionary) -> MeshInstance3D:
 	var col := Color.from_string(str(g.get("color", "#888888")), Color.GRAY)
 	var typ := str(g.get("type", ""))
 	var tex := str(g.get("texture", "smooth"))
-	var streak := 1.0 if typ in ["streaky", "wispy"] or tex in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip"] else 0.0
+	var streak := 1.0 if typ in ["streaky", "wispy"] or tex in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip", "mottle"] else 0.0
 	var op := str(g.get("opacity", "opaque"))
 	var grain := deg_to_rad(float(pd.grain))
 	var gmat := _mat("glass.gdshader", {"tint": col, "alpha": glass_alpha(op), "streak": streak, "grain": grain})

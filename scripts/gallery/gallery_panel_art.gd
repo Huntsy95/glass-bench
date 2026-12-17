@@ -150,7 +150,7 @@ static func texture_marks(poly: PackedVector2Array, info: Dictionary, grain_deg:
 	var typ := str(info.get("type", ""))
 	if tex == "seedy":
 		out.dots = _dots(poly, seed_i)
-	elif tex in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip"]:
+	elif tex in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip", "mottle"]:
 		out.lines = _lines(poly, grain_deg, 0.3, 0.05)
 	elif typ in ["streaky", "wispy"]:
 		out.lines = _lines(poly, grain_deg, 0.45 if typ == "streaky" else 0.7, 0.0)

@@ -22,7 +22,7 @@ func _init() -> void:
 	check(Geometry2D.is_point_in_polygon(GlassAssign.interior_point(U), U), "interior_point of U is inside")
 
 	var lib := GlassLibrary.load_all()
-	check(lib.size() == 32, "library has 32 sheets")
+	check(lib.size() == 55, "library has 55 sheets")
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	for i in 5:

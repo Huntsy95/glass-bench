@@ -22,7 +22,7 @@ static func load_all(path: String = PATH) -> Array[Dictionary]:
 # --- Picker filters -----------------------------------------------------------------------
 ## Texture "looks" a sheet can have. Most come from the `texture` field; streaky and wispy are
 ## glass types whose look is the color run, so they count as textures for filtering too.
-const TEXTURES := ["smooth", "ripple", "flemish", "muffle", "granite", "krinkle", "glue chip", "seedy", "streaky", "wispy"]
+const TEXTURES := ["smooth", "ripple", "flemish", "muffle", "granite", "krinkle", "glue chip", "seedy", "satin", "mottle", "streaky", "wispy"]
 const TYPE_TEXTURES := ["streaky", "wispy"]
 const TEXTURE_TIPS := {
 	"smooth": "Smooth: flat, even surface",
@@ -33,6 +33,8 @@ const TEXTURE_TIPS := {
 	"krinkle": "Krinkle: crinkled zigzag ridges",
 	"glue chip": "Glue chip: frosty fern pattern",
 	"seedy": "Seedy: trapped air bubbles",
+	"satin": "Satin: frosted, soft and diffused",
+	"mottle": "Mottle: marbled clouds of color",
 	"streaky": "Streaky: bold streaks of color",
 	"wispy": "Wispy: soft wisps of white",
 }
