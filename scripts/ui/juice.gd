@@ -198,7 +198,10 @@ func _process(_dt: float) -> void:
 		if is_instance_valid(b) and (b as Button).button_pressed:
 			cur = b
 	_ensure_pill(btns[0] as Button)
-	if cur == null or not cur.is_visible_in_tree():
+	# The pill is top-level with a z_index, so it would draw over full-window views like the
+	# Gallery: hide it while one is open.
+	var covered: bool = "gallery" in host and is_instance_valid(host.get("gallery"))
+	if cur == null or not cur.is_visible_in_tree() or covered:
 		pill.visible = false
 		return
 	pill.visible = true

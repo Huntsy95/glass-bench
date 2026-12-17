@@ -2643,6 +2643,21 @@ func _write(path: String) -> void:
 const STEP_TITLES := ["Design", "Glass", "Print pattern", "Layout", "Cut", "Grind", "Foil", "Solder", "Finish"]
 
 
+## The mode button keeps one width (the wider of Designer / Artisan) so the header never shifts.
+func _fix_mode_button_width() -> void:
+	var keep_t := mode_pill.text
+	var keep_i := mode_pill.icon
+	var w := 0.0
+	mode_pill.custom_minimum_size.x = 0.0
+	for m_id in ["designer", "artisan"]:
+		mode_pill.text = "Designer" if m_id == "designer" else "Artisan"
+		mode_pill.icon = Ribbon.icon(m_id)
+		w = maxf(w, mode_pill.get_minimum_size().x)
+	mode_pill.text = keep_t
+	mode_pill.icon = keep_i
+	mode_pill.custom_minimum_size.x = maxf(74.0, ceilf(w))
+
+
 func show_step(i: int) -> void:
 	i = clampi(i, 0, STEPS.size() - 1)
 	if i >= STEP_CUT and i != STEP_FINISH and mode != "artisan":
@@ -2727,6 +2742,7 @@ func set_mode(m: String, persist := true) -> void:
 		mode_pill.add_theme_constant_override("icon_max_width", 16)
 		mode_pill.tooltip_text = ("Artisan mode: lay out, cut, grind, foil and solder at the bench. Click for Designer."
 			if art else "Designer mode: design, glass, pattern and a buying layout. Click for Artisan.")
+		_fix_mode_button_width()
 	if ribbon and ribbon.has_method("set_mode"):
 		ribbon.set_mode(mode)
 	if settings_panel and settings_panel.visible and settings_panel.has_method("refresh"):

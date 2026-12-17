@@ -119,10 +119,19 @@ func _init() -> void:
 	check(mg.glass_pieces.size() == m.canvas.pieces.size() and mg.glass_pieces.size() >= 2, "gallery reads the main canvas pieces")
 	check(m.open_gallery() == mg, "second open reuses the view")
 	check(mg.size.x >= 1400.0, "gallery fills the window")
+	await process_frame
+	check(not (is_instance_valid(Juice.instance.pill) and Juice.instance.pill.visible), "the step tab marker hides while the gallery is open")
 	var found := false
 	for n in m.find_children("HeaderGallery", "Button", true, false):
 		found = true
 	check(found, "header gallery button exists")
+	m.set_mode("designer")
+	await process_frame
+	var mw: float = m.mode_pill.size.x
+	m.set_mode("artisan")
+	await process_frame
+	check(absf(m.mode_pill.size.x - mw) < 0.5, "Designer and Artisan mode buttons are the same width (%s vs %s)" % [mw, m.mode_pill.size.x])
+	m.set_mode("designer")
 	mg.close()
 	await process_frame
 	check(m.gallery == null and not m.overlay_active, "close releases the keyboard")
