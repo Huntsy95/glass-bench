@@ -1114,7 +1114,8 @@ func _side_panel() -> Control:
 	if "ttr_radius" in canvas:
 		opt_rows["circle_ttr"] = _opt_row([["Radius (in)", canvas.ttr_radius, 0.0625, 48, 0.0625, func(x: float) -> void: canvas.ttr_radius = x]])
 	if "polygon_sides" in canvas:
-		opt_rows["polygon"] = _opt_row([["Sides", canvas.polygon_sides, 3, 64, 1, func(x: float) -> void: canvas.polygon_sides = int(x)]])
+		opt_rows["polygon"] = _opt_row([["Sides", canvas.polygon_sides, 3, 64, 1, func(x: float) -> void: canvas.polygon_sides = int(x)],
+			["Star depth (%)", roundi(canvas.star_inner * 100.0), 10, 95, 5, func(x: float) -> void: canvas.set_star_inner(x / 100.0)]])
 	for k in opt_rows:
 		opt_box.add_child(opt_rows[k])
 	opt_box.visible = false
@@ -1495,6 +1496,12 @@ func _on_tool_changed(t: String) -> void:
 	opt_box.visible = step == 0 and opt_rows.has(t)
 	for k in opt_rows:
 		opt_rows[k].visible = k == t
+	if opt_rows.has("polygon"):  # star depth only for stars; Sides reads Points for them
+		var pr: Control = opt_rows["polygon"]
+		var star: bool = canvas.get("polygon_star") == true
+		(pr.get_child(0) as Label).text = "Points" if star else "Sides"
+		pr.get_child(2).visible = star
+		pr.get_child(3).visible = star
 	if step == 0 and (opt_rows.has(t) or t in ["photo_move", "photo_cal"]):
 		reveal_props_dock()
 	else:
@@ -1981,7 +1988,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_K: _pick_tool("scale")
 			KEY_F: _pick_tool("fillet")
 			KEY_S: _pick_tool("spline")
-			KEY_N: _pick_tool("polygon")
+			KEY_N: _pick_tool(ribbon.face_of("polygon") if ribbon else "polygon")  # the style the button shows
 			KEY_G:
 				if k.shift_pressed:
 					_set_grid("off")

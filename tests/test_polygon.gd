@@ -20,6 +20,7 @@ func _init() -> void:
 	_test_canvas_clicks()
 	_test_typed()
 	_test_edge_tool()
+	_test_variants()
 	_test_pieces_undo_save()
 	await _test_command_line()
 	print("FAILED: %d" % failures if failures else "All tests passed.")
@@ -186,6 +187,45 @@ func _test_edge_tool() -> void:
 	check(c.polygon_preview().size() == 4, "edge preview")
 	c.click_at(Vector2(3, 1), false, true)
 	check(c.project.shapes.size() == 4 and _near(_verts(c), Vector2(3, 3)) and _near(_verts(c), Vector2(1, 3)), "edge square")
+	c.free()
+
+
+## Ribbon variants: circumscribed, by edge (stays in edge mode), star.
+func _test_variants() -> void:
+	var c := _canvas()
+	c.set_tool("polygon_c")
+	check(c.tool == "polygon" and not c.polygon_inscribed and c.polygon_variant() == "polygon_c", "polygon_c variant is the polygon tool, circumscribed")
+	c.set_tool("polygon_e")
+	check(c.polygon_stage() == "edge" and c.polygon_variant() == "polygon_e", "edge variant starts at the edge prompt")
+	c.polygon_sides = 4
+	c.click_at(Vector2(1, 1), false, true)
+	c.click_at(Vector2(3, 1), false, true)
+	check(c.project.shapes.size() == 4 and c.polygon_stage() == "edge", "edge variant: square drawn, still in edge mode")
+	check(not c.has_pending_input(), "Esc at the edge prompt puts the tool down")
+	c.project.shapes.clear()
+	c.set_tool("polygon_star")
+	c.polygon_sides = 5
+	c.set_star_inner(0.4)
+	c.click_at(Vector2(4, 4), false, true)
+	check(c.polygon_stage() == "radius", "star skips the inscribed/circumscribed question")
+	c.hover_at(Vector2(4, 7))
+	check(c.polygon_preview().size() == 10, "star preview has 10 corners")
+	c.click_at(Vector2(4, 7), false, true)
+	var v := _verts(c)
+	check(c.project.shapes.size() == 10 and _near(v, Vector2(4, 7)), "a 5-point star, tip under the cursor")
+	var inner := 0
+	for q in v:
+		if absf(Vector2(q).distance_to(Vector2(4, 4)) - 1.2) < 1e-3:
+			inner += 1
+	check(inner == 5, "valleys at 40% of the radius (%d)" % inner)
+	c.project.shapes.clear()
+	c.set_tool("polygon_star")
+	c.click_at(Vector2(4, 4), false, true)
+	_type(c, "2")
+	check(c.project.shapes.size() == 10 and _near(_verts(c), Vector2(4, 6)), "typed star radius: first tip straight up")
+	c.set_tool("polygon")
+	check(c.polygon_inscribed and not c.polygon_star and c.polygon_variant() == "polygon", "plain polygon is inscribed again")
+	check(Poly.star_points(Vector2.ZERO, 1.0, 0.5, 6, 0.0).size() == 12, "star_points: 2n corners")
 	c.free()
 
 

@@ -55,6 +55,18 @@ static func edge_points(a: Vector2, b: Vector2, n: int) -> PackedVector2Array:
 	return out
 
 
+## A star with n points: tips on radius r, valleys on r * inner, first tip at angle rot.
+static func star_points(c: Vector2, r: float, inner: float, n: int, rot: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	n = clamp_sides(n)
+	if r <= 0.0:
+		return out
+	for k in n * 2:
+		var rr := r if k % 2 == 0 else r * clampf(inner, 0.05, 0.99)
+		out.append(c + Vector2.from_angle(rot + PI * k / n) * rr)
+	return out
+
+
 ## Closed outline as line shapes (one per side).
 static func to_lines(pts: PackedVector2Array) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []

@@ -107,7 +107,7 @@ func _run() -> void:
 	var draw_default: Array = Ribbon.default_order()["home"]["items"]["draw"]
 	var groups_default: Array = Ribbon.default_order()["home"]["groups"]
 	check(r.item_order("draw") == draw_default, "starts in the default order: %s" % [r.item_order("draw")])
-	check(draw_default.size() == 6, "draw has 6 buttons")
+	check(draw_default.size() == 7, "draw has 7 buttons (Polygon has its own)")
 
 	# ---- a click (moves less than the threshold) still picks the tool ----
 	c.set_tool("select")
@@ -135,7 +135,7 @@ func _run() -> void:
 	_button(_center(arc), false)
 	for i in 12:
 		await process_frame
-	var want := ["line", "arc", "select", "circle", "box", "spline"]
+	var want := ["line", "arc", "select", "circle", "box", "polygon", "spline"]
 	check(r.item_order("draw") == want, "Pointer dropped in slot 3: %s" % [r.item_order("draw")])
 	check(c.tool == "line", "the drop does not activate the dragged tool (tool %s)" % c.tool)
 	check(not r.drop_marker.visible and not r.drag_preview.visible and sel.modulate.a == 1.0, "marker and ghost cleared")
@@ -203,8 +203,8 @@ func _run() -> void:
 	await _reload()
 	r = m.ribbon
 	var d2: Array = r.item_order("draw")
-	check(d2 == ["box", "select", "arc", "line", "circle", "spline"], "saved order without Arc / Spline: they appear in their default slots %s" % [d2])
-	check(not d2.has("zzz") and d2.size() == 6, "unknown id ignored")
+	check(d2 == ["box", "select", "arc", "line", "circle", "polygon", "spline"], "saved order without Arc / Spline: they appear in their default slots %s" % [d2])
+	check(not d2.has("zzz") and d2.size() == 7, "unknown id ignored")
 	var g2: Array = r.group_order("home")
 	check(g2[0] == "view" and g2.find("view") < g2.find("draw") and g2.size() == groups_default.size(), "groups merge too: %s" % [g2])
 	r.reset_order()

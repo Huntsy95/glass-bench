@@ -114,6 +114,11 @@ var path_align := true  ## path array tool: turn copies with the path tangent
 var ttr_radius := 0.5  ## circle_ttr tool radius (inches)
 var polygon_sides := 6  ## polygon tool: number of sides (3-64), remembered
 var polygon_inscribed := true  ## polygon tool: vertices on the circle (false = edge midpoints on it)
+var polygon_star := false  ## polygon tool draws a star: points alternate between the radius and star_inner of it
+var polygon_edge := false  ## polygon tool stays in "by edge" after each polygon
+var star_inner := 0.5  ## star: inner radius as a fraction of the outer one (0.1-0.95)
+## Ribbon variants that are the polygon tool in a given style.
+const POLYGON_VARIANTS := ["polygon", "polygon_c", "polygon_e", "polygon_star"]
 var _poly_stage := "sides"  ## polygon tool step: sides, center, mode, radius, edge
 var _ttr: Array = []  ## circle_ttr picks: {i = shape index, at = click point}
 var pieces: Array = []
@@ -778,6 +783,9 @@ func set_tool(t: String) -> void:
 	var want_extend := t == "extend"
 	if want_extend:
 		t = "trim"
+	var poly_variant := t if t in POLYGON_VARIANTS else ""
+	if poly_variant != "":
+		t = "polygon"
 	tool = t
 	_measure = {}
 	_mline.clear()
@@ -798,6 +806,15 @@ func set_tool(t: String) -> void:
 	elif t != "select" and t not in SELECTION_TOOLS:
 		selection.clear()
 	extend_mode = want_extend and tool == "trim"
+	if poly_variant != "":  # a ribbon variant picks the polygon style up front
+		polygon_star = poly_variant == "polygon_star"
+		polygon_edge = poly_variant == "polygon_e"
+		if poly_variant in ["polygon", "polygon_c"]:
+			polygon_inscribed = poly_variant == "polygon"
+		if polygon_edge:
+			_poly_stage = "edge"
+		elif polygon_star:
+			_poly_stage = "center"
 	_apply_cursor()
 	tool_changed.emit(tool)
 	status_changed.emit(msg if msg != "" else _tool_hint())
@@ -946,7 +963,7 @@ func has_pending_input() -> bool:
 		return true
 	if _mod_shape >= 0 or _line_ang != null or not _photo_cal.is_empty() or not _photo_drag.is_empty():
 		return true
-	return tool == "polygon" and _poly_stage in ["mode", "radius", "edge"]
+	return tool == "polygon" and (_poly_stage in ["mode", "radius"] or (_poly_stage == "edge" and not polygon_edge))
 
 
 ## Esc: mid-shape it drops only that shape and keeps the tool; with nothing in progress
@@ -963,7 +980,7 @@ func cancel() -> void:
 		_photo_drag = {}
 		_press = {}
 		if tool == "polygon" and _poly_stage in ["mode", "radius", "edge"]:
-			_poly_stage = "center"
+			_poly_stage = "edge" if polygon_edge else "center"
 		status_changed.emit(_tool_hint())
 		queue_redraw()
 		return
@@ -1203,13 +1220,13 @@ func _poly_click(p: Vector2) -> void:
 	match _poly_stage:
 		"sides", "center":
 			_clicks = [p]
-			_poly_stage = "mode"
+			_poly_stage = "radius" if polygon_star else "mode"
 		"mode", "radius":
 			if _clicks.is_empty():
 				_clicks = [p]
 				_poly_stage = "mode"
 				return
-			_poly_finish(Poly.from_cursor(_clicks[0], p, polygon_sides, polygon_inscribed))
+			_poly_finish(_poly_pts(_clicks[0], p))
 		"edge":
 			_clicks.append(p)
 			if _clicks.size() == 2:
@@ -1220,7 +1237,7 @@ func _poly_click(p: Vector2) -> void:
 func _poly_finish(pts: PackedVector2Array) -> bool:
 	var lines := Poly.to_lines(pts)
 	_clicks.clear()
-	_poly_stage = "center"
+	_poly_stage = "edge" if polygon_edge else "center"
 	if lines.is_empty():
 		status_changed.emit("Polygon: the radius is zero.")
 		return false
@@ -1234,7 +1251,29 @@ func polygon_preview() -> PackedVector2Array:
 		return PackedVector2Array()
 	if _poly_stage == "edge":
 		return Poly.edge_points(_clicks[0], _hover, polygon_sides) if _clicks.size() == 1 else PackedVector2Array()
-	return Poly.from_cursor(_clicks[0], _hover, polygon_sides, polygon_inscribed)
+	return _poly_pts(_clicks[0], _hover)
+
+
+## Outline for center c with the cursor at p: a star or a regular polygon.
+func _poly_pts(c: Vector2, p: Vector2) -> PackedVector2Array:
+	if polygon_star:
+		return Poly.star_points(c, c.distance_to(p), star_inner, polygon_sides, (p - c).angle())
+	return Poly.from_cursor(c, p, polygon_sides, polygon_inscribed)
+
+
+## The ribbon variant matching the current polygon style.
+func polygon_variant() -> String:
+	if polygon_star:
+		return "polygon_star"
+	if polygon_edge:
+		return "polygon_e"
+	return "polygon" if polygon_inscribed else "polygon_c"
+
+
+func set_star_inner(v: float) -> void:
+	star_inner = clampf(v, 0.1, 0.95)
+	option_changed.emit("star_inner", star_inner)
+	queue_redraw()
 
 
 func polygon_stage() -> String:
@@ -1263,12 +1302,14 @@ func polygon_option(text: String) -> bool:
 		if _poly_stage == "edge":
 			return false
 		polygon_inscribed = w.begins_with("i")
+		polygon_star = false
 		option_changed.emit("polygon_inscribed", 1.0 if polygon_inscribed else 0.0)
 		if _poly_stage == "mode":
 			_poly_stage = "radius"
 	elif "edge".begins_with(w) and _poly_stage in ["sides", "center"]:
 		_clicks.clear()
 		_poly_stage = "edge"
+		polygon_star = false
 	else:
 		return false
 	_buf = ""
@@ -1293,6 +1334,10 @@ func _poly_accept() -> bool:
 
 func _poly_hint() -> String:
 	var mode := "Inscribed" if polygon_inscribed else "Circumscribed"
+	if polygon_star and _poly_stage in ["sides", "center"]:
+		return "Star (%d points): click the center. Type a number to change the points." % polygon_sides
+	if polygon_star:
+		return "Star: click the outer radius (sets the rotation too) or type it. Inner depth %d%% in tool options." % roundi(star_inner * 100.0)
 	match _poly_stage:
 		"sides":
 			return "Polygon: type the number of sides <%d> and press Enter (3-64), or click the center." % polygon_sides
@@ -2565,7 +2610,7 @@ func commit_input() -> bool:
 		return true
 	if plain != null and tool == "polygon" and _poly_stage in ["mode", "radius"] and not _clicks.is_empty():
 		_buf = ""
-		var ok := float(plain) > 0.0 and _poly_finish(Poly.points(_clicks[0], float(plain), polygon_sides, Poly.typed_rot(polygon_sides, polygon_inscribed), polygon_inscribed))
+		var ok := float(plain) > 0.0 and _poly_finish(Poly.star_points(_clicks[0], float(plain), star_inner, polygon_sides, PI / 2.0) if polygon_star else Poly.points(_clicks[0], float(plain), polygon_sides, Poly.typed_rot(polygon_sides, polygon_inscribed), polygon_inscribed))
 		status_changed.emit(_tool_hint())
 		queue_redraw()
 		return ok

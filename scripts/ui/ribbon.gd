@@ -49,7 +49,12 @@ const TABS := [
 				{"id": "box", "name": "Rectangle: corner to corner", "key": "B", "icon": "box", "glyph": "▭"},
 				{"id": "box_center", "name": "Rectangle: from center", "icon": "box_center", "glyph": "▣"},
 				{"id": "box_3p", "name": "Rectangle: rotated (edge, then height)", "icon": "box_3pt", "glyph": "◇"},
-				{"id": "polygon", "name": "Polygon: sides, center, radius (inscribed or circumscribed)", "key": "N", "icon": "polygon", "glyph": "⬡"},
+			]},
+			{"id": "polygon", "name": "Polygon", "kind": "tool", "glyph": "⬡", "variants": [
+				{"id": "polygon", "name": "Polygon: inscribed (corners on the circle)", "key": "N", "icon": "polygon", "glyph": "⬡"},
+				{"id": "polygon_c", "name": "Polygon: circumscribed (sides touch the circle)", "icon": "polygon_c", "glyph": "⬢"},
+				{"id": "polygon_e", "name": "Polygon: by edge (click two corners)", "icon": "polygon_edge", "glyph": "⬠"},
+				{"id": "polygon_star", "name": "Star: points, center, radius", "icon": "polygon_star", "glyph": "★"},
 			]},
 			{"id": "spline", "name": "Spline", "kind": "tool", "glyph": "~", "variants": [
 				{"id": "spline", "name": "Spline: fit points", "key": "S", "icon": "spline", "glyph": "~"},
@@ -663,6 +668,8 @@ func _show_variant(gid: String) -> void:
 func show_tool(t: String) -> void:
 	if t == "trim" and canvas and canvas.get("extend_mode"):
 		t = "extend"
+	if t == "polygon" and canvas and canvas.has_method("polygon_variant"):
+		t = canvas.polygon_variant()
 	if variant_group.has(t):
 		_remember_variant(variant_group[t], t)
 
