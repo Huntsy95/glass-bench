@@ -2,7 +2,8 @@ class_name GlassStock
 extends RefCounted
 ## Inventory glass that remembers its shape. A stock item is a Dictionary:
 ## {id, glass_id, outline: PackedVector2Array, holes: Array[PackedVector2Array],
-##  factory_edges: Array of [Vector2, Vector2], origin: "new"|"offcut", created_day}.
+##  factory_edges: Array of [Vector2, Vector2], origin: "new"|"offcut", created_day,
+##  cracks (optional): Array[PackedVector2Array] stock-blowout cracks drawn on it}.
 ## Sheet frame: inches, Y down, grain along +X, bbox min of the outline at (0,0).
 ## Offcuts are re-normalized to that frame, so a piece's world coords are relative to the item.
 
@@ -10,6 +11,8 @@ const MIN_AREA := 4.0      ## sq in; smaller offcuts are discarded
 const MIN_WIDTH := 0.75    ## in; thinner offcuts are discarded
 const FACTORY_TOL := 0.07  ## in; piece edge this close to a factory edge counts as against it
 const EPS := 1e-4
+## Width of glass lost along a stock-blowout crack (in). TUNING: cut.stock_crack_width
+const CRACK_DEAD := 0.06
 
 
 static func _new_id() -> String:
@@ -131,6 +134,7 @@ static func cut(stock: Dictionary, piece_polys_world: Array, kerf := 0.0, day :=
 					next.append(x)
 		parts = next
 	var out: Array = []
+	var shifts: Array = []  ## per remaining item: how far cut() moved it (parent frame - item frame)
 	var discarded := 0.0
 	for o in parts:
 		var hs: Array = []
@@ -144,7 +148,8 @@ static func cut(stock: Dictionary, piece_polys_world: Array, kerf := 0.0, day :=
 				discarded -= area_of(h)
 		else:
 			out.append(it)
-	return {"remaining": out, "discarded": discarded}
+			shifts.append(SheetLayout.bounds_of(o).position)
+	return {"remaining": out, "discarded": discarded, "shifts": shifts}
 
 
 static func _make_offcut(parent: Dictionary, outline: PackedVector2Array, holes: Array, day: int) -> Dictionary:
@@ -165,6 +170,68 @@ static func _make_offcut(parent: Dictionary, outline: PackedVector2Array, holes:
 	return {"id": _new_id(), "glass_id": parent.glass_id, "outline": shift.call(outline), "holes": hs,
 		"factory_edges": _surviving_edges(parent.factory_edges, outline, lo),
 		"origin": "offcut", "created_day": parent.created_day if day < 0 else day}
+
+
+## --- Stock blowouts ---------------------------------------------------------------------------
+## A blowout that ran into the stock around a piece rather than into the piece. Cracks run on to
+## an edge, so the crack (stock frame) is extended from its end along its last direction to the
+## outline, widened to `width`, and cut out: the item splits (or loses a notch) along it.
+## Parts too small or thin to keep are dropped. Returns {remaining: Array of items, lost: sq in,
+## crack: the extended polyline}. Each part keeps the stretch of crack on it in "cracks".
+static func crack_stock(stock: Dictionary, crack: PackedVector2Array, width := CRACK_DEAD, day := -1) -> Dictionary:
+	if crack.size() < 2:
+		return {"remaining": [stock], "lost": 0.0, "crack": crack}
+	var line := crack.duplicate()
+	var n := line.size()
+	var dir := (line[n - 1] - line[n - 2]).normalized()
+	var hit := _ray_hit(stock.outline, line[n - 1], dir)
+	if hit != Vector2.INF:
+		line.append(hit + dir * 0.05)
+	var back := (line[0] - line[1]).normalized()
+	line.insert(0, line[0] + back * 0.1)
+	var before := usable_area(stock)
+	var zone: Array = Geometry2D.offset_polyline(line, maxf(width, 0.005) * 0.5, Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND)
+	var res := cut(stock, zone, 0.0, day)
+	var after := 0.0
+	for k in res.remaining.size():
+		var it: Dictionary = res.remaining[k]
+		var shift: Vector2 = res.shifts[k]
+		var orig := PackedVector2Array()
+		for p in it.outline:
+			orig.append(p + shift)
+		var grown := Geometry2D.offset_polygon(orig, width)
+		var clip_to: PackedVector2Array = grown[0] if not grown.is_empty() else orig
+		var on_part: Array = []
+		for c in stock.get("cracks", []):
+			on_part.append_array(Geometry2D.intersect_polyline_with_polygon(c, clip_to))
+		on_part.append_array(Geometry2D.intersect_polyline_with_polygon(line, clip_to))
+		var moved: Array = []
+		for c in on_part:
+			var q := PackedVector2Array()
+			for p in c:
+				q.append(p - shift)
+			if q.size() >= 2:
+				moved.append(q)
+		it["cracks"] = moved
+		after += usable_area(it)
+	return {"remaining": res.remaining, "lost": maxf(0.0, before - after), "crack": line}
+
+
+## First point where the ray from p along dir leaves `poly` (or Vector2.INF).
+static func _ray_hit(poly: PackedVector2Array, p: Vector2, dir: Vector2) -> Vector2:
+	var far := p + dir * 1000.0
+	var best := Vector2.INF
+	var best_d := INF
+	for i in poly.size():
+		var a := poly[i]
+		var b := poly[(i + 1) % poly.size()]
+		var x: Variant = Geometry2D.segment_intersects_segment(p, far, a, b)
+		if x != null:
+			var d := p.distance_to(x)
+			if d > 1e-4 and d < best_d:
+				best = x
+				best_d = d
+	return best
 
 
 ## --- Offcut saving tiers -------------------------------------------------------------------
@@ -323,8 +390,11 @@ static func to_dict(stock: Dictionary) -> Dictionary:
 	var fe: Array = []
 	for f in stock.factory_edges:
 		fe.append([f[0].x, f[0].y, f[1].x, f[1].y])
-	return {"id": stock.id, "glass_id": stock.glass_id, "outline": pts.call(stock.outline), "holes": hs,
+	var out := {"id": stock.id, "glass_id": stock.glass_id, "outline": pts.call(stock.outline), "holes": hs,
 		"factory_edges": fe, "origin": stock.origin, "created_day": stock.created_day}
+	if not stock.get("cracks", []).is_empty():
+		out["cracks"] = stock.cracks.map(func(c: PackedVector2Array) -> Array: return pts.call(c))
+	return out
 
 
 static func from_dict(d: Dictionary) -> Dictionary:
@@ -339,6 +409,12 @@ static func from_dict(d: Dictionary) -> Dictionary:
 	var fe: Array = []
 	for f in d.get("factory_edges", []):
 		fe.append([Vector2(float(f[0]), float(f[1])), Vector2(float(f[2]), float(f[3]))])
-	return {"id": str(d.get("id", _new_id())), "glass_id": str(d.glass_id), "outline": poly.call(d.outline),
+	var it := {"id": str(d.get("id", _new_id())), "glass_id": str(d.glass_id), "outline": poly.call(d.outline),
 		"holes": hs, "factory_edges": fe, "origin": str(d.get("origin", "offcut")),
 		"created_day": int(d.get("created_day", 1))}
+	if d.get("cracks") is Array and not (d.cracks as Array).is_empty():
+		var cs: Array = []
+		for c in d.cracks:
+			cs.append(poly.call(c))
+		it["cracks"] = cs
+	return it

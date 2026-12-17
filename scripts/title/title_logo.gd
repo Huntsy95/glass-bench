@@ -14,6 +14,7 @@ extends Control
 signal settled
 
 const VARIANTS := ["leaded", "workbench", "sun"]
+const DEFAULT := "workbench"  ## the user's pick: the green-grid cutting mat on the bench
 const VARIANT_NAMES := {"leaded": "Leaded light", "workbench": "Workbench", "sun": "Sun window"}
 ## Seconds until each variant's intro has finished (idle motion may continue after).
 const INTRO := {"leaded": 4.4, "workbench": 4.6, "sun": 3.4}
@@ -34,7 +35,7 @@ const ROWS := 16  ## 2 lines x 7 rows + 2 gap rows
 const FALLBACK_PALETTE := [Color(0.97, 0.60, 0.65), Color(0.60, 0.80, 0.97), Color(0.70, 0.93, 0.65),
 	Color(0.99, 0.86, 0.55), Color(0.80, 0.70, 0.96), Color(0.62, 0.92, 0.88)]
 
-var variant := "leaded"
+var variant := DEFAULT
 var t := 0.0  ## seconds since restart
 var animate := true  ## false = static settled frame (reduce motion)
 var frames_drawn := 0
@@ -62,9 +63,9 @@ func _ready() -> void:
 	set_process(true)
 
 
-## Picks a variant ("leaded", "workbench", "sun"); unknown ids fall back to "leaded".
+## Picks a variant ("leaded", "workbench", "sun"); unknown ids fall back to DEFAULT.
 func set_variant(id: String) -> void:
-	variant = id if VARIANTS.has(id) else "leaded"
+	variant = id if VARIANTS.has(id) else DEFAULT
 	restart()
 
 
@@ -353,6 +354,9 @@ func _draw_workbench(area: Rect2) -> void:
 	var word := Rect2(o, Vector2(COLS, ROWS) * cell)
 	# Bench top: wood with grain, then a green cutting mat with a grid.
 	var bench := area.grow(-4)
+	# Soft drop shadow so the bench sits in the room, not on the screen.
+	for k in 4:
+		draw_rect(Rect2(bench.position + Vector2(10 + k * 3, 14 + k * 3), bench.size), Color(0, 0, 0, 0.1))
 	draw_rect(bench, Color("8a5a35"))
 	for i in 14:
 		var y := bench.position.y + bench.size.y * (float(i) + 0.5) / 14.0
@@ -361,6 +365,9 @@ func _draw_workbench(area: Rect2) -> void:
 			var x := bench.position.x + bench.size.x * float(k) / 24.0
 			pts.append(Vector2(x, y + sin(float(k) * 0.7 + float(i) * 1.9) * 3.0))
 		draw_polyline(pts, Color("6f4527"), 2.0)
+	# Front-edge bevel: a lit lip along the top, a dark one along the bottom.
+	draw_line(bench.position + Vector2(4, 5), Vector2(bench.end.x - 4, bench.position.y + 5), Color(1, 0.9, 0.7, 0.25), 3.0)
+	draw_line(Vector2(bench.position.x + 4, bench.end.y - 6), bench.end - Vector2(4, 6), Color(0, 0, 0, 0.25), 5.0)
 	draw_rect(bench, ink, false, 4.0)
 	var mat := word.grow(cell * 1.6)
 	draw_rect(mat, Color("2f6f55"))
@@ -373,7 +380,32 @@ func _draw_workbench(area: Rect2) -> void:
 	while gy < mat.end.y:
 		draw_line(Vector2(mat.position.x, gy), Vector2(mat.end.x, gy), Color(1, 1, 1, 0.12), 1.0)
 		gy += g
+	# Every fourth line is a major (inch) line, like a real self-healing mat.
+	var k4 := 4
+	gx = mat.position.x + g * k4
+	while gx < mat.end.x:
+		draw_line(Vector2(gx, mat.position.y), Vector2(gx, mat.end.y), Color(0.85, 1, 0.85, 0.22), 2.0)
+		gx += g * k4
+	gy = mat.position.y + g * k4
+	while gy < mat.end.y:
+		draw_line(Vector2(mat.position.x, gy), Vector2(mat.end.x, gy), Color(0.85, 1, 0.85, 0.22), 2.0)
+		gy += g * k4
+	# Ruler ticks along the mat's top edge.
+	var tx := mat.position.x
+	var ti := 0
+	while tx < mat.end.x:
+		var tl := cell * (0.55 if ti % 4 == 0 else 0.28)
+		draw_line(Vector2(tx, mat.position.y), Vector2(tx, mat.position.y + tl), Color(0.9, 1, 0.9, 0.5), 1.5)
+		tx += g
+		ti += 1
 	draw_rect(mat, ink, false, 3.0)
+	# Colored window light washing across the bench (from the church behind).
+	var wash := [Color(0.98, 0.55, 0.45, 0.07), Color(0.98, 0.86, 0.45, 0.07), Color(0.5, 0.7, 1.0, 0.07)]
+	for i in wash.size():
+		var x0 := bench.position.x + bench.size.x * (0.08 + i * 0.12)
+		var band := PackedVector2Array([Vector2(x0, bench.position.y), Vector2(x0 + bench.size.x * 0.1, bench.position.y),
+			Vector2(x0 + bench.size.x * 0.32, bench.end.y), Vector2(x0 + bench.size.x * 0.22, bench.end.y)])
+		draw_colored_polygon(band, wash[i])
 	# Clear glass sheet over the mat.
 	var sheet := word.grow(cell * 0.9)
 	draw_rect(sheet, Color(0.82, 0.93, 1.0, 0.22))

@@ -80,27 +80,101 @@ func _init() -> void:
 			printerr("    cue %s empty or silent" % c)
 	check(all_ok, "all %d cues generated, non-empty and audible" % Sfx.CUES.size())
 	check(Sfx.stream("grind").loop_mode == AudioStreamWAV.LOOP_FORWARD and Sfx.stream("click").loop_mode == AudioStreamWAV.LOOP_DISABLED, "loop cues loop, UI cues do not")
-	check(Sfx.stream("click").get_length() < 0.1 and Sfx.stream("hover").get_length() < 0.06, "UI blips are short")
-	# --- click: low, dull, hollow thump ---
+	# --- UI set: short, crisp, quiet, filtered ticks; no pitch glide, no chime, no squishy thump ---
+	for c in Sfx.UI_CUES + ["error", "success"]:
+		var w := Sfx.stream(c)
+		var pcm := _pcm(w)
+		var pk := 0.0
+		var pk_i := 0
+		for i in pcm.size():
+			if absf(pcm[i]) > pk:
+				pk = absf(pcm[i])
+				pk_i = i
+		check(w.get_length() <= 0.065, "%s is short (%.0f ms <= 65)" % [c, w.get_length() * 1000.0])
+		var db_in_game := Sfx.level_db(c) + linear_to_db(pk)
+		check(db_in_game <= -16.0, "%s is quiet (peak %.1f dBFS in game)" % [c, db_in_game])
+		var late := 0.0
+		var tot := 0.0
+		for i in pcm.size():
+			tot += pcm[i] * pcm[i]
+			if i > int(0.045 * Sfx.RATE):
+				late += pcm[i] * pcm[i]
+		check(late < tot * 0.05, "%s has no ringing tail / chime" % c)
+		if c in ["click", "toggle_on", "toggle_off", "drag_pick"]:
+			check(pk_i < int(0.016 * Sfx.RATE), "%s is crisp (peak at %.1f ms)" % [c, pk_i * 1000.0 / Sfx.RATE])
+	for c in ["click", "drag_pick", "drop", "error", "success"]:
+		var pcm := _pcm(Sfx.stream(c))
+		var a := _dominant_hz(pcm.slice(0, int(0.006 * Sfx.RATE)))
+		var z := _dominant_hz(pcm.slice(int(0.004 * Sfx.RATE), int(0.012 * Sfx.RATE)))
+		check(z <= a * 1.12 and z >= a * 0.7, "%s has no upward pitch glide (%.0f -> %.0f Hz)" % [c, a, z])
 	var clk := _pcm(Sfx.stream("click"))
-	var f_click := _dominant_hz(clk)
-	check(f_click >= 110.0 and f_click <= 230.0, "click body sits low (%.0f Hz, 120-220 target)" % f_click)
-	check(_band_energy(clk, 1500.0, 5000.0) < _band_energy(clk, 100.0, 300.0) * 0.05, "click is low-passed: little energy above 1.5 kHz")
-	var pk := 0
-	var pk_v := 0.0
-	for i in clk.size():
-		if absf(clk[i]) > pk_v:
-			pk_v = absf(clk[i])
-			pk = i
-	check(pk > int(0.002 * Sfx.RATE), "click has a soft attack (peak at %.1f ms)" % (pk * 1000.0 / Sfx.RATE))
-	var tail := 0.0
-	for i in range(int(0.05 * Sfx.RATE), clk.size()):
-		tail = maxf(tail, absf(clk[i]))
-	check(tail < pk_v * 0.15, "click decays quickly")
-	check(float(Sfx.JITTER["click"]) <= 0.02, "click pitch barely varies")
-	for t in ["toggle_on", "toggle_off"]:
-		var f := _dominant_hz(_pcm(Sfx.stream(t)))
-		check(f >= 100.0 and f <= 260.0, "%s matches the thump (%.0f Hz)" % [t, f])
+	check(_band_energy(clk, 60.0, 300.0) < _band_energy(clk, 900.0, 4000.0) * 0.25, "click is a tick, not a low squishy thump")
+	check(_band_energy(clk, 7500.0, 10000.0) < _band_energy(clk, 900.0, 4000.0) * 0.1, "click is filtered: little harsh top end")
+	var drop := Sfx.stream("drop")
+	check(drop.get_length() < 0.05 and _dominant_hz(_pcm(drop)) < 1500.0, "ribbon drop is a soft low tick, not the glass tink")
+	check(float(Sfx.JITTER["click"]) <= 0.03, "click pitch barely varies")
+
+	# --- every cue has several distinct takes; plays rotate takes with pitch / gain jitter ---
+	var var_ok := true
+	for c in Sfx.CUES:
+		var vs := Sfx.variants(c)
+		if vs.size() < 2 or vs.size() > 4 or vs[0].data == vs[1].data:
+			var_ok = false
+			printerr("    cue %s: variants missing or identical" % c)
+	check(var_ok, "every cue has %d distinct variants" % Sfx.VARIANTS)
+	var rr := RandomNumberGenerator.new()
+	rr.seed = 7
+	var prev := -1
+	var rep := false
+	var seen := {}
+	for i in 30:
+		var v := Sfx.pick_variant("click", rr)
+		rep = rep or v == prev
+		seen[v] = true
+		prev = v
+	check(not rep and seen.size() == Sfx.VARIANTS, "variant picks never repeat back to back and use every take")
+	check(Sfx.GAIN_JITTER > 0.0 and Sfx.GAIN_JITTER <= 2.0, "small random gain on every play")
+
+	# --- breaks: the clean snap is kept, a failed break (crack) is gritty sand, not a ring ---
+	var snp := _pcm(Sfx.stream("snap"))
+	var fs := _dominant_hz(snp)
+	check(fs > 3000.0 and fs < 3300.0, "clean snap keeps its bright snap partial (%.0f Hz)" % fs)
+	var crk := _pcm(Sfx.stream("crack"))
+	var grains := 0
+	var wlen := int(0.004 * Sfx.RATE)
+	var prev_e := 0.0
+	var rising := false
+	for at in range(0, crk.size() - wlen, wlen):
+		var e := 0.0
+		for i in wlen:
+			e += crk[at + i] * crk[at + i]
+		if e > prev_e * 1.6 and not rising:
+			grains += 1
+		rising = e > prev_e
+		prev_e = e
+	check(grains >= 12, "failed break is grainy / sandy (%d grain onsets)" % grains)
+	check(_band_energy(crk, 2150.0, 2250.0) < _band_energy(crk, 1000.0, 1100.0) * 3.0, "failed break has no glass ring left in it")
+
+	# --- live score feel: zip in band, crunch heavy, skate light, warnings fade in near the edges ---
+	var mid := Sfx.score_mix("good", 0.0, 1.0)
+	check(is_equal_approx(float(mid["score"]), 1.0) and float(mid["score_heavy"]) == 0.0 and float(mid["score_light"]) == 0.0, "centre of the band: steady zip only")
+	var hv := Sfx.score_mix("heavy", 1.0, 1.0)
+	check(float(hv["score_heavy"]) > float(hv["score"]) and float(hv["score_light"]) == 0.0, "too heavy: crunch dominates")
+	var lt := Sfx.score_mix("light", 1.0, -1.0)
+	check(float(lt["score_light"]) > float(lt["score"]) and float(lt["score_heavy"]) == 0.0, "too light: skate dominates")
+	var near_h := Sfx.score_mix("good", 0.9, 1.0)
+	var near_l := Sfx.score_mix("good", 0.9, -1.0)
+	check(float(near_h["score_heavy"]) > 0.3 and float(near_h["score_light"]) == 0.0 and float(near_h["score"]) > 0.6, "near the heavy edge: crunch fades in early, zip still leads")
+	check(float(near_l["score_light"]) > 0.3 and float(near_l["score_heavy"]) == 0.0, "near the light edge: skate fades in early")
+	check(float(Sfx.score_mix("good", 0.4, 1.0)["score_heavy"]) == 0.0, "no warning deep inside the band")
+	var wa := float(Sfx.score_mix("good", 0.6, 1.0)["score_heavy"])
+	var wb := float(Sfx.score_mix("good", 0.8, 1.0)["score_heavy"])
+	check(wa < wb and wb < float(near_h["score_heavy"]), "warning grows smoothly toward the edge")
+	var cents := {}
+	for c in Sfx.SCORE_LAYERS:
+		var pcm := _pcm(Sfx.stream(c)).slice(0, 2048)
+		cents[c] = _band_energy(pcm, 5000.0, 8000.0) / maxf(_band_energy(pcm, 500.0, 2000.0), 1e-9)
+	check(cents["score_heavy"] < cents["score"] and cents["score"] < cents["score_light"], "crunch is darker than the zip, skate is thinner / higher")
 
 	root.size = Vector2i(1440, 900)
 	var m: Node = load("res://scenes/main.tscn").instantiate()
@@ -220,15 +294,15 @@ func _init() -> void:
 	check(b.self_modulate.is_equal_approx(Color.WHITE), "hover brighten restored")
 	# real ribbon / step buttons too
 	var sb0: Button = m.step_buttons[2]
-	var rr: Array = []
+	var step_rects: Array = []
 	for x in m.step_buttons:
-		rr.append(_lr(x))
+		step_rects.append(_lr(x))
 	sb0.mouse_entered.emit()
 	sb0.button_down.emit()
 	await _frames(3)
 	var same := true
 	for i in m.step_buttons.size():
-		same = same and _lr(m.step_buttons[i]) == rr[i]
+		same = same and _lr(m.step_buttons[i]) == step_rects[i]
 	sb0.button_up.emit()
 	sb0.mouse_exited.emit()
 	await create_timer(0.3).timeout
@@ -256,6 +330,26 @@ func _init() -> void:
 	var ck := int(Sfx.counts.get("crack", 0))
 	g.sfx.emit("crack")
 	check(int(Sfx.counts.get("crack", 0)) == ck + 1, "CutMinigame sfx('crack') plays crack")
+	g.set_process(false)
+	g.set_physics_process(false)
+	g.phase = CutMinigame.Phase.SCORE
+	g.cutter_down = true
+	g.pressure = g.band_high() + 0.1
+	await _frames(8)
+	var f_h := Sfx.cut_feel(g)
+	check(String(f_h["state"]) == "heavy", "cut_feel reads heavy pressure (%s)" % f_h["state"])
+	var lh: AudioStreamPlayer = Sfx.instance._loops.get("score_heavy")
+	check(lh != null and lh.playing and float(Sfx.score_weights["score_heavy"]) > float(Sfx.score_weights["score"]), "scoring too hard: crunch layer leads the live mix")
+	g.pressure = g.band_low() - 0.1
+	await _frames(8)
+	check(float(Sfx.score_weights["score_light"]) > float(Sfx.score_weights["score"]) and float(Sfx.score_weights["score_heavy"]) < 0.2, "scoring too light: skate layer leads the live mix")
+	g.pressure = (g.band_low() + g.band_high()) * 0.5
+	await _frames(24)
+	check(float(Sfx.score_weights["score"]) > 0.9 and float(Sfx.score_weights["score_light"]) < 0.1, "in the band: the even zip %s" % str(Sfx.score_weights))
+	g.cutter_down = false
+	await _frames(2)
+	var lz: AudioStreamPlayer = Sfx.instance._loops.get("score")
+	check(not lz.playing and not lh.playing, "score layers stop when the cutter lifts")
 	g.queue_free()
 	var e: EdgeRun = (load("res://scenes/game/edge_run.tscn") as PackedScene).instantiate()
 	e.autostart_demo = false

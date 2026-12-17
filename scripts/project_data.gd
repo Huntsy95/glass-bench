@@ -31,6 +31,9 @@ var trace_guide: Dictionary = {}
 ## Is the panel border a cut line? "auto" | "rectangle" | "outline" (see Pieces.PANEL_SHAPES).
 ## Optional key: older files have none and get "auto".
 var panel_shape := "auto"
+## Physical pieces from the bench steps (PieceInstance.pack(): Array of to_dict() records).
+## Optional key: older files have none and load with an empty list.
+var piece_instances: Array = []
 ## Folder the project was loaded from (not saved); used to find a moved photo.
 var source_path := ""
 
@@ -104,6 +107,7 @@ func to_dict() -> Dictionary:
 		"hardware": hardware,
 		"trace_guide": trace_guide,
 		"panel_shape": panel_shape,
+		"piece_instances": piece_instances,
 	}
 
 
@@ -146,6 +150,8 @@ static func from_dict(d: Dictionary) -> ProjectData:
 	p.trace_guide = _trace_guide_valid(d.get("trace_guide"))
 	var ps := str(d.get("panel_shape", "auto"))
 	p.panel_shape = ps if ps in ["auto", "rectangle", "outline"] else "auto"
+	if d.get("piece_instances") is Array:
+		p.piece_instances = (d["piece_instances"] as Array).filter(func(x: Variant) -> bool: return x is Dictionary)
 	for e in d.get("log", []):
 		if e is Dictionary:
 			p.log_entries.append(e)

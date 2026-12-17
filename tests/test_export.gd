@@ -49,7 +49,11 @@ func _init() -> void:
 	var pages := PE.to_svg_pages(big, bp, "letter", {"date": "d"})
 	check(pages.size() == tl.size(), "svg page count matches tiles")
 	check(pages[0].contains("A1") and pages[1].contains("A2"), "page labels")
-	check(pages[0].contains("1 in") and not pages[1].contains(">1 in<"), "calibration only on page 1")
+	# Calibration square: on exactly one page, on the first page with room, never over the design.
+	var cal_pages := 0
+	for pg in pages:
+		cal_pages += 1 if pg.contains('class="cal"') else 0
+	check(cal_pages == 1, "calibration square printed once (%d)" % cal_pages)
 	check(pages[0].contains('width="8.5in"') or pages[0].contains('width="11in"'), "page sized to paper")
 
 	for case in [[p, pieces, "letter"], [big, bp, "letter"], [big, bp, "ledger"]]:
@@ -71,8 +75,11 @@ func _check_pdf(proj, pcs: Array, paper: String) -> void:
 	var s := buf.get_string_from_ascii()
 	check(s.begins_with("%PDF-1.4"), tag + "header")
 	check(s.rstrip("\n").ends_with("%%EOF"), tag + "ends with %%EOF")
-	var n_tiles := PE.tiles(proj.width_in, proj.height_in, paper).size()
-	check(s.count("/Type /Page ") == n_tiles, tag + "page count == tiles (%d)" % n_tiles)
+	# Tiles, plus a "Print check" page only when no page has room for the calibration square.
+	var n_tiles := PE.page_count(proj, pcs, paper, {})
+	var t_only := PE.tiles(proj.width_in, proj.height_in, paper).size()
+	check(n_tiles == t_only or n_tiles == t_only + 1, tag + "pages = tiles (+ print check page) (%d, %d tiles)" % [n_tiles, t_only])
+	check(s.count("/Type /Page ") == n_tiles, tag + "page count == page_count (%d)" % n_tiles)
 	check(s.contains("/Count %d" % n_tiles), tag + "/Count")
 	var sx := s.rfind("startxref\n")
 	var xpos := int(s.substr(sx + 10).split("\n")[0])

@@ -1,5 +1,6 @@
 extends SceneTree
-## Break repair in the cut minigame: Repair and use it -> beads along the crack -> great/good/bad.
+## Break repair in the cut minigame: Repair and use it -> drag seam lines along the crack ->
+## great / good / bad by how much of the crack path is covered (and how much seam is on it).
 ##   godot --headless --path . --script res://tests/test_repair.gd
 
 var failures := 0
@@ -28,6 +29,7 @@ func _cracked(seed := 7) -> CutMinigame:
 	var g := CutMinigame.new()
 	g.autostart_demo = false
 	g.rng_seed = seed
+	g.force_crack_side = "piece"  # blowouts can also run into the stock; this one must hit the piece
 	var glass := CutMinigame.demo_glass()
 	glass["risk"] = 1000.0
 	g.start(CutMinigame.demo_piece(), glass)
@@ -61,19 +63,27 @@ func _cracked(seed := 7) -> CutMinigame:
 	return g
 
 
-func _lay(g: CutMinigame, misses: int) -> void:
-	var n := g.repair_targets.size()
-	for i in n:
-		var t := g.repair_target()
-		g.repair_press(t + Vector2(5, 5) if i < misses else t)
+## Lays seam lines along the crack, one per crack segment. cover: fraction of each crack line's
+## segments laid (from its start); off: how far off the crack each line is laid (in).
+func _lay(g: CutMinigame, cover := 1.0, off := Vector2.ZERO) -> void:
+	for cl in g.crack_lines.duplicate():
+		var pl: PackedVector2Array = cl
+		var n := pl.size() - 1
+		var m := ceili(n * cover - 1e-6)
+		for i in m:
+			if g.phase != CutMinigame.Phase.REPAIR:
+				return
+			g.repair_lay(pl[i] + off, pl[i + 1] + off)
 
 
 func _test_quality_rule() -> void:
-	check(CutMinigame.repair_quality_for([0.0, 0.01, 0.02, 0.0, 0.03]) == "great", "tight seam is great")
-	check(CutMinigame.repair_quality_for([0.05, 0.1, 0.12, 0.08, 0.1]) == "good", "slightly off seam is good")
-	check(CutMinigame.repair_quality_for([0.0, 0.0, 0.0, 0.0, CutMinigame.REPAIR_RING]) == "good", "one miss caps at good")
-	check(CutMinigame.repair_quality_for([0.3, 0.3, 0.2, 0.35, 0.3]) == "bad", "sloppy seam is bad")
-	check(CutMinigame.repair_quality_for([]) == "bad", "no beads is bad")
+	check(CutMinigame.repair_quality_from(1.0, 1.0) == "great", "whole crack covered, all on it: great")
+	check(CutMinigame.repair_quality_from(0.92, 0.9) == "great", "nearly all covered: great")
+	check(CutMinigame.repair_quality_from(0.75, 0.9) == "good", "most of it covered: good")
+	check(CutMinigame.repair_quality_from(1.0, 0.6) == "good", "covered but sloppy seam: good")
+	check(CutMinigame.repair_quality_from(0.4, 1.0) == "bad", "under two thirds covered: bad")
+	check(CutMinigame.repair_quality_from(1.0, 0.2) == "bad", "scribbled everywhere: bad")
+	check(CutMinigame.repair_quality_from(0.0, 1.0) == "bad", "nothing laid is bad")
 
 
 func _test_flow() -> void:
@@ -84,48 +94,73 @@ func _test_flow() -> void:
 	var got := {}
 	g.kintsugi_requested.connect(func(_r: Dictionary) -> void: asked[0] = true)
 	g.finished.connect(func(r: Dictionary) -> void: got.merge(r))
-	check(g.repair_press(Vector2.ZERO).is_empty(), "no beads before the repair starts")
+	check(g.repair_lay(Vector2.ZERO, Vector2.ONE).is_empty(), "no seam before the repair starts")
 	check(g.begin_repair(), "Repair and use it starts the repair")
 	check(asked[0], "kintsugi_requested fires when the repair starts")
-	check(g.phase == CutMinigame.Phase.REPAIR and g.repair_targets.size() == CutMinigame.REPAIR_BEADS, "repair phase with bead spots")
+	check(g.phase == CutMinigame.Phase.REPAIR and g.repair_segments.is_empty() and g.repair_coverage() == 0.0, "repair phase, nothing covered yet")
 	check(not g.begin_repair(), "cannot start twice")
 	g.step(30.0)  # no timer: waiting does nothing
-	check(g.phase == CutMinigame.Phase.REPAIR and g.repair_beads.is_empty(), "no time pressure")
-	var b := g.repair_press(g.repair_target())
-	check(not b.is_empty() and float(b.err) <= CutMinigame.REPAIR_GREAT, "bead on the crack has ~0 error")
-	var miss := g.repair_press(g.repair_target() + Vector2(3, 3))
-	check(is_equal_approx(float(miss.err), CutMinigame.REPAIR_RING), "bead off its spot is a miss")
-	while g.phase == CutMinigame.Phase.REPAIR:
-		g.repair_press(g.repair_target())
-	check(g.phase == CutMinigame.Phase.RESULT, "repair ends on the result card")
+	check(g.phase == CutMinigame.Phase.REPAIR, "no time pressure")
+	var main: PackedVector2Array = g.crack_lines[0]
+	check(g.repair_lay(main[0], main[0] + Vector2(0.01, 0)).is_empty(), "a click (no drag) lays nothing")
+	g.repair_drag_start(main[0])
+	g.repair_drag_move(main[1])
+	check(g.repair_dragging and g.repair_segments.is_empty(), "dragging previews the line")
+	var seg := g.repair_drag_end(main[1])
+	check(not seg.is_empty() and float(seg.on) > 0.9 and g.repair_segments.size() == 1, "release lays a seam line on the crack")
+	var c1 := g.repair_coverage()
+	check(c1 > 0.0 and c1 < 1.0, "part of the crack covered (%.2f)" % c1)
+	var miss := g.repair_lay(Vector2(-5, -5), Vector2(-4, -5))
+	check(float(miss.on) == 0.0 and is_equal_approx(g.repair_coverage(), c1), "a line off the crack covers nothing")
+	check(g.repair_precision() < 1.0, "and lowers the seam precision")
+	check(g.repair_undo() and g.repair_segments.size() == 1 and is_equal_approx(g.repair_precision(), float(seg.on)), "undo takes the last line back")
+	_lay(g, 1.0)
+	check(g.phase == CutMinigame.Phase.RESULT, "covering the whole crack seals it")
 	check(bool(got.get("repaired", false)) and not bool(got.get("cracked", true)), "result: repaired, not cracked")
-	check(String(got.get("repair_quality", "")) == "good", "one miss -> good (%s)" % got.get("repair_quality", ""))
+	check(String(got.get("repair_quality", "")) == "great", "full clean seam -> great (%s, %.2f)" % [got.get("repair_quality", ""), float(got.get("repair_coverage", 0))])
 	check(not bool(got.get("perfect", true)), "repaired piece is never perfect")
+	check(not (got.get("cracks", []) as Array).is_empty(), "the crack is kept as an internal seam for Foil & Solder")
+	var fl: Array = got.get("flaws", [])
+	check(fl.any(func(f: Dictionary) -> bool: return f.type == "repair" and f.quality == "great"), "repair flaw recorded with its quality")
 	var g2 := _cracked()
 	g2._on_button("repair")
 	check(g2.phase == CutMinigame.Phase.REPAIR, "Repair button starts the repair")
+	g2.repair_lay(Vector2(0, 0), Vector2(1, 0))
 	g2.recut()
-	check(g2.phase != CutMinigame.Phase.REPAIR and g2.crack_lines.is_empty() and g2.repair_beads.is_empty(), "recut instead clears the repair")
+	check(g2.phase != CutMinigame.Phase.REPAIR and g2.crack_lines.is_empty() and g2.repair_segments.is_empty(), "recut instead clears the repair")
+	var g3 := _cracked()
+	g3.begin_repair()
+	g3._on_button("seal")
+	check(g3.phase == CutMinigame.Phase.RESULT and String(g3.result.repair_quality) == "bad", "sealing with nothing laid is a bad repair")
 	g.free()
 	g2.free()
+	g3.free()
 
 
 func _test_scoring() -> void:
 	var totals := {}
 	var res := {}
-	for q in [["great", 0], ["good", 1], ["bad", 5]]:
+	for q in [["great", 1.0, 0.0], ["good", 0.75, 0.0], ["bad", 0.3, 0.0]]:
 		var g := _cracked(11)
 		g.begin_repair()
-		_lay(g, int(q[1]))
+		_lay(g, float(q[1]), Vector2(q[2], q[2]))
+		if g.phase == CutMinigame.Phase.REPAIR:
+			g.repair_finish()
 		res[q[0]] = g.result.duplicate()
 		totals[q[0]] = float(g.result.total)
 		g.free()
 	check(String(res.great.repair_quality) == "great" and bool(res.great.saved_it), "great repair flagged saved_it")
-	check(String(res.good.repair_quality) == "good" and not bool(res.good.saved_it), "good repair")
-	check(String(res.bad.repair_quality) == "bad", "all misses -> bad")
+	check(String(res.good.repair_quality) == "good" and not bool(res.good.saved_it), "most of the crack covered -> good (%.2f)" % float(res.good.repair_coverage))
+	check(String(res.bad.repair_quality) == "bad", "a third covered -> bad (%.2f)" % float(res.bad.repair_coverage))
 	check(is_equal_approx(totals.great, totals.good), "great and good cost nothing (%.1f vs %.1f)" % [totals.great, totals.good])
 	check(is_equal_approx(totals.bad, maxf(0.0, totals.great - CutMinigame.REPAIR_BAD_PENALTY)), "bad repair costs REPAIR_BAD_PENALTY (%.1f vs %.1f)" % [totals.bad, totals.great])
 	check(float(res.bad.repair_penalty) > 0.0 and float(res.great.repair_penalty) == 0.0, "penalty recorded only for bad")
+	var off := _cracked(11)
+	off.begin_repair()
+	_lay(off, 1.0, Vector2(0.3, 0.3))
+	off.repair_finish()
+	check(String(off.result.repair_quality) == "bad", "seam laid beside the crack (past the tolerance) is bad")
+	off.free()
 	var plain := CutMinigame.new()
 	plain.autostart_demo = false
 	plain.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())

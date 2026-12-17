@@ -43,7 +43,21 @@ const PE := preload("res://scripts/export/pattern_export.gd")
 const PiecesLib := preload("res://scripts/pieces.gd")
 const CMD_INPUT_START := "0123456789.-@("
 const SETTINGS_PATH := "user://settings.cfg"
-const COMMON_KEYS := "V pointer · L line · A arc · C circle · B rectangle\nT trim · M mirror · Q rotate · R array · P polar · O offset · K scale\nEsc back to pointer · Del delete · Ctrl+Z / Ctrl+Y\nType 3,4 or @12*2<45 while drawing\nCtrl+9 command line · F2 its history · Ctrl+0 ribbon\n+ on a ribbon button: more options\nF1 all controls"
+const COMMON_KEYS := """Typing numbers
+While a tool asks for a point, a length or a radius, just type and press Enter (or Space).
+3,4  the exact point x 3, y 4 (X shows the origin)
+@2,0  2 in right of your last point
+@5<45  5 in long at 45 degrees, counter-clockwise from right
+12*2  math works too: + - * / ( ) and fractions like 3/8 or 1+1/2
+In a circle the number is the radius; in offset it is the distance.
+
+Command line (Ctrl+9 turns it on)
+Type a short name and press Enter: L line, C circle, A arc, TR trim, O offset, PL polyline.
+Enter or Space on an empty line repeats your last command.
+F2 shows the history: past commands, measurements and typed points.
+Handy when you know the exact size you want, or your hand is already on the keyboard.
+
+Esc drops the shape you are drawing. Press it again to put the tool down."""
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
 Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
@@ -64,7 +78,7 @@ N polygon (POLYGON / POL): type the sides (3-64, Enter keeps the last), click th
 3,4 exact point · @2,1 relative to the last point · @12*2<45 length and angle (degrees, counter-clockwise from right)
 12*2 a distance toward the cursor (circle: radius, offset: distance, polar: copies)
 Math works: + - * / ( ) and fractions like 3/8 or 1+1/2 (Space commits, like Enter). Typed points skip snapping.
-Backspace edits · Esc clears the text first, then Esc again leaves the tool
+Backspace edits · Esc drops the text or the shape you are drawing (the tool stays), then Esc again leaves the tool
 
 [b]Modify[/b]  (select first for Mirror, Rotate, Array, Polar)
 T trim: click the part to cut away. Shift+click extends a line to the next edge (Extend is also in the Trim + menu).
@@ -220,13 +234,23 @@ var cut_list: VBoxContainer
 var cut_progress: Label
 var cut_game: CutMinigame
 var gallery: GalleryView  ## full-window preview render, null when closed
-var bench3d: Control  ## 3D bench overlay on the canvas (Workspace3D), null when closed
+var bench3d: Control  ## docked 3D preview window (BenchPreview) on the canvas, null when hidden
 var cut_piece := -1
 var cut_done_box: VBoxContainer  ## "Job complete" card contents (Cut step)
 var cut_summary := {}  ## last JobSummary + Accolades.evaluate shown on the Job complete card
 ## Cut results per piece index: {grade, total, cracked}. In memory only for now: ProjectData has no
 ## free-form field, so they are not saved with the project file.
 var cut_results := {}
+## The physical pieces (PieceInstance, scripts/game/piece_instance.gd): {piece index: live record}.
+## Cut creates them; Grind / Fit / Foil & Solder / Finish read and write the same record. Use
+## piece_instance(i) to get one (it fills a design-shaped record if the piece was never cut).
+## Saved with the project (ProjectData.piece_instances); older files load with none.
+var piece_instances := {}
+var piece_waste: Array = []   ## replaced records (a recut makes a new instance)
+## Blowouts that ran into the stock, not the piece: [{glass_id, sheet, stock_id, crack (sheet frame)}].
+## GlassStock.crack_stock splits / shrinks an offcut along one.
+var stock_damage: Array = []
+var _cut_ctx := {}            ## the piece being cut: {target, xform, sheet_id, glass}
 var edge_card: Control  ## Grind / Foil / Solder queue card
 var edge_list: VBoxContainer
 var edge_progress: Label
@@ -251,6 +275,7 @@ var tour_menu: PopupMenu
 func _ready() -> void:
 	Sfx.install(self)  # game-feel: click / toggle / popup sounds and minigame cues (scripts/audio/sfx.gd)
 	Juice.install(self)  # hover lift, press squash, step pill, popup pop (scripts/ui/juice.gd)
+	Tuning.install(self)  # Ctrl+Shift+D debug tuning menu, debug builds / --dev only (scripts/debug/tuning_menu.gd)
 	theme_id = _load_theme_id()
 	custom_color = Color.from_string(_load_setting("custom_color", Themes.CUSTOM_DEFAULT.to_html(false)), Themes.CUSTOM_DEFAULT)
 	custom_dark = _load_setting("custom_dark", "true") == "true"
@@ -288,6 +313,8 @@ func _ready() -> void:
 		get_window().min_size = Vector2i(1280, 720)
 	await get_tree().process_frame
 	canvas.reset_view()
+	if _load_setting("bench_preview", "true") == "true":
+		set_bench_preview(true, false)
 	if TitleScreen.wants_title():
 		show_title()
 	elif wants_tutorial_offer():
@@ -322,6 +349,9 @@ func open_project_path(path: String) -> bool:
 	current_path = path
 	canvas.load_project(p)
 	_reset_session()
+	var pk := PieceInstance.unpack(p.get("piece_instances") if "piece_instances" in p else [])
+	piece_instances = pk.live
+	piece_waste = pk.waste
 	_sync_fields()
 	_save_setting("last_project", path)
 	var warn := ""
@@ -1127,7 +1157,7 @@ func _properties_dock() -> Control:
 	props_collapse.theme_type_variation = "IconButton"
 	props_collapse.focus_mode = Control.FOCUS_NONE
 	props_collapse.custom_minimum_size = Vector2(24, 24)
-	props_collapse.pressed.connect(func() -> void: set_props_dock_collapsed(not props_dock_collapsed()))
+	props_collapse.pressed.connect(func() -> void: _props_auto_opened = false; set_props_dock_collapsed(not props_dock_collapsed()))
 	head.add_child(props_collapse)
 	props_scroll = ScrollContainer.new()
 	props_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1146,7 +1176,7 @@ const PROPS_DOCK_AUTO_W := 1366.0
 ## "props_dock" setting: "open" / "collapsed" once the user clicks the arrow; "" (auto) collapses
 ## the dock on small windows so the canvas stays big.
 func _props_dock_auto() -> void:
-	if props_scroll == null:
+	if props_scroll == null or _props_auto_opened:
 		return
 	var saved := _load_setting("props_dock", "")
 	if saved == "open" or saved == "collapsed":
@@ -1157,6 +1187,30 @@ func _props_dock_auto() -> void:
 	var want := w > 0.0 and w < PROPS_DOCK_AUTO_W
 	if props_dock_collapsed() != want or props_collapse.text == "":
 		set_props_dock_collapsed(want, false)
+
+
+## Something just put its options in the dock (trace guides, photo trace, a tool with
+## options): show the dock if it is collapsed, for now only. The saved choice is not touched,
+## and the dock folds back once nothing needs it (see _props_dock_release).
+var _props_auto_opened := false
+var _photo_revealed: PhotoTrace = null  ## photo whose card already opened the dock once
+
+
+func reveal_props_dock() -> void:
+	if props_scroll == null or not props_dock_collapsed():
+		return
+	set_props_dock_collapsed(false, false)
+	_props_auto_opened = true
+
+
+## The thing that opened the dock is gone: fold it back to the user's choice.
+func _props_dock_release() -> void:
+	if not _props_auto_opened:
+		return
+	if (opt_box and opt_box.visible) or (guide_card and guide_card.visible) or canvas.tool in ["photo_move", "photo_cal"]:
+		return
+	_props_auto_opened = false
+	_props_dock_auto()
 
 
 func props_dock_collapsed() -> bool:
@@ -1217,6 +1271,7 @@ func set_stats_overlay(on: bool, persist := true) -> void:
 	stats_overlay.visible = on
 	if on:
 		stats_overlay.library_count = library.size()
+		stats_overlay.library = library
 		stats_overlay.refresh()
 	if sb_buttons.has("stats"):
 		sb_buttons["stats"].set_pressed_no_signal(on)
@@ -1331,6 +1386,10 @@ func _on_tool_changed(t: String) -> void:
 	opt_box.visible = step == 0 and opt_rows.has(t)
 	for k in opt_rows:
 		opt_rows[k].visible = k == t
+	if step == 0 and (opt_rows.has(t) or t in ["photo_move", "photo_cal"]):
+		reveal_props_dock()
+	else:
+		_props_dock_release()
 
 
 # ---------- status cluster (bottom-right of the canvas) ----------
@@ -2353,6 +2412,10 @@ func _photo_card_sync() -> void:
 	if photo_card == null:
 		return
 	var ph: PhotoTrace = canvas.photo
+	if ph != null and ph != _photo_revealed and step == 0:
+		reveal_props_dock()  # a photo just landed: show its card
+	if step == 0:
+		_photo_revealed = ph
 	photo_card.visible = ph != null and step == 0
 	if ph == null:
 		return
@@ -2375,6 +2438,10 @@ func toggle_guide_card() -> void:
 	if step != 0:
 		show_step(0)
 	_guide_card_sync()
+	if guide_card_open:
+		reveal_props_dock()
+	else:
+		_props_dock_release()
 
 
 func _guide_card() -> Control:
@@ -2514,6 +2581,9 @@ func _toggle_photo() -> void:
 ## Clears everything tied to the previous project (cut grades, layout, finish, glass pick).
 func _reset_session() -> void:
 	cut_results = {}
+	piece_instances = {}
+	piece_waste = []
+	stock_damage = []
 	cut_piece = -1
 	cut_summary = {}
 	if layout_view != null and layout_view.has_method("reset_state"):
@@ -2559,6 +2629,8 @@ func _on_export() -> void:
 
 
 func _write(path: String) -> void:
+	if "piece_instances" in canvas.project:
+		canvas.project.set("piece_instances", PieceInstance.pack(piece_instances, piece_waste))
 	var err := canvas.project.save_to(path)
 	if err == OK:
 		_save_setting("last_project", path)
@@ -2765,6 +2837,9 @@ func _layout_info_refresh() -> void:
 		area += float(st[g].get("sheet_area", 0.0))
 	if area > 0.0:
 		t += "\nGlass to buy: about $%.2f\nWaste: %d%%" % [cost, roundi(100.0 * (1.0 - used / area))]
+	var og: int = layout_view.off_grain_count() if layout_view.has_method("off_grain_count") else 0
+	if og > 0:  # only textured, streaky or opal glass cares (GlassLibrary.has_grain)
+		t += "\nOff grain: %d piece%s turned across the grain" % [og, "" if og == 1 else "s"]
 	if mode == "artisan":
 		var risky: Array = []
 		for i in canvas.pieces.size():
@@ -2826,7 +2901,8 @@ func cut_queue() -> Array:
 				if idx < layout_view.numbers.size():
 					num = int(layout_view.numbers[idx])
 				out.append({"index": idx, "number": num, "glass_id": g, "poly": pl.poly_world,
-					"sheet_rect": Rect2(Vector2.ZERO, sz), "sheet": si})
+					"sheet_rect": Rect2(Vector2.ZERO, sz), "sheet": si, "xform": pl.get("xform", null),
+					"stock_id": String(sh.get("stock_id", "")) if sh is Dictionary else ""})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.number < b.number)
 	return out
 
@@ -2967,7 +3043,14 @@ func cut_piece_start(index: int) -> CutMinigame:
 	var risk := 0.0
 	if mode == "artisan":
 		risk = CutSafety.risk(canvas.safety_issues, index)
-	g.start(it.poly, {
+	_cut_ctx = _cut_context(it)
+	g.simple_mode = mode != "artisan"  # Designer: trace-only Cut
+	var prior: Array = []
+	for d in stock_damage:
+		if String(d.glass_id) == String(it.glass_id) and int(d.sheet) == int(it.sheet):
+			prior.append(d.crack)
+	g.start(_cut_ctx.target_sheet, {
+		"prior_stock_cracks": prior,
 		"risk": risk,
 		"name": layout_view.glass_name(it.glass_id),
 		"color": layout_view.glass_color(it.glass_id),
@@ -2975,6 +3058,7 @@ func cut_piece_start(index: int) -> CutMinigame:
 		"grain_deg": 0.0,  # pieces sit on the sheet with their grain along +X already
 		"piece_label": str(it.number),
 		"sheet_rect": it.sheet_rect,
+		"factory": String(it.get("stock_id", "")) == "",  # an offcut's rect sides are not all factory edges
 	})
 	g.finished.connect(_on_cut_result)
 	g.blowout.connect(_on_cut_result)
@@ -2984,9 +3068,70 @@ func cut_piece_start(index: int) -> CutMinigame:
 	return g
 
 
+## Frames for cutting queue item `it`: the target in its local (design) frame and on the sheet.
+func _cut_context(it: Dictionary) -> Dictionary:
+	var idx := int(it.index)
+	var design: PackedVector2Array = canvas.pieces[idx].poly if idx < canvas.pieces.size() else PackedVector2Array()
+	var grain := 0.0
+	var asg: Dictionary = GlassAssign.resolve(canvas.pieces, canvas.project.glass_assignments).get(idx, {})
+	grain = float(asg.get("grain_deg", 0.0))
+	var ctx := {"target": PackedVector2Array(), "xform": Transform2D.IDENTITY, "target_sheet": it.poly,
+		"sheet_id": "%s#%d" % [it.glass_id, int(it.sheet)] if String(it.get("stock_id", "")) == "" else String(it.stock_id),
+		"glass": {"glass_id": it.glass_id, "name": layout_view.glass_name(it.glass_id), "color": layout_view.glass_color(it.glass_id), "grain_deg": grain}}
+	if design.size() >= 3 and it.get("xform") is Transform2D:
+		var xf := PieceInstance.sheet_xform_for(design, grain, it.xform)
+		var target := PieceInstance.target_from_design(design)
+		ctx.target = target
+		ctx.xform = xf
+		ctx.target_sheet = xf * target
+	return ctx
+
+
+## The live PieceInstance of piece `index`, creating a design-filled one (stages = the design
+## shape) when it was never cut. Returns null for an unknown index.
+func piece_instance(index: int) -> PieceInstance:
+	if piece_instances.has(index):
+		return piece_instances[index]
+	if canvas == null or index < 0 or index >= canvas.pieces.size():
+		return null
+	var pi := PieceInstance.from_design(index, canvas.pieces[index].poly)
+	if layout_view != null and index < layout_view.numbers.size():
+		pi.number = int(layout_view.numbers[index])
+	piece_instances[index] = pi
+	return pi
+
+
+## Stores the Cut's PieceInstance: same instance_id (a repair) replaces it, a new cut moves the
+## old record to piece_waste. Stock-only blowouts go to stock_damage.
+func _store_cut_instance(index: int, r: Dictionary) -> void:
+	if _cut_ctx.is_empty() or (_cut_ctx.target as PackedVector2Array).size() < 3:
+		return
+	var pi := PieceInstance.from_cut(index, _cut_ctx.target, _cut_ctx.xform, String(_cut_ctx.sheet_id), r, _cut_ctx.glass)
+	if layout_view != null and index < layout_view.numbers.size():
+		pi.number = int(layout_view.numbers[index])
+	var old: PieceInstance = piece_instances.get(index, null)
+	if old != null and old.instance_id != pi.instance_id and old.status != "design":
+		old.status = "waste"
+		piece_waste.append(old)
+	piece_instances[index] = pi
+	var sheet_i := 0
+	var parts := String(_cut_ctx.sheet_id).split("#")
+	if parts.size() == 2:
+		sheet_i = int(parts[1])
+	for c in r.get("stock_crack_lines", []):
+		var seen := false
+		for d in stock_damage:
+			if d.crack == c:
+				seen = true
+		if not seen:
+			stock_damage.append({"glass_id": String(_cut_ctx.glass.glass_id), "sheet": sheet_i,
+				"stock_id": String(_cut_ctx.sheet_id) if parts.size() != 2 else "", "crack": c})
+
+
 func _on_cut_result(r: Dictionary) -> void:
 	if cut_piece < 0:
 		return
+	_store_cut_instance(cut_piece, r)
 	var prev: Dictionary = cut_results.get(cut_piece, {})
 	var recuts := int(prev.get("recuts", 0)) + (1 if bool(prev.get("cracked", false)) and not bool(r.get("repaired", false)) else 0)
 	cut_results[cut_piece] = {"grade": String(r.get("grade", "?")), "total": float(r.get("total", 0.0)),
@@ -3242,6 +3387,12 @@ func _pattern_card() -> Control:
 		b.pressed.connect(func() -> void: _pat_export_dialog(fmt))
 		row.add_child(b)
 	box.add_child(row)
+	var tb := Button.new()
+	tb.text = "Piece templates PDF"
+	tb.tooltip_text = "Each piece's target shape at 1:1 with its number, glass letter and grain arrow, packed on Letter label sheets (print at 100%)"
+	tb.focus_mode = Control.FOCUS_NONE
+	tb.pressed.connect(func() -> void: _pat_export_dialog("pdf", true))
+	box.add_child(tb)
 	return card
 
 
@@ -3328,18 +3479,22 @@ func _pat_opts(pieces: Array) -> Dictionary:
 		"date": "%04d-%02d-%02d" % [date.year, date.month, date.day]}
 
 
-func _pat_export_dialog(fmt: String) -> void:
+func _pat_export_dialog(fmt: String, templates := false) -> void:
 	var d := _dialog(FileDialog.FILE_MODE_SAVE_FILE, "*.%s ; %s" % [fmt, fmt.to_upper()])
-	d.current_file = canvas.project.name.to_snake_case() + "." + fmt
+	d.current_file = canvas.project.name.to_snake_case() + ("_templates." if templates else ".") + fmt
 	d.file_selected.connect(func(path: String) -> void:
-		export_pattern(path, fmt)
+		export_pattern(path, fmt, templates)
 		d.queue_free())
 
 
 ## Writes the pattern. Returns the number of pages saved (0 on failure).
-func export_pattern(path: String, fmt: String) -> int:
+## templates: piece-template label sheets instead of the pattern (PDF only).
+func export_pattern(path: String, fmt: String, templates := false) -> int:
 	var pieces := _pat_pieces()
 	var opts := _pat_opts(pieces)
+	if templates:
+		opts["templates"] = true
+		fmt = "pdf"
 	var lay := _pat_layout()
 	var pr := canvas.project
 	var count := 0
@@ -3387,19 +3542,30 @@ func open_gallery() -> GalleryView:
 	return gallery
 
 
-## 3D bench (Homasote board or cutting mat, pinned pattern, cut glass) over the canvas.
-## Toggles: a second call (or Esc inside it) returns to the 2D canvas.
+## 3D preview window (BenchPreview: a live Workspace3D docked in the canvas's top-right
+## corner). BENCH3D / 3D / the ribbon button show or hide it (saved as "bench_preview").
 func toggle_bench3d() -> Control:
-	if bench3d != null:
-		bench3d.close()
-		return null
-	canvas.refresh_pieces()
-	bench3d = (load(BENCH3D_SCENE) as PackedScene).instantiate() as Control
-	bench3d.setup(canvas)
-	canvas.add_child(bench3d)
-	overlay_active = true
-	bench3d.closed.connect(func() -> void:
+	return set_bench_preview(not is_instance_valid(bench3d))
+
+
+func set_bench_preview(on: bool, persist := true) -> Control:
+	if persist:
+		_save_setting("bench_preview", "true" if on else "false")
+	if not on:
+		if is_instance_valid(bench3d):
+			bench3d.close()
 		bench3d = null
-		overlay_active = cut_game != null or edge_game != null or gallery != null)
-	_cmd_log("3D bench: RMB/MMB orbit, Shift+drag pan, wheel zoom, MMB×2 fit, X axes, click the nav ball to snap. Esc returns to 2D.")
+		return null
+	if is_instance_valid(bench3d):
+		return bench3d
+	canvas.refresh_pieces()
+	var bp := BenchPreview.new()
+	bp.setup(self, canvas)
+	bench3d = bp
+	canvas.add_child(bp)
+	bp.closed.connect(func() -> void:
+		if bench3d == bp:
+			bench3d = null)
+	if persist:
+		_cmd_log("3D preview: drag to orbit, Shift or right drag to pan, wheel zoom, double-click fits. BENCH3D hides it.")
 	return bench3d

@@ -5,26 +5,46 @@ extends Control
 ## Phase 1 SCORE: trace every edge of the piece with the cutter (LMB held) in one pass each, keeping
 ## the pressure needle (SPACE / RMB adds pressure, it decays) inside a drifting green band. Too light
 ## skips (gaps), too hard crushes (chips). Too fast wobbles the wheel off the line.
-## Inside curves prompt for relief scores first.
+## Inside curves prompt for relief scores first: as many as you like (+ / -), each one lowers that
+## curve's blowout risk with diminishing returns toward a floor, and each is one more score + break.
+## GRIND ALLOWANCE: `piece` is the pattern line (target_poly, sheet frame). The score line you
+## trace runs `allowance` outside it (score_poly; none on factory edges, which need no score).
+## Wandering into the padding is free; past the pattern line is an undercut flaw (-30 x fraction,
+## -3 each); far out past the band is proud (-10 x fraction).
+## PRESSURE GRACE: out of the band, samples still count as good for cut.pressure_grace seconds
+## (0.4 s) so there is time to react. pressure_state ("good"/"heavy"/"light", immediate) and
+## edge_proximity (0 centre .. 1 at the band edge) are exposed for scripts/audio/sfx.gd.
 ## Phase 2 BREAK: per score pick running pliers or grozing pliers, then hold the squeeze and
 ## release inside the green window of the tension meter (smaller and off-centre on risky breaks).
-## Skips, missing reliefs, tight curves, the wrong tool and bad timing all raise the blowout chance; a blowout cracks the piece.
+## Skips, missing reliefs, tight curves, the wrong tool and bad timing all raise the blowout chance.
+## A blowout crack either runs into the piece (it cracks: repair or recut) or out into the
+## surrounding stock: then the piece is kept, the break counts as not clean, and the crack is
+## reported in result.stock_crack_lines (sheet frame) so the offcut can be split (GlassStock.crack_stock).
+## SIMPLE (Designer, simple_mode = true): trace the line only. No pressure, no break timing, no
+## blowouts; the trace still becomes cut_poly and the undercut rule still applies.
+## RESULT GEOMETRY: result.cut_poly (built from the score traces), score_poly, edge_tags, flaws,
+## cracks, all in the sheet frame; PieceInstance.from_cut brings them into the piece's frame.
 ##
 ## Mount: instance res://scenes/game/cut_minigame.tscn, set autostart_demo = false, add it, then
 ## call start(piece_poly_inches, glass_info). Listen to finished / blowout / kintsugi_requested.
-## REPAIR (after a blowout): "Repair and use it" lays REPAIR_BEADS gold beads along the crack, one
-## click each, no timer. Distance from the crack grades it great / good / bad (repair_quality_for);
-## great and good cost nothing (great earns the "Saved it" ribbon), bad costs REPAIR_BAD_PENALTY.
+## REPAIR (after a blowout): "Repair and use it": click and drag straight seam segments along the
+## crack, as many as you like, no timer; Enter / "Seal it" finishes (or covering it all does).
+## Quality = fraction of the crack path covered within cut.repair_tol, checked against how much of
+## the laid seam is on the crack (repair_quality_from); great and good cost nothing (great earns
+## the "Saved it" ribbon), bad costs REPAIR_BAD_PENALTY.
 ## The repaired piece finishes with result.repaired = true and result.repair_quality.
 ## All game logic runs through public methods (cutter_press/move/release, set_pressure_held,
-## choose_relief, choose_tool, tension_hold, step) so tests can drive it without a window.
+## choose_relief, relief_more / relief_less, choose_tool, tension_hold, repair_drag_*, step) so
+## tests can drive it without a window.
 
 signal finished(result: Dictionary)
 signal blowout(result: Dictionary)
 signal kintsugi_requested(result: Dictionary)  ## the player chose "Repair and use it" (repair starts)
 signal cancelled
 signal dismissed(result: Dictionary)
-signal sfx(name: String)  ## audio stub: "tink", "snap", "crunch", "crack", "score_done"
+signal sfx(name: String)  ## audio stub: "tink", "snap", "crunch", "crack", "stock_crack", "score_done"
+## Live scoring feel changed: state "good" / "heavy" / "light", proximity 0..1 to the band edge.
+signal pressure_feel(state: String, proximity: float)
 
 enum Phase { IDLE, RELIEF, SCORE, BREAK_TOOL, BREAK_TENSION, BREAK_FX, RESULT, CRACKED, REPAIR }
 
@@ -60,11 +80,28 @@ const CONTINUE_RADIUS := 0.2
 const SUBSTEP := 0.04
 const PEAK_ZONE := ScoreLine.PEAK_ZONE
 const HUD_W := 340.0
-const REPAIR_BEADS := 5
-const REPAIR_RING := 0.35   ## in; a bead dropped farther than this from its spot misses
-const REPAIR_GREAT := 1.0 / 16.0  ## in; mean bead distance from the crack for a great repair
-const REPAIR_GOOD := 0.14         ## in; ... for a good one (worse is bad)
+## Repair seam: a crack sample counts as covered when a laid segment passes within REPAIR_TOL.
+const REPAIR_TOL := 0.08            ## in. TUNING: cut.repair_tol
+const REPAIR_COVER_GREAT := 0.9     ## covered fraction for a great repair. TUNING: cut.repair_cover_great
+const REPAIR_COVER_GOOD := 0.65     ## ... for a good one (less is bad). TUNING: cut.repair_cover_good
+const REPAIR_PRECISION_GREAT := 0.75  ## laid seam on the crack (within 2x tol) needed for great
+const REPAIR_PRECISION_GOOD := 0.5    ## ... and for good
+const REPAIR_SAMPLE := 0.02         ## in between coverage samples
+const REPAIR_MIN_SEG := 0.04        ## in; shorter drags are ignored (a plain click)
 const REPAIR_BAD_PENALTY := 6.0   ## points off the piece score for a bad repair
+## Pressure grace: seconds out of the band before samples skip / crush. TUNING: cut.pressure_grace
+const PRESSURE_GRACE := 0.4
+## Chance a blowout on an outline score runs out into the stock instead of the piece, and on a
+## relief score (those sit in the waste). An inside curve broken with no reliefs nearly always
+## runs into the piece. TUNING: cut.stock_side_outline / cut.stock_side_relief
+const STOCK_SIDE_OUTLINE := 0.35
+const STOCK_SIDE_RELIEF := 0.8
+const STOCK_SIDE_NO_RELIEF := 0.1
+## Cut score penalties (spec "Step scores"). TUNING: score.cut_proud / cut_undercut / cut_undercut_flaw
+const PROUD_PENALTY := 10.0
+const UNDERCUT_PENALTY := 30.0
+const UNDERCUT_FLAW_PENALTY := 3.0
+const FACTORY_TOL := GlassStock.FACTORY_TOL
 const SEAM_GOLD := Color("e0b23a")
 const TOP := 72.0
 const BOTTOM := 60.0
@@ -104,6 +141,27 @@ var scores: Array = []
 var cur := 0
 var relief_used := false
 var relief_needed := false
+var relief_counts := {}        ## edge index -> relief scores planned on that inside curve
+## Designer's simple Cut: set before start() (or glass_info.simple). No pressure, timing, blowouts.
+var simple_mode := false
+var simple := false
+var allowance := PieceInstance.GRIND_ALLOWANCE  ## in; score line distance outside the pattern line
+var score_poly := PackedVector2Array()  ## sheet frame: the line to trace (closed, round joins)
+var factory_rect := Rect2()     ## the real sheet (glass_info.sheet_rect); its sides are factory edges
+var instance_id := ""           ## PieceInstance id for this cut (kept through a repair)
+var stock_cracks: Array = []    ## [{pts: PackedVector2Array (sheet frame), score: int}]
+var prior_cracks: Array = []    ## stock cracks left on this sheet by earlier pieces (drawn only)
+var force_crack_side := ""      ## tests: "piece" / "stock" forces where a blowout crack runs
+var cut_geom: Dictionary = {}   ## last built {cut_poly, edge_tags, flaws, ...}
+
+## Live scoring feel for the sound (scripts/audio/sfx.gd reads these): the raw pressure state
+## ("good" / "heavy" / "light"), how close to the band edge (0 centre .. 1 at or past the edge),
+## which side is out (-1 light, +1 heavy, 0 in) and how much grace is left (1 .. 0).
+var pressure_state := "good"
+var edge_proximity := 0.0
+var out_of_band_side := 0
+var grace_left := 1.0
+var _out_t := 0.0
 
 var cutter_down := false
 var cutter_pos := Vector2.ZERO
@@ -123,8 +181,10 @@ var target_risk := 0.0             ## 0 (safe) .. 1 (very risky) for the current
 var breaks: Array = []
 var result: Dictionary = {}
 var crack_lines: Array = []
-var repair_targets := PackedVector2Array()  ## where each bead should go (inches)
-var repair_beads: Array = []  ## [{p: Vector2, err: float}]
+var repair_segments: Array = []  ## laid seam segments [{a: Vector2, b: Vector2}] (inches)
+var repair_dragging := false
+var _drag_a := Vector2.ZERO
+var _drag_b := Vector2.ZERO
 
 var rng := RandomNumberGenerator.new()
 var fx := RandomNumberGenerator.new()
@@ -202,12 +262,45 @@ func _exit_tree() -> void:
 
 # --- public API ----------------------------------------------------------------------------------
 
+## Declares this minigame's tunables in the debug menu (safe to call again).
+static func register_tuning() -> void:
+	Tuning.register("cut.pressure_grace", PRESSURE_GRACE, 0.0, 0.8, "Pressure grace out of band", "Cut", 0.01, "s")
+	Tuning.register("cut.relief_decay", ScoreLine.RELIEF_DECAY, 0.05, 0.95, "Each extra relief keeps this much risk", "Cut", 0.01, "")
+	Tuning.register("cut.relief_floor", ScoreLine.RELIEF_FLOOR, 0.0, 1.0, "Relief risk floor (x suggested)", "Cut", 0.01, "")
+	Tuning.register("cut.relief_max", float(ScoreLine.RELIEF_MAX), 1.0, 20.0, "Most reliefs per curve", "Cut", 1.0, "")
+	Tuning.register("cut.stock_side_outline", STOCK_SIDE_OUTLINE, 0.0, 1.0, "Blowout runs into stock (outline)", "Cut", 0.01, "")
+	Tuning.register("cut.stock_side_relief", STOCK_SIDE_RELIEF, 0.0, 1.0, "Blowout runs into stock (relief)", "Cut", 0.01, "")
+	Tuning.register("cut.stock_crack_width", GlassStock.CRACK_DEAD, 0.0, 0.5, "Stock lost along a crack", "Cut", 0.01, "in")
+	Tuning.register("cut.repair_tol", REPAIR_TOL, 0.01, 0.3, "Repair seam tolerance", "Cut", 0.005, "in")
+	Tuning.register("cut.repair_cover_great", REPAIR_COVER_GREAT, 0.0, 1.0, "Repair great: crack covered", "Cut", 0.01, "")
+	Tuning.register("cut.repair_cover_good", REPAIR_COVER_GOOD, 0.0, 1.0, "Repair good: crack covered", "Cut", 0.01, "")
+	Tuning.register("piece.foil_gap", PieceInstance.FOIL_GAP, 0.0, 1.0 / 16.0, "Foil gap (target = design - gap/2)", "Cut", 1.0 / 256.0, "in")
+	Tuning.register("score.cut_proud", PROUD_PENALTY, 0.0, 50.0, "Cut: x proud fraction", "Scoring", 0.5, "pts")
+	Tuning.register("score.cut_undercut", UNDERCUT_PENALTY, 0.0, 100.0, "Cut: x undercut fraction", "Scoring", 0.5, "pts")
+	Tuning.register("score.cut_undercut_flaw", UNDERCUT_FLAW_PENALTY, 0.0, 20.0, "Cut: per undercut flaw", "Scoring", 0.5, "pts")
+
+
+## Difficulty values, read live from the tuning menu (cut.<mode>.<field>).
+static func cfg_for(id: String) -> Dictionary:
+	var d: Dictionary = (DIFFICULTY.get(id, DIFFICULTY["artisan"]) as Dictionary).duplicate()
+	for k in ["band", "vmax", "tol", "drift", "rise", "decay", "qte"]:
+		d[k] = Tuning.get_f("cut.%s.%s" % [id, k], float(d[k]))
+	return d
+
+
+## piece_poly: the pattern line (target) in the sheet frame. glass_info keys besides the look:
+## risk, sheet_rect (the real sheet: its sides are factory edges), allowance (in; default the
+## tuned grind allowance), simple (Designer trace-only cut).
 func start(piece_poly: PackedVector2Array, glass_info: Dictionary = {}, difficulty := "artisan") -> void:
+	register_tuning()
 	piece = ScoreLine.clean_polygon(piece_poly)
 	glass = {"name": "Clear Cathedral", "color": Color("a9cbe0"), "texture": "smooth", "grain_deg": 0.0, "piece_label": ""}
 	glass.merge(glass_info, true)
 	diff_id = difficulty if DIFFICULTY.has(difficulty) else "artisan"
-	cfg = DIFFICULTY[diff_id]
+	cfg = cfg_for(diff_id)
+	simple = simple_mode or bool(glass.get("simple", false))
+	allowance = maxf(0.0, float(glass["allowance"]) if glass.has("allowance") else Tuning.get_f("cut.grind_allowance", PieceInstance.GRIND_ALLOWANCE))
+	instance_id = PieceInstance.new_id()
 	if rng_seed != 0:
 		rng.seed = rng_seed
 	else:
@@ -215,15 +308,27 @@ func start(piece_poly: PackedVector2Array, glass_info: Dictionary = {}, difficul
 	fx.seed = hash(String(glass["name"])) + 17
 	var bb := _bounds(piece).grow(1.25)
 	sheet = bb
+	factory_rect = Rect2()
 	if glass.get("sheet_rect") is Rect2:
 		var clip: Rect2 = (glass["sheet_rect"] as Rect2).intersection(bb)
 		if clip.has_area():
 			sheet = clip
-	edges = ScoreLine.analyze_piece(piece, sheet)
+		if bool(glass.get("factory", true)):
+			factory_rect = glass["sheet_rect"]
+	prior_cracks = []
+	for c in glass.get("prior_stock_cracks", []):
+		if c is PackedVector2Array and (c as PackedVector2Array).size() >= 2:
+			prior_cracks.append(c)
+	score_poly = PieceInstance.score_from_target(piece, allowance, _rect_poly(factory_rect) if factory_rect.has_area() else PackedVector2Array())
+	edges = _analyze_edges()
 	relief_needed = false
-	for e in edges:
-		if bool(e["needs_relief"]):
-			relief_needed = true
+	relief_counts = {}
+	if not simple:
+		for i in edges.size():
+			if bool(edges[i]["needs_relief"]):
+				relief_needed = true
+				relief_counts[i] = int(edges[i]["relief_rec"])
+	_refresh_reliefs()
 	relief_used = false
 	cutter_down = false
 	hold = false
@@ -233,9 +338,12 @@ func start(piece_poly: PackedVector2Array, glass_info: Dictionary = {}, difficul
 	breaks.clear()
 	break_queue.clear()
 	crack_lines.clear()
-	repair_targets = PackedVector2Array()
-	repair_beads.clear()
+	stock_cracks.clear()
+	repair_segments.clear()
+	repair_dragging = false
+	cut_geom = {}
 	_particles.clear()
+	_reset_feel()
 	result = {}
 	bi = 0
 	tool = ""
@@ -248,21 +356,157 @@ func start(piece_poly: PackedVector2Array, glass_info: Dictionary = {}, difficul
 		_flash("Trace each line in one pass", ACCENT)
 	if is_inside_tree():
 		grab_focus()
+	if scores.is_empty():  # every edge is a factory edge: nothing to score
+		_begin_break()
 	queue_redraw()
+
+
+## Edge analysis on the pattern line, then each edge's score line pushed out by the allowance.
+## Edges lying on a factory edge of the real sheet keep no score (straight and clean already).
+func _analyze_edges() -> Array:
+	var out := ScoreLine.analyze_piece(piece, sheet)
+	for e in out:
+		var pat: PackedVector2Array = e["pts"]
+		e["pattern"] = pat
+		e["factory"] = _on_factory(pat)
+		e["relief_rec"] = ScoreLine.relief_count(float(e["sagitta"]))
+		if bool(e["factory"]):
+			e["needs_relief"] = false
+		elif allowance > 0.0:
+			e["pts"] = ScoreLine.offset_edge(pat, piece, allowance)
+	# where two neighbouring score lines cross (inside corners), meet at the crossing
+	var n := out.size()
+	for i in n:
+		var ea: Dictionary = out[i]
+		var eb: Dictionary = out[(i + 1) % n]
+		if n < 2 or bool(ea["factory"]) or bool(eb["factory"]) or allowance <= 0.0:
+			continue
+		_join_at_crossing(ea, eb)
+	for e in out:
+		e["length"] = ScoreLine.polyline_length(e["pts"])
+		e["reliefs"] = []
+	return out
+
+
+## Trims the end of ea's score line and the start of eb's to the point where they cross, if they do
+## (checks the last / first few segments).
+func _join_at_crossing(ea: Dictionary, eb: Dictionary) -> void:
+	var pa: PackedVector2Array = ea["pts"]
+	var pb: PackedVector2Array = eb["pts"]
+	for i in range(pa.size() - 2, maxi(-1, pa.size() - 6), -1):
+		for j in mini(4, pb.size() - 1):
+			var x: Variant = Geometry2D.segment_intersects_segment(pa[i], pa[i + 1], pb[j], pb[j + 1])
+			if x != null:
+				var na := pa.slice(0, i + 1)
+				na.append(x)
+				var nb := PackedVector2Array([x])
+				nb.append_array(pb.slice(j + 1))
+				if na.size() >= 2 and nb.size() >= 2:
+					ea["pts"] = na
+					eb["pts"] = nb
+				return
+
+
+## True when every point of the pattern edge lies along one side of the real sheet.
+func _on_factory(pat: PackedVector2Array) -> bool:
+	if not factory_rect.has_area() or pat.size() < 2:
+		return false
+	var r := factory_rect
+	var sides := [[r.position, Vector2(r.end.x, r.position.y)], [Vector2(r.end.x, r.position.y), r.end],
+		[r.end, Vector2(r.position.x, r.end.y)], [Vector2(r.position.x, r.end.y), r.position]]
+	for sd in sides:
+		var ok := true
+		for p in pat:
+			if Geometry2D.get_closest_point_to_segment(p, sd[0], sd[1]).distance_to(p) > FACTORY_TOL:
+				ok = false
+				break
+		if ok and ScoreLine.polyline_length(pat) > 0.05:
+			return true
+	return false
 
 
 func recut() -> void:
 	start(piece, glass, diff_id)
 
 
-## Answer to the inside-curve prompt.
+## Answer to the inside-curve prompt: add the planned relief scores (relief_counts, default the
+## suggested number; change it with relief_more / relief_less first) or skip them all.
 func choose_relief(add: bool) -> void:
 	if phase != Phase.RELIEF:
 		return
-	relief_used = add
-	_build_queue(add)
+	if not add:
+		for k in relief_counts:
+			relief_counts[k] = 0
+	_refresh_reliefs()
+	relief_used = relief_total() > 0
+	_build_queue(relief_used)
 	phase = Phase.SCORE
-	_flash("Relief scores marked in red" if add else "No reliefs: careful on that curve", ACCENT if add else ORANGE)
+	_flash("%d relief score%s marked in red" % [relief_total(), "" if relief_total() == 1 else "s"] if relief_used else "No reliefs: careful on that curve", ACCENT if relief_used else ORANGE)
+
+
+static func relief_max() -> int:
+	return maxi(1, Tuning.get_i("cut.relief_max", ScoreLine.RELIEF_MAX))
+
+
+## One more relief score on every inside curve (up to relief_max). Returns the new total.
+func relief_more() -> int:
+	if phase == Phase.RELIEF:
+		for k in relief_counts:
+			relief_counts[k] = mini(relief_max(), int(relief_counts[k]) + 1)
+		_refresh_reliefs()
+		queue_redraw()
+	return relief_total()
+
+
+## One fewer on every inside curve; curves stay together, so all reach 0 at the same press.
+func relief_less() -> int:
+	if phase == Phase.RELIEF:
+		var all_one := true
+		for k in relief_counts:
+			if int(relief_counts[k]) > 1:
+				all_one = false
+		for k in relief_counts:
+			relief_counts[k] = 0 if all_one else maxi(1, int(relief_counts[k]) - 1)
+		_refresh_reliefs()
+		queue_redraw()
+	return relief_total()
+
+
+## Sets the relief count on one inside curve (edge index), or on all of them (edge -1).
+func set_relief_count(n: int, edge := -1) -> void:
+	for k in relief_counts:
+		if edge < 0 or int(k) == edge:
+			relief_counts[k] = clampi(n, 0, relief_max())
+	_refresh_reliefs()
+	queue_redraw()
+
+
+func relief_total() -> int:
+	var t := 0
+	for k in relief_counts:
+		t += int(relief_counts[k])
+	return t
+
+
+## Regenerates each inside curve's planned relief lines for its current count.
+func _refresh_reliefs() -> void:
+	for i in edges.size():
+		var e: Dictionary = edges[i]
+		var n := int(relief_counts.get(i, 0))
+		e["reliefs"] = ScoreLine.relief_lines(e["pts"], score_poly if score_poly.size() >= 3 else piece, sheet, n) if bool(e["needs_relief"]) and n > 0 else []
+
+
+## Blowout risk of inside curve `edge` (right pliers, perfect release) with `n` reliefs
+## (n < 0: its current count). {risk, minimized (one more would not help), count, rec}.
+func relief_preview(edge: int, n := -1) -> Dictionary:
+	var e: Dictionary = edges[edge]
+	var cnt := int(relief_counts.get(edge, 0)) if n < 0 else n
+	var f := {"kind": "concave", "tightness": e["tightness"], "needs_relief": true, "timing": 1.0, "tool_ok": true,
+		"relief_count": cnt, "relief_rec": int(e["relief_rec"]), "relief_done": cnt > 0}
+	var risk := ScoreLine.blowout_probability(f)
+	f["relief_count"] = cnt + 1
+	var nxt := ScoreLine.blowout_probability(f)
+	return {"risk": risk, "minimized": risk - nxt < 0.005 or cnt >= relief_max(), "count": cnt, "rec": int(e["relief_rec"])}
 
 
 func current_score() -> Dictionary:
@@ -280,7 +524,7 @@ func cutter_press(p: Vector2) -> bool:
 	if phase != Phase.SCORE or cutter_down:
 		return false
 	var sc := current_score()
-	if p.distance_to(cutter_anchor()) > START_RADIUS:
+	if p.distance_to(cutter_anchor()) > Tuning.get_f("cut.start_radius", START_RADIUS):
 		_flash("Set the wheel down on the marker", ORANGE)
 		return false
 	if bool(sc["started"]):
@@ -291,6 +535,7 @@ func cutter_press(p: Vector2) -> bool:
 	cutter_pos = p
 	_last = p
 	pressure = band_center
+	_out_t = 0.0
 	return true
 
 
@@ -302,6 +547,7 @@ func cutter_release() -> void:
 	if not cutter_down:
 		return
 	cutter_down = false
+	_reset_feel()
 	var sc := current_score()
 	if phase == Phase.SCORE and not sc.is_empty() and not bool(sc["done"]):
 		_flash("Lifted mid-line: one pass per line!", ORANGE)
@@ -322,6 +568,45 @@ func band_high() -> float:
 ## Current cursor gauge reading ({"bars", "dir"}, see ScoreLine.gauge_state).
 func gauge() -> Dictionary:
 	return ScoreLine.gauge_state(pressure, band_low(), band_high())
+
+
+## Seconds of grace out of the band (live tunable).
+static func pressure_grace() -> float:
+	return maxf(0.0, Tuning.get_f("cut.pressure_grace", PRESSURE_GRACE))
+
+
+func _reset_feel() -> void:
+	_out_t = 0.0
+	grace_left = 1.0
+	out_of_band_side = 0
+	edge_proximity = 0.0
+	if pressure_state != "good":
+		pressure_state = "good"
+		pressure_feel.emit("good", 0.0)
+
+
+## Updates pressure_state / edge_proximity / grace for this frame (cutter down while scoring).
+func _update_feel(dt: float) -> void:
+	if simple or not cutter_down:
+		_reset_feel()
+		return
+	var lo := band_low()
+	var hi := band_high()
+	var half := maxf((hi - lo) * 0.5, 1e-4)
+	var st := "light" if pressure < lo else ("heavy" if pressure > hi else "good")
+	edge_proximity = clampf(absf(pressure - band_center) / half, 0.0, 1.0)
+	out_of_band_side = -1 if st == "light" else (1 if st == "heavy" else 0)
+	_out_t = _out_t + dt if st != "good" else 0.0
+	var g := pressure_grace()
+	grace_left = 1.0 if st == "good" else (clampf(1.0 - _out_t / g, 0.0, 1.0) if g > 0.0 else 0.0)
+	if st != pressure_state:
+		pressure_state = st
+		pressure_feel.emit(st, edge_proximity)
+
+
+## True while the pressure is out of the band but still inside the grace time.
+func in_grace() -> bool:
+	return pressure_state != "good" and _out_t <= pressure_grace()
 
 
 func set_gauge_enabled(on: bool, persist := true) -> void:
@@ -363,6 +648,8 @@ func tension_hold(down: bool) -> void:
 		_snap()
 
 
+# --- repair ----------------------------------------------------------------------------------------
+
 ## Start the repair of a blown-out piece. Returns false unless the piece is cracked.
 func begin_repair() -> bool:
 	if phase != Phase.CRACKED:
@@ -370,84 +657,167 @@ func begin_repair() -> bool:
 	if crack_lines.is_empty() or (crack_lines[0] as PackedVector2Array).size() < 2:
 		var c := _centroid(piece)
 		crack_lines = [PackedVector2Array([c - Vector2(0.6, 0.2), c + Vector2(0.6, 0.2)])]
-	var main_crack: PackedVector2Array = crack_lines[0]
-	var length := ScoreLine.polyline_length(main_crack)
-	repair_targets = PackedVector2Array()
-	for i in REPAIR_BEADS:
-		repair_targets.append(ScoreLine.point_at(main_crack, length * (i + 0.5) / REPAIR_BEADS))
-	repair_beads.clear()
+	repair_segments.clear()
+	repair_dragging = false
 	phase = Phase.REPAIR
 	kintsugi_requested.emit(result)
-	_flash("Lay the seam: click along the crack", SEAM_GOLD)
+	_flash("Lay the seam: drag lines along the crack", SEAM_GOLD)
 	queue_redraw()
 	return true
 
 
-## Next bead spot, or Vector2.INF when the seam is done.
-func repair_target() -> Vector2:
-	return repair_targets[repair_beads.size()] if repair_beads.size() < repair_targets.size() else Vector2.INF
+func repair_drag_start(p: Vector2) -> bool:
+	if phase != Phase.REPAIR:
+		return false
+	repair_dragging = true
+	_drag_a = p
+	_drag_b = p
+	queue_redraw()
+	return true
 
 
-## Drop the next bead at `p` (inches). Error = distance to the nearest crack line, or REPAIR_RING
-## when the click misses the bead's spot. Returns the bead dict, {} outside the repair.
-func repair_press(p: Vector2) -> Dictionary:
-	if phase != Phase.REPAIR or repair_beads.size() >= repair_targets.size():
+func repair_drag_move(p: Vector2) -> void:
+	if repair_dragging:
+		_drag_b = p
+		queue_redraw()
+
+
+## Ends the drag: lays a straight seam segment from the press to `p` (inches). Returns the
+## segment {a, b, on (fraction of it on the crack)}, or {} for a click or outside the repair.
+func repair_drag_end(p: Vector2) -> Dictionary:
+	if phase != Phase.REPAIR or not repair_dragging:
 		return {}
-	var err := REPAIR_RING
-	if p.distance_to(repair_target()) <= REPAIR_RING:
-		err = INF
-		for cl in crack_lines:
-			if (cl as PackedVector2Array).size() >= 2:
-				err = minf(err, ScoreLine.distance_to_polyline(p, cl))
-		err = minf(err, REPAIR_RING)
-	var bead := {"p": p, "err": err}
-	repair_beads.append(bead)
+	repair_dragging = false
+	_drag_b = p
+	if _drag_a.distance_to(p) < REPAIR_MIN_SEG:
+		queue_redraw()
+		return {}
+	var seg := {"a": _drag_a, "b": p}
+	seg["on"] = _segment_on_crack(seg)
+	repair_segments.append(seg)
 	_spawn_chips(p, 3, 120.0, SEAM_GOLD)
 	sfx.emit("tink")
-	if err <= REPAIR_GREAT:
-		_flash("Right on the line", SEAM_GOLD)
-	elif err < REPAIR_RING:
-		_flash("A little off", ACCENT)
+	var cov := repair_coverage()
+	if float(seg["on"]) >= 0.8:
+		_flash("On the crack  %d%% covered" % roundi(cov * 100.0), SEAM_GOLD)
+	elif float(seg["on"]) >= 0.4:
+		_flash("A little off  %d%% covered" % roundi(cov * 100.0), ACCENT)
 	else:
 		_flash("Missed the crack", ORANGE)
-	if repair_beads.size() >= repair_targets.size():
-		_finish_repair()
+	if cov >= 0.999:
+		repair_finish()
 	queue_redraw()
-	return bead
+	return seg
 
 
-## Quality from bead errors (inches): mean within REPAIR_GREAT and no miss = great,
-## mean within REPAIR_GOOD = good, else bad.
-static func repair_quality_for(errors: Array) -> String:
-	if errors.is_empty():
-		return "bad"
-	var sum := 0.0
-	var worst := 0.0
-	for e in errors:
-		sum += float(e)
-		worst = maxf(worst, float(e))
-	var mean := sum / errors.size()
-	if mean <= REPAIR_GREAT and worst < REPAIR_RING:
+## Convenience for tests and scripts: one whole drag from a to b.
+func repair_lay(a: Vector2, b: Vector2) -> Dictionary:
+	if not repair_drag_start(a):
+		return {}
+	repair_drag_move(b)
+	return repair_drag_end(b)
+
+
+## Takes back the last segment (right-click / Backspace).
+func repair_undo() -> bool:
+	if phase != Phase.REPAIR or repair_segments.is_empty():
+		return false
+	repair_segments.pop_back()
+	queue_redraw()
+	return true
+
+
+## Crack sample points every REPAIR_SAMPLE in along all crack lines.
+func _crack_samples() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for cl in crack_lines:
+		var pl: PackedVector2Array = cl
+		if pl.size() < 2:
+			continue
+		var l := ScoreLine.polyline_length(pl)
+		var n := maxi(1, ceili(l / REPAIR_SAMPLE))
+		for k in n + 1:
+			out.append(ScoreLine.point_at(pl, l * float(k) / n))
+	return out
+
+
+static func repair_tol() -> float:
+	return Tuning.get_f("cut.repair_tol", REPAIR_TOL)
+
+
+## Fraction of the crack path within the seam tolerance of a laid segment (0..1).
+func repair_coverage() -> float:
+	var pts := _crack_samples()
+	if pts.is_empty():
+		return 0.0
+	var tol := repair_tol()
+	var hit := 0
+	for p in pts:
+		for sg in repair_segments:
+			if Geometry2D.get_closest_point_to_segment(p, sg["a"], sg["b"]).distance_to(p) <= tol:
+				hit += 1
+				break
+	return float(hit) / pts.size()
+
+
+func _segment_on_crack(sg: Dictionary) -> float:
+	var a: Vector2 = sg["a"]
+	var b: Vector2 = sg["b"]
+	var n := maxi(1, ceili(a.distance_to(b) / REPAIR_SAMPLE))
+	var on := 0
+	for k in n + 1:
+		var p := a.lerp(b, float(k) / n)
+		var d := INF
+		for cl in crack_lines:
+			if (cl as PackedVector2Array).size() >= 2:
+				d = minf(d, ScoreLine.distance_to_polyline(p, cl))
+		if d <= repair_tol() * 2.0:
+			on += 1
+	return float(on) / (n + 1)
+
+
+## Length-weighted fraction of the laid seam lying on the crack (1 with nothing laid).
+func repair_precision() -> float:
+	var tot := 0.0
+	var on := 0.0
+	for sg in repair_segments:
+		var l := (sg["a"] as Vector2).distance_to(sg["b"])
+		tot += l
+		on += l * float(sg.get("on", _segment_on_crack(sg)))
+	return on / tot if tot > 0.0 else 1.0
+
+
+## great: crack covered >= cut.repair_cover_great with most of the seam on it; good: covered >=
+## cut.repair_cover_good with at least half on it; anything else is bad.
+static func repair_quality_from(coverage: float, precision := 1.0) -> String:
+	if coverage >= Tuning.get_f("cut.repair_cover_great", REPAIR_COVER_GREAT) and precision >= REPAIR_PRECISION_GREAT:
 		return "great"
-	if mean <= REPAIR_GOOD:
+	if coverage >= Tuning.get_f("cut.repair_cover_good", REPAIR_COVER_GOOD) and precision >= REPAIR_PRECISION_GOOD:
 		return "good"
 	return "bad"
 
 
+## Seal the seam with what is laid (Enter / "Seal it").
+func repair_finish() -> bool:
+	if phase != Phase.REPAIR:
+		return false
+	repair_dragging = false
+	_finish_repair()
+	return true
+
+
 func _finish_repair() -> void:
-	var errs: Array = repair_beads.map(func(b: Dictionary) -> float: return float(b["err"]))
-	var q := repair_quality_for(errs)
+	var cov := repair_coverage()
+	var prec := repair_precision()
+	var q := repair_quality_from(cov, prec)
 	for b in breaks:
-		if not bool(b["clean"]):
+		if not bool(b["clean"]) and not bool(b.get("stock", false)):
 			b["clean"] = true  # the seam holds the break together
 			b["repaired"] = true
-	result = _make_result(false)
-	var mean := 0.0
-	for e in errs:
-		mean += float(e)
 	var pen := REPAIR_BAD_PENALTY if q == "bad" else 0.0
-	result.merge({"repaired": true, "repair_quality": q, "repair_error": snappedf(mean / maxf(1.0, errs.size()), 0.001),
-		"repair_penalty": pen, "saved_it": q == "great", "perfect": false}, true)
+	result = _make_result(false, {"repaired": true, "repair_quality": q})
+	result.merge({"repaired": true, "repair_quality": q, "repair_coverage": snappedf(cov, 0.001),
+		"repair_precision": snappedf(prec, 0.001), "repair_penalty": pen, "saved_it": q == "great", "perfect": false}, true)
 	if pen > 0.0:
 		result["total"] = maxf(0.0, float(result["total"]) - pen)
 		result["grade"] = ScoreLine.grade_for(float(result["total"]))
@@ -463,11 +833,17 @@ func _finish_repair() -> void:
 ## Blowout factors for breaking `sc` with the current tool at the given timing.
 func break_factors(sc: Dictionary, timing: float, with_tool := "") -> Dictionary:
 	var t := with_tool if with_tool != "" else tool
+	var ei := int(sc.get("edge", -1))
+	var e: Dictionary = edges[ei] if ei >= 0 and ei < edges.size() else {}
+	var n := int(relief_counts.get(ei, 0))
+	if n == 0 and relief_used and bool(sc.get("needs_relief", false)):
+		n = int(e.get("relief_rec", 1))  # relief_used set by hand: the suggested count
 	return {
 		"gap_fraction": ScoreLine.gap_fraction(sc["gaps"], float(sc["length"])),
 		"crush": sc["crush"], "restarts": sc["restarts"], "backtracks": sc["backtracks"],
 		"kind": sc["kind"], "tightness": sc["tightness"], "needs_relief": sc["needs_relief"],
-		"relief_done": relief_used, "tool_ok": t == String(sc["tool"]), "timing": timing,
+		"relief_done": n > 0, "relief_count": n, "relief_rec": int(e.get("relief_rec", 1)),
+		"tool_ok": t == String(sc["tool"]), "timing": timing,
 	}
 
 
@@ -497,10 +873,10 @@ static func risk_color(r: float) -> Color:
 ## off-centre when risky. The side alternates by score so the player cannot autopilot.
 func break_target(sc: Dictionary) -> Vector2:
 	var r := break_risk(sc)
-	var w := lerpf(TARGET_W_SAFE, TARGET_W_RISKY, r)
+	var w := lerpf(Tuning.get_f("cut.target_w_safe", TARGET_W_SAFE), Tuning.get_f("cut.target_w_risky", TARGET_W_RISKY), r)
 	var idx := scores.find(sc)
 	var side := -1.0 if (maxi(idx, 0) + int(sc.get("edge", 0))) % 2 == 1 else 1.0
-	var c := 0.5 + side * TARGET_OFFSET_MAX * r
+	var c := clampf(0.5 + side * Tuning.get_f("cut.target_offset_max", TARGET_OFFSET_MAX) * r, w * 0.5, 1.0 - w * 0.5)
 	return Vector2(c - w * 0.5, c + w * 0.5)
 
 
@@ -521,6 +897,7 @@ func in_target(t: float) -> bool:
 
 ## Advance the simulation (called from _process; tests call it directly).
 func step(dt: float) -> void:
+	cfg = cfg_for(diff_id)  # live tuning
 	_time += dt
 	_step_fx(dt)
 	match phase:
@@ -544,6 +921,7 @@ func _process(delta: float) -> void:
 
 func _new_score(pts: PackedVector2Array, kind: String, edge: int, relief: bool, e: Dictionary) -> Dictionary:
 	return {
+		"pattern": PackedVector2Array() if relief else e.get("pattern", pts),
 		"pts": pts, "length": ScoreLine.polyline_length(pts), "kind": kind, "edge": edge, "relief": relief,
 		"samples": [], "s": 0.0, "done": false, "started": false, "restarts": 0, "backtracks": 0,
 		"crush": 0, "gaps": [], "broken": false, "chips": [],
@@ -557,6 +935,8 @@ func _build_queue(with_relief: bool) -> void:
 	scores.clear()
 	for i in edges.size():
 		var e: Dictionary = edges[i]
+		if bool(e.get("factory", false)):
+			continue  # lies on the sheet's factory edge: already straight and clean
 		scores.append(_new_score(e["pts"], e["kind"], i, false, e))
 		if with_relief and bool(e["needs_relief"]):
 			for r in e["reliefs"]:
@@ -566,11 +946,17 @@ func _build_queue(with_relief: bool) -> void:
 
 func _step_score(dt: float) -> void:
 	var drift := float(cfg["drift"])
-	band_center = 0.56 + drift * sin(_time * DRIFT_FREQ_SLOW + _tex_phase) + drift * 0.45 * sin(_time * DRIFT_FREQ_FAST)
+	band_center = 0.56 + drift * sin(_time * Tuning.get_f("cut.drift_freq_slow", DRIFT_FREQ_SLOW) + _tex_phase) + drift * 0.45 * sin(_time * Tuning.get_f("cut.drift_freq_fast", DRIFT_FREQ_FAST))
+	if scores.is_empty():
+		return
 	if bool(scores[0]["started"]):
 		score_time += dt
+	if simple:
+		pressure = band_center  # trace-only: no pressure to manage
 	if cutter_down:
-		pressure = clampf(pressure + (float(cfg["rise"]) if hold else -float(cfg["decay"])) * dt, 0.0, 1.0)
+		if not simple:
+			pressure = clampf(pressure + (float(cfg["rise"]) if hold else -float(cfg["decay"])) * dt, 0.0, 1.0)
+		_update_feel(dt)
 		var d := _last.distance_to(cutter_pos)
 		speed = lerpf(speed, d / maxf(dt, 1e-4), clampf(dt * 12.0, 0.0, 1.0))
 		if d > 0.0005:
@@ -615,8 +1001,22 @@ func _trace_point(q: Vector2) -> void:
 	else:
 		_off_line = false
 		s = minf(s, prev_s + 0.3)
-	var st := ScoreLine.pressure_state(pressure, band_low(), band_high())
-	(sc["samples"] as Array).append({"s": s, "dev": dev, "pressure": pressure, "st": st, "p": q})
+	var raw := ScoreLine.pressure_state(pressure, band_low(), band_high())
+	var st := raw
+	var graced := false
+	if simple:
+		st = ScoreLine.ST_OK
+	elif raw != ScoreLine.ST_OK and _out_t <= pressure_grace():
+		st = ScoreLine.ST_OK  # still inside the reaction grace
+		graced = true
+	var smp := {"s": s, "dev": dev, "pressure": pressure, "st": st, "p": q}
+	if graced:
+		smp["grace"] = true
+	if not bool(sc["relief"]):
+		var sd := ScoreLine.signed_distance(q, piece)
+		smp["sd"] = sd
+		smp["jdev"] = ScoreLine.judged_dev(sd, allowance, float(cfg["tol"]))
+	(sc["samples"] as Array).append(smp)
 	if st == ScoreLine.ST_CRUSH:
 		if not _crushing:
 			sc["crush"] = int(sc["crush"]) + 1
@@ -644,7 +1044,7 @@ func _finish_score(q: Vector2) -> void:
 		_begin_break()
 		return
 	var nx := current_score()
-	if (nx["pts"] as PackedVector2Array)[0].distance_to(q) <= CONTINUE_RADIUS:
+	if (nx["pts"] as PackedVector2Array)[0].distance_to(q) <= Tuning.get_f("cut.continue_radius", CONTINUE_RADIUS):
 		nx["started"] = true
 		_flash("Corner: keep rolling", GREEN)
 	else:
@@ -656,6 +1056,7 @@ func _finish_score(q: Vector2) -> void:
 
 func _begin_break() -> void:
 	phase = Phase.BREAK_TOOL
+	_reset_feel()
 	break_queue.clear()
 	for i in scores.size():
 		if bool(scores[i]["relief"]):
@@ -665,6 +1066,16 @@ func _begin_break() -> void:
 			break_queue.append(i)
 	bi = 0
 	breaks.clear()
+	if simple or break_queue.is_empty():
+		# trace-only cut: every score runs out clean, no pliers, no timing, no blowouts
+		for i in break_queue:
+			var sc: Dictionary = scores[int(i)]
+			sc["broken"] = true
+			breaks.append({"score": i, "q": 1.0, "prob": 0.0, "clean": true, "tool": String(sc["tool"])})
+		sfx.emit("snap")
+		bi = break_queue.size()
+		_next_break()
+		return
 	_flash("Scored! Now break them out", GREEN)
 
 
@@ -677,7 +1088,7 @@ func _step_tension(dt: float) -> void:
 
 ## Tension meter phase speed (rad/s) after holding for `held` seconds.
 func tension_rate(held: float) -> float:
-	return (TENSION_BASE + held * TENSION_ACCEL) * float(cfg["qte"])
+	return (Tuning.get_f("cut.tension_base", TENSION_BASE) + held * Tuning.get_f("cut.tension_accel", TENSION_ACCEL)) * float(cfg["qte"])
 
 
 func _snap() -> void:
@@ -686,19 +1097,32 @@ func _snap() -> void:
 	var prob := ScoreLine.blowout_probability(break_factors(sc, q))
 	prob = clampf(prob * (1.0 + float(glass.get("risk", 0.0))), 0.0, 1.0)  # CutSafety risk from the job
 	var blew := ScoreLine.roll_blowout(prob, rng)
-	breaks.append({"score": break_queue[bi], "q": q, "prob": prob, "clean": not blew, "tool": tool})
+	var brk := {"score": break_queue[bi], "q": q, "prob": prob, "clean": not blew, "tool": tool}
+	breaks.append(brk)
 	sc["broken"] = true
 	var pts: PackedVector2Array = sc["pts"]
 	for k in 6:
 		_spawn_chips(ScoreLine.point_at(pts, fx.randf() * float(sc["length"])), 3, 260.0, glass["color"])
 	if blew:
-		_make_crack(sc)
-		_shake = 1.0
-		sfx.emit("crack")
-		_flash("CRACK!  The piece blew out", RED)
-		phase = Phase.CRACKED
-		result = _make_result(true)
-		blowout.emit(result)
+		var lines := _make_crack(sc, _crack_into_piece(sc))
+		if crack_hits_piece(lines):
+			crack_lines = lines
+			_shake = 1.0
+			sfx.emit("crack")
+			_flash("CRACK!  The piece blew out", RED)
+			phase = Phase.CRACKED
+			result = _make_result(true)
+			blowout.emit(result)
+			return
+		# the crack ran out into the stock: the piece is fine, the offcut takes the damage
+		brk["stock"] = true
+		for l in lines:
+			stock_cracks.append({"pts": l, "score": break_queue[bi]})
+		_shake = 0.7
+		sfx.emit("stock_crack")
+		_flash("Blowout in the stock: the piece is fine", ORANGE)
+		phase = Phase.BREAK_FX
+		_fx_timer = 1.0
 		return
 	_shake = 0.55 if q >= PEAK_ZONE else 0.3
 	sfx.emit("snap")
@@ -733,21 +1157,82 @@ func _next_break() -> void:
 		tension = 0.0
 
 
-func _make_crack(sc: Dictionary) -> void:
-	crack_lines.clear()
+## Which way a blowout crack runs: into the piece (true) or out into the stock. Relief scores sit
+## in the waste, so theirs mostly run into the stock; an inside curve broken with no reliefs
+## nearly always runs into the piece.
+func _crack_into_piece(sc: Dictionary) -> bool:
+	if force_crack_side != "":
+		return force_crack_side == "piece"
+	var stock_chance := Tuning.get_f("cut.stock_side_outline", STOCK_SIDE_OUTLINE)
+	if bool(sc["relief"]):
+		stock_chance = Tuning.get_f("cut.stock_side_relief", STOCK_SIDE_RELIEF)
+	elif String(sc["kind"]) == "concave" and bool(sc["needs_relief"]) and int(relief_counts.get(int(sc["edge"]), 0)) == 0:
+		stock_chance = STOCK_SIDE_NO_RELIEF
+	return rng.randf() >= stock_chance
+
+
+## Crack polylines (sheet frame) from a blowout on `sc`: the main run plus small branches.
+## into_piece: it heads into the pattern; else away from it, out across the stock.
+func _make_crack(sc: Dictionary, into_piece := true) -> Array:
+	var out: Array = []
 	var pts: PackedVector2Array = sc["pts"]
-	var s := float(sc["length"]) * fx.randf_range(0.35, 0.65)
+	var relief := bool(sc["relief"])
+	var s := float(sc["length"]) * (fx.randf_range(0.02, 0.08) if relief and into_piece else fx.randf_range(0.35, 0.65))
 	var p := ScoreLine.point_at(pts, s)
 	var n := ScoreLine.tangent_at(pts, s).orthogonal()
-	if not Geometry2D.is_point_in_polygon(p + n * 0.05, piece):
+	var reach := allowance + 0.12
+	if into_piece:
+		if not Geometry2D.is_point_in_polygon(p + n * reach, piece):
+			n = -n
+		if not Geometry2D.is_point_in_polygon(p + n * reach, piece):
+			n = (_centroid(piece) - p).normalized()
+		var main := _jagged(p, n, 9)
+		out.append(main)
+		if main.size() > 4:
+			out.append(_jagged(main[3], n.rotated(0.9), 4))
+			out.append(_jagged(main[main.size() / 2 + 1], n.rotated(-0.8), 3))
+		return out
+	if relief:
+		if fx.randf() < 0.5:
+			n = -n
+	elif Geometry2D.is_point_in_polygon(p + n * reach, piece):
 		n = -n
-	if not Geometry2D.is_point_in_polygon(p + n * 0.05, piece):
-		n = (_centroid(piece) - p).normalized()
-	var main := _jagged(p, n, 9)
-	crack_lines.append(main)
-	if main.size() > 4:
-		crack_lines.append(_jagged(main[3], n.rotated(0.9), 4))
-		crack_lines.append(_jagged(main[main.size() / 2 + 1], n.rotated(-0.8), 3))
+	var run := _jagged_out(p, n, 7)
+	out.append(run)
+	if run.size() > 3:
+		out.append(_jagged_out(run[2], n.rotated(0.8 if fx.randf() < 0.5 else -0.8), 3))
+	return out
+
+
+## Jagged crack heading out across the stock: stops at the blank's edge; if it wanders into the
+## piece the point is kept and it stops there (the piece then counts as hit).
+func _jagged_out(from: Vector2, dir: Vector2, segs: int) -> PackedVector2Array:
+	var out := PackedVector2Array([from])
+	var p := from
+	for k in segs:
+		var d := dir.rotated(fx.randf_range(-0.5, 0.5))
+		var np := p + d * fx.randf_range(0.2, 0.45)
+		if not sheet.has_point(np):
+			np = p + d * minf(ScoreLine.ray_to_rect(p, d, sheet), 0.45) if sheet.has_point(p) else np
+			out.append(np)
+			break
+		out.append(np)
+		p = np
+		if Geometry2D.is_point_in_polygon(np, piece):
+			break
+	return out
+
+
+## True when any crack line reaches the pattern (the piece itself).
+func crack_hits_piece(lines: Array) -> bool:
+	for l in lines:
+		var pl: PackedVector2Array = l
+		for q in pl:
+			if Geometry2D.is_point_in_polygon(q, piece):
+				return true
+		if pl.size() >= 2 and not Geometry2D.intersect_polyline_with_polygon(pl, piece).is_empty():
+			return true
+	return false
 
 
 func _jagged(from: Vector2, dir: Vector2, segs: int) -> PackedVector2Array:
@@ -763,7 +1248,7 @@ func _jagged(from: Vector2, dir: Vector2, segs: int) -> PackedVector2Array:
 	return out
 
 
-func _make_result(cracked: bool) -> Dictionary:
+func _make_result(cracked: bool, extra := {}) -> Dictionary:
 	var all_samples: Array = []
 	var restarts := 0
 	var backtracks := 0
@@ -786,17 +1271,167 @@ func _make_result(cracked: bool) -> Dictionary:
 	var min_q := 1.0
 	for b in breaks:
 		min_q = minf(min_q, float(b["q"]))
+	var judge := judge_outline()
+	var pen := Tuning.get_f("score.cut_proud", PROUD_PENALTY) * float(judge["proud_frac"]) \
+		+ Tuning.get_f("score.cut_undercut", UNDERCUT_PENALTY) * float(judge["undercut_frac"]) \
+		+ Tuning.get_f("score.cut_undercut_flaw", UNDERCUT_FLAW_PENALTY) * (judge["undercuts"] as Array).size()
+	if pen > 0.0:
+		r["total"] = snappedf(clampf(float(r["total"]) - pen, 0.0, 100.0), 0.1)
+		r["grade"] = ScoreLine.grade_for(float(r["total"]))
+	var stock_lines: Array = []
+	for c in stock_cracks:
+		stock_lines.append(c["pts"])
 	r.merge({
 		"cracked": cracked, "restarts": restarts, "backtracks": backtracks, "crush": crush,
 		"gap_in": snappedf(gap_in, 0.01), "time": snappedf(score_time, 0.1), "par": snappedf(par, 0.1),
 		"relief_needed": relief_needed, "relief_used": relief_used, "relief_ok": relief_used or not relief_needed,
+		"relief_count": relief_total(),
 		"min_timing": min_q if not breaks.is_empty() else 0.0, "difficulty": diff_id,
 		"glass": glass.duplicate(), "piece": piece, "repaired": false, "repair_quality": "",
+		"simple": simple, "allowance": allowance, "instance_id": instance_id,
+		"undercut_frac": snappedf(float(judge["undercut_frac"]), 0.001), "proud_frac": snappedf(float(judge["proud_frac"]), 0.001),
+		"undercut_flaws": (judge["undercuts"] as Array).size(), "allowance_penalty": snappedf(pen, 0.1),
+		"stock_cracks": breaks.filter(func(b: Dictionary) -> bool: return bool(b.get("stock", false))).size(),
+		"stock_crack_lines": stock_lines,
 	}, true)
 	if cracked:
 		r["grade"] = "C"
+	cut_geom = build_cut_geometry(cracked, bool(extra.get("repaired", false)), String(extra.get("repair_quality", "")), judge)
+	r.merge(cut_geom, true)
 	r["perfect"] = ScoreLine.is_perfect(r)
 	return r
+
+
+## Judges every outline sample by its signed distance from the pattern line (see
+## ScoreLine.allowance_zone). {undercut_frac, proud_frac, undercuts: [{type: "undercut", pos,
+## size (run length, in), depth (in)}]}.
+func judge_outline() -> Dictionary:
+	var n := 0
+	var n_under := 0
+	var n_proud := 0
+	var flaws: Array = []
+	var tol := float(cfg["tol"])
+	for sc in scores:
+		if bool(sc["relief"]):
+			continue
+		var run: Array = []
+		var smp: Array = sc["samples"]
+		for i in smp.size() + 1:
+			var zone := "ok"
+			if i < smp.size():
+				var x: Dictionary = smp[i]
+				if not x.has("sd") or float(x["dev"]) > 0.5:
+					continue
+				n += 1
+				zone = ScoreLine.allowance_zone(float(x["sd"]), allowance, tol)
+				if zone == "proud":
+					n_proud += 1
+				elif zone == "undercut":
+					n_under += 1
+					run.append(x)
+			if zone != "undercut" and not run.is_empty():
+				var deepest: Dictionary = run[0]
+				for y in run:
+					if float(y["sd"]) < float(deepest["sd"]):
+						deepest = y
+				var length := absf(float(run[run.size() - 1]["s"]) - float(run[0]["s"]))
+				flaws.append({"type": "undercut", "pos": deepest["p"], "size": snappedf(maxf(length, SUBSTEP), 0.001),
+					"depth": snappedf(-float(deepest["sd"]), 0.001), "score": scores.find(sc)})
+				run.clear()
+	return {"undercut_frac": float(n_under) / n if n > 0 else 0.0, "proud_frac": float(n_proud) / n if n > 0 else 0.0,
+		"undercuts": flaws, "samples": n}
+
+
+## The piece as it came off the sheet (sheet frame): the outline score traces joined in edge
+## order (factory edges follow the sheet edge), clipped to the blank; the face overlapping the
+## pattern most is the piece. Returns {cut_poly, score_poly, edge_tags, flaws, cracks}.
+func build_cut_geometry(cracked := false, repaired := false, repair_q := "", judge: Dictionary = {}) -> Dictionary:
+	var loop := PackedVector2Array()
+	var chips: Array = []
+	for i in edges.size():
+		var e: Dictionary = edges[i]
+		if bool(e.get("factory", false)):
+			for p in e["pattern"]:
+				loop.append(_snap_to_rect(p, factory_rect))
+			continue
+		var sc: Dictionary = {}
+		for x in scores:
+			if int(x["edge"]) == i and not bool(x["relief"]):
+				sc = x
+		var pts := PackedVector2Array()
+		if not sc.is_empty():
+			var last := Vector2.INF
+			for smp in sc["samples"]:
+				if float(smp["dev"]) <= 0.5:
+					var q: Vector2 = smp["p"]
+					if last == Vector2.INF or last.distance_to(q) >= SUBSTEP * 0.9:
+						pts.append(q)
+						last = q
+			for ch in sc["chips"]:
+				chips.append(ch)
+		if pts.size() < 2:
+			pts = e["pts"]
+		loop.append_array(pts)
+	loop = ScoreLine.clean_polygon(loop)
+	var cut_poly := score_poly.duplicate() if score_poly.size() >= 3 else piece.duplicate()
+	if loop.size() >= 3:
+		var best := -1.0
+		for face in Geometry2D.intersect_polygons(loop, _rect_poly(sheet)):
+			if Geometry2D.is_polygon_clockwise(face) != Geometry2D.is_polygon_clockwise(loop) and false:
+				continue
+			var ov := 0.0
+			for x in Geometry2D.intersect_polygons(face, piece):
+				ov += absf(ScoreLine.signed_area(x))
+			if ov > best:
+				best = ov
+				cut_poly = face
+	var tags := PackedStringArray()
+	var nv := cut_poly.size()
+	for i in nv:
+		var a := cut_poly[i]
+		var b := cut_poly[(i + 1) % nv]
+		var tag := "scored"
+		if factory_rect.has_area() and _on_factory(PackedVector2Array([a, b])):
+			tag = "factory"
+		else:
+			for ch in chips:
+				if Geometry2D.get_closest_point_to_segment(ch, a, b).distance_to(ch) <= 0.08:
+					tag = "chipped"
+					break
+		tags.append(tag)
+	var flaws: Array = []
+	for f in judge.get("undercuts", []):
+		flaws.append(f)
+	for ch in chips:
+		flaws.append({"type": "chip", "pos": ch, "size": 0.03})
+	var cracks: Array = []
+	if cracked or repaired:
+		for cl in crack_lines:
+			var pl: PackedVector2Array = cl
+			if pl.size() < 2:
+				continue
+			var f := {"type": "repair" if repaired else "crack", "pos": ScoreLine.point_at(pl, ScoreLine.polyline_length(pl) * 0.5),
+				"size": snappedf(ScoreLine.polyline_length(pl), 0.001)}
+			if repaired:
+				f["quality"] = repair_q
+				cracks.append(pl)
+			flaws.append(f)
+	return {"cut_poly": cut_poly, "score_poly": score_poly, "pattern_poly": piece, "edge_tags": tags, "flaws": flaws, "cracks": cracks}
+
+
+static func _snap_to_rect(p: Vector2, r: Rect2) -> Vector2:
+	if not r.has_area():
+		return p
+	var d := [absf(p.x - r.position.x), absf(p.x - r.end.x), absf(p.y - r.position.y), absf(p.y - r.end.y)]
+	var k := 0
+	for i in 4:
+		if d[i] < d[k]:
+			k = i
+	match k:
+		0: return Vector2(r.position.x, p.y)
+		1: return Vector2(r.end.x, p.y)
+		2: return Vector2(p.x, r.position.y)
+		_: return Vector2(p.x, r.end.y)
 
 
 # --- input -----------------------------------------------------------------------------------------
@@ -806,6 +1441,8 @@ func _gui_input(event: InputEvent) -> void:
 		_mouse = (event as InputEventMouseMotion).position
 		if phase == Phase.SCORE:
 			cutter_move(to_in(_mouse))
+		elif phase == Phase.REPAIR:
+			repair_drag_move(to_in(_mouse))
 		_update_mouse_mode()
 		queue_redraw()
 	elif event is InputEventMouseButton:
@@ -824,14 +1461,18 @@ func _gui_input(event: InputEvent) -> void:
 				elif phase == Phase.BREAK_TENSION:
 					tension_hold(true)
 				elif phase == Phase.REPAIR:
-					repair_press(to_in(mb.position))
+					repair_drag_start(to_in(mb.position))
 			else:
 				if phase == Phase.SCORE:
 					cutter_release()
 				elif phase == Phase.BREAK_TENSION:
 					tension_hold(false)
+				elif phase == Phase.REPAIR:
+					repair_drag_end(to_in(mb.position))
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and phase == Phase.SCORE:
 			set_pressure_held(mb.pressed)
+		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed and phase == Phase.REPAIR:
+			repair_undo()
 		accept_event()
 
 
@@ -867,8 +1508,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			if k.pressed:
 				if phase == Phase.RELIEF:
 					choose_relief(true)
+				elif phase == Phase.REPAIR:
+					repair_finish()
 				elif phase == Phase.RESULT or phase == Phase.CRACKED:
 					_on_button("done")
+		KEY_EQUAL, KEY_KP_ADD, KEY_UP, KEY_PLUS:
+			if k.pressed:
+				relief_more()
+		KEY_MINUS, KEY_KP_SUBTRACT, KEY_DOWN:
+			if k.pressed:
+				relief_less()
+		KEY_BACKSPACE:
+			if k.pressed:
+				repair_undo()
 		KEY_G:
 			if k.pressed:
 				set_gauge_enabled(not gauge_enabled)
@@ -890,6 +1542,14 @@ func _on_button(id: String) -> void:
 			choose_relief(true)
 		"relief_no":
 			choose_relief(false)
+		"relief_more":
+			relief_more()
+		"relief_less":
+			relief_less()
+		"seal":
+			repair_finish()
+		"undo":
+			repair_undo()
 		"tool_running":
 			choose_tool(ScoreLine.TOOL_RUNNING)
 		"tool_grozing":
@@ -1040,8 +1700,10 @@ func _draw() -> void:
 	draw_set_transform(off)
 	_draw_mat()
 	_draw_sheet()
+	_draw_lines_on_glass()
 	_draw_scores()
 	_draw_guides()
+	_draw_stock_cracks()
 	_draw_crack()
 	if phase == Phase.REPAIR:
 		_draw_repair()
@@ -1208,7 +1870,8 @@ func _clip_poly_to_rect(poly: PackedVector2Array, r: Rect2) -> PackedVector2Arra
 func _draw_lifted_piece() -> void:
 	var gcol: Color = glass["color"]
 	var lift := Vector2(-6, -10)
-	var ppx := _px_poly(piece)
+	var shape: PackedVector2Array = cut_geom.get("cut_poly", piece)
+	var ppx := _px_poly(shape if shape.size() >= 3 else piece)
 	var sh := ppx.duplicate()
 	for i in sh.size():
 		sh[i] += Vector2(10, 12)
@@ -1393,27 +2056,64 @@ func _draw_seam() -> void:
 		_sparkle(to_px(cl0[cl0.size() / 2]), 4.0 + 1.5 * sin(_time * 6.0), Color(1, 1, 0.85))
 
 
-## Repair guides: placed beads joined by gold, and a ring where the next bead goes.
+## Repair guides: crack samples light up gold where covered, laid segments as gold bars, the
+## live drag as a dashed line.
 func _draw_repair() -> void:
-	var prev := Vector2.INF
-	for b in repair_beads:
-		var p := to_px(b["p"])
-		if prev != Vector2.INF:
-			draw_line(prev, p, INK, 6.0)
-			draw_line(prev, p, SEAM_GOLD, 3.0)
-		prev = p
-	for b in repair_beads:
-		var p := to_px(b["p"])
-		var ok := float(b["err"]) < REPAIR_RING
-		draw_circle(p, 6.0, INK)
-		draw_circle(p, 4.0, SEAM_GOLD if ok else ORANGE)
-	var t := repair_target()
-	if t != Vector2.INF:
-		var c := to_px(t)
-		var r := REPAIR_RING * _sc
-		draw_arc(c, r, 0.0, TAU, 40, Color(INK, 0.8), 4.0)
-		draw_arc(c, r, 0.0, TAU, 40, Color(SEAM_GOLD, 0.55 + 0.25 * sin(_time * 3.0)), 2.0)
-		_txt(c + Vector2(-20, -r - 8), "%d / %d" % [repair_beads.size() + 1, repair_targets.size()], 13, SEAM_GOLD, HORIZONTAL_ALIGNMENT_CENTER, 40, 4)
+	var tol := repair_tol()
+	for p in _crack_samples():
+		var hit := false
+		for sg in repair_segments:
+			if Geometry2D.get_closest_point_to_segment(p, sg["a"], sg["b"]).distance_to(p) <= tol:
+				hit = true
+				break
+		if hit:
+			draw_circle(to_px(p), 3.0, SEAM_GOLD)
+	for sg in repair_segments:
+		var a := to_px(sg["a"])
+		var b := to_px(sg["b"])
+		var good := float(sg.get("on", 1.0)) >= 0.4
+		draw_line(a, b, INK, 8.0)
+		draw_line(a, b, SEAM_GOLD if good else ORANGE, 4.0)
+		draw_circle(a, 4.0, INK)
+		draw_circle(b, 4.0, INK)
+	if repair_dragging:
+		var a2 := to_px(_drag_a)
+		var b2 := to_px(_drag_b)
+		draw_line(a2, b2, Color(INK, 0.8), 7.0)
+		draw_dashed_line(a2, b2, SEAM_GOLD, 3.0, 10.0)
+		draw_arc(a2, tol * _sc, 0.0, TAU, 24, Color(SEAM_GOLD, 0.6), 2.0)
+	var cov := repair_coverage()
+	if not crack_lines.is_empty() and (crack_lines[0] as PackedVector2Array).size() > 0:
+		var c0 := to_px((crack_lines[0] as PackedVector2Array)[0])
+		_txt(c0 + Vector2(-40, -18), "%d%%" % roundi(cov * 100.0), 15, SEAM_GOLD, HORIZONTAL_ALIGNMENT_CENTER, 80, 4)
+
+
+## Cracks that ran out into the stock: dull jagged lines in the waste, the piece untouched.
+func _draw_stock_cracks() -> void:
+	var all: Array = prior_cracks.duplicate()
+	for c in stock_cracks:
+		all.append(c["pts"])
+	for c in all:
+		var pl := _px_poly(c)
+		if pl.size() < 2:
+			continue
+		draw_polyline(pl, Color(INK, 0.9), 6.0)
+		draw_polyline(pl, Color(0.85, 0.88, 0.92, 0.9), 2.0)
+
+
+## On the glass: the score line to trace (score_poly) and the pattern line as a thin dashed marker
+## inside it. The gap between them is the grind allowance.
+func _draw_lines_on_glass() -> void:
+	if phase == Phase.RESULT:
+		return
+	if score_poly.size() >= 3 and allowance > 0.0:
+		var sp := _px_poly(score_poly)
+		sp.append(sp[0])
+		draw_polyline(sp, Color(1, 1, 1, 0.35), 2.0, true)
+	var pp := _px_poly(piece)
+	if pp.size() >= 3:
+		pp.append(pp[0])
+		_dashed(pp, Color(MARKER, 0.85), 1.5, 7.0)
 
 
 func _draw_particles() -> void:
@@ -1592,13 +2292,16 @@ func _draw_gauge(p: Vector2) -> void:
 		draw_colored_polygon(tri, col)
 		draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), INK, 2.5)
 	_txt(Vector2(r.position.x, r.end.y - 10), gauge_word(g), 17, col, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 4)
+	if pressure_state != "good":  # reaction grace draining: samples still count until it empties
+		var gb := Rect2(r.position.x + 8, r.position.y + 6, (r.size.x - 16) * grace_left, 5)
+		draw_rect(gb, Color(1, 1, 1, 0.85) if grace_left > 0.0 else Color(RED, 0.9))
 
 
 func _draw_title() -> void:
 	var w := size.x if size.x > 10.0 else 1440.0
 	_box(Rect2(20, 12, 92, 44), ACCENT, INK, 3.0, 4.0)
 	_txt(Vector2(20, 44), "CUT", 26, INK, HORIZONTAL_ALIGNMENT_CENTER, 92)
-	_txt(Vector2(128, 44), "Score & Break", 28, TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, 6)
+	_txt(Vector2(128, 44), "Trace & Cut" if simple else "Score & Break", 28, TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, 6)
 	var gx := 340.0
 	var chip := Rect2(gx, 16, 300, 36)
 	_box(chip, PANEL, INK, 3.0, 3.0)
@@ -1607,7 +2310,7 @@ func _draw_title() -> void:
 	_txt(chip.position + Vector2(40, 25), String(glass["name"]), 17, TEXT, HORIZONTAL_ALIGNMENT_LEFT, 250)
 	var tag := Rect2(w - HUD_W - 20, 16, 160, 36)
 	_box(tag, Color("4a2f6b"), INK, 3.0, 3.0)
-	_txt(tag.position + Vector2(0, 25), String(cfg["label"]) + " MODE", 15, Color("e8d4ff"), HORIZONTAL_ALIGNMENT_CENTER, 160)
+	_txt(tag.position + Vector2(0, 25), "SIMPLE CUT" if simple else String(cfg["label"]) + " MODE", 15, Color("e8d4ff"), HORIZONTAL_ALIGNMENT_CENTER, 160)
 
 
 func _draw_hud() -> void:
@@ -1637,6 +2340,9 @@ func _draw_hud() -> void:
 
 
 func _draw_score_hud(x: float, y: float) -> void:
+	if simple:
+		_draw_simple_score_hud(x, y)
+		return
 	# pressure meter
 	_txt(Vector2(x, y + 14), "PRESSURE", 14, DIM)
 	var bar := Rect2(x + 4, y + 26, 62, 290)
@@ -1712,6 +2418,20 @@ func _draw_score_hud(x: float, y: float) -> void:
 	_draw_score_list(x, y, false)
 
 
+## Designer's trace-only Cut: no pressure meter, just the lines and how the trace sits.
+func _draw_simple_score_hud(x: float, y: float) -> void:
+	draw_multiline_string(FONT, Vector2(x, y + 16), "Trace the white score line. The red dashes are the pattern: cutting inside them is an undercut.", HORIZONTAL_ALIGNMENT_LEFT, HUD_W - 32, 16, -1, TEXT)
+	var j := judge_outline()
+	var rows := [["LINE", "%d / %d" % [mini(cur + 1, scores.size()), scores.size()]],
+		["UNDERCUT", "%d%%" % roundi(float(j["undercut_frac"]) * 100.0)], ["PROUD", "%d%%" % roundi(float(j["proud_frac"]) * 100.0)]]
+	var sy := y + 110
+	for row in rows:
+		_txt(Vector2(x, sy), String(row[0]), 12, DIM)
+		_txt(Vector2(x, sy + 24), String(row[1]), 22, TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		sy += 52
+	_draw_score_list(x, sy + 10, false)
+
+
 func _score_name(i: int) -> String:
 	var sc: Dictionary = scores[i]
 	var kind := String(sc["kind"])
@@ -1776,9 +2496,10 @@ func _draw_hint() -> void:
 	var hint := ""
 	match phase:
 		Phase.RELIEF:
-			hint = "R / Enter: add relief scores      S: skip them      Esc: leave the bench"
+			hint = "+ / -: more or fewer relief scores      R / Enter: add them      S: skip them      Esc: leave the bench"
 		Phase.SCORE:
-			hint = "Hold LMB on the marker and trace the line      SPACE / RMB: press harder      Keep the needle in the green (3 bars by the cutter)      G: gauge      Lifting or going back costs you"
+			hint = ("Hold LMB on the marker and trace the score line      The red dashes are the pattern: stay outside them      Lifting or going back costs you" if simple else
+				"Hold LMB on the marker and trace the line      SPACE / RMB: press harder      Keep the needle in the green (3 bars by the cutter)      G: gauge      Lifting or going back costs you")
 		Phase.BREAK_TOOL:
 			hint = "1: running pliers      2: grozing pliers      pick the right tool for this score"
 		Phase.BREAK_TENSION:
@@ -1790,7 +2511,7 @@ func _draw_hint() -> void:
 		Phase.CRACKED:
 			hint = "K: repair and use it      R: recut the piece      Enter: done"
 		Phase.REPAIR:
-			hint = "Click on the crack inside each gold ring to lay a bead      No rush: stay on the line      R: recut instead"
+			hint = "Drag along the crack to lay seam lines      RMB / Backspace: undo      Enter: seal it      No rush: cover the whole crack      R: recut instead"
 	_txt(r.position + Vector2(14, 25), hint, 15, DIM)
 
 
@@ -1820,29 +2541,40 @@ func _card_rect(w: float, h: float, avoid_in: Vector2) -> Rect2:
 
 
 func _draw_relief_card() -> void:
-	var e: Dictionary = {}
-	for ed in edges:
-		if bool(ed["needs_relief"]):
-			e = ed
+	var ei := -1
+	for i in edges.size():
+		if bool(edges[i]["needs_relief"]):
+			ei = i
 			break
+	if ei < 0:
+		return
+	var e: Dictionary = edges[ei]
 	var mid := ScoreLine.point_at(e["pts"], float(e["length"]) * 0.5)
-	var r := _card_rect(620, 220, mid)
+	var r := _card_rect(660, 250, mid)
 	_box(r, PANEL, INK, 4.0, 8.0)
 	draw_rect(Rect2(r.position, Vector2(r.size.x, 8)), ORANGE)
 	_warn_badge(r.position + Vector2(44, 58), 18.0)
 	_txt(r.position + Vector2(84, 52), "Inside curve ahead!", 26, TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, 5)
-	_txt(r.position + Vector2(84, 82), "Glass hates inside curves. Relief scores, straight lines from", 16, DIM)
-	_txt(r.position + Vector2(84, 104), "the curve out to the sheet edge, let the waste break away.", 16, DIM)
-	var f := {"kind": "concave", "tightness": e["tightness"], "needs_relief": true, "timing": 1.0, "tool_ok": true}
-	f["relief_done"] = true
-	var with := ScoreLine.blowout_probability(f)
-	f["relief_done"] = false
-	var without := ScoreLine.blowout_probability(f)
-	var nrel: int = (e["reliefs"] as Array).size()
-	_btn("relief_yes", Rect2(r.position + Vector2(24, 132), Vector2(300, 62)), "Add %d relief score%s" % [nrel, "s" if nrel != 1 else ""], "R", ACCENT)
-	_btn("relief_no", Rect2(r.position + Vector2(344, 132), Vector2(252, 62)), "Skip it", "S", BUTTON, TEXT)
-	_txt(r.position + Vector2(24 + 50, 132 + 54), "blowout risk %d%%" % roundi(with * 100.0), 12, Color(INK, 0.75))
-	_txt(r.position + Vector2(344 + 50, 132 + 54), "blowout risk %d%%" % roundi(without * 100.0), 12, RED.lightened(0.35))
+	_txt(r.position + Vector2(84, 82), "Relief scores run from the curve out to the sheet edge so the waste", 16, DIM)
+	_txt(r.position + Vector2(84, 104), "breaks away in pieces. Each one lowers the risk, and is one more to cut.", 16, DIM)
+	var pv := relief_preview(ei)
+	var none := relief_preview(ei, 0)
+	var n := relief_total()
+	# stepper: [-]  N relief scores  [+]
+	var sy := r.position.y + 124
+	var less_r := Rect2(r.position.x + 24, sy, 52, 52)
+	var more_r := Rect2(r.position.x + 288, sy, 52, 52)
+	_btn("relief_less", less_r, "", "", BUTTON, TEXT)
+	_txt(Vector2(less_r.position.x, less_r.position.y + 40), "-", 34, TEXT, HORIZONTAL_ALIGNMENT_CENTER, less_r.size.x)
+	_txt(Vector2(r.position.x + 84, sy + 34), "%d relief score%s" % [n, "" if n == 1 else "s"], 20, TEXT, HORIZONTAL_ALIGNMENT_CENTER, 196)
+	var more_on := not bool(pv["minimized"])
+	_btn("relief_more", more_r, "", "", ACCENT if more_on else BUTTON, INK)
+	_txt(Vector2(more_r.position.x, more_r.position.y + 40), "+", 34, INK if more_on else DIM, HORIZONTAL_ALIGNMENT_CENTER, more_r.size.x)
+	var rc := risk_color(clampf(float(pv["risk"]) / 0.5, 0.0, 1.0))
+	_txt(Vector2(r.position.x + 360, sy + 22), "Curve blowout risk %d%%" % roundi(float(pv["risk"]) * 100.0), 16, rc)
+	_txt(Vector2(r.position.x + 360, sy + 44), "lowest it goes" if bool(pv["minimized"]) else "suggested %d, more still helps" % int(pv["rec"]) if n >= int(pv["rec"]) else "suggested: %d" % int(pv["rec"]), 13, DIM)
+	_btn("relief_yes", Rect2(r.position + Vector2(24, 190), Vector2(300, 48)), "Mark %d relief score%s" % [n, "" if n == 1 else "s"] if n > 0 else "Start scoring", "R", ACCENT)
+	_btn("relief_no", Rect2(r.position + Vector2(344, 190), Vector2(292, 48)), "Skip them (risk %d%%)" % roundi(float(none["risk"]) * 100.0), "S", BUTTON, TEXT)
 
 
 func _draw_tool_icon(c: Vector2, grozing: bool, col: Color) -> void:
@@ -1980,12 +2712,23 @@ func _draw_result_hud(x: float, y: float) -> void:
 		_box(Rect2(x, y, w, 64), Color("6b5520"), INK, 3.0, 4.0)
 		_txt(Vector2(x, y + 46), "REPAIR", 36, SEAM_GOLD, HORIZONTAL_ALIGNMENT_CENTER, w, 6)
 		y += 96
-		draw_multiline_string(FONT, Vector2(x, y), "Lay %d beads of seam along the crack, one click each. No timer. Stay on the line: a great seam costs nothing and earns a ribbon, a sloppy one costs %d points." % [REPAIR_BEADS, roundi(REPAIR_BAD_PENALTY)], HORIZONTAL_ALIGNMENT_LEFT, w, 17, -1, TEXT)
+		draw_multiline_string(FONT, Vector2(x, y), "Click and drag seam lines along the crack, as many as you need. No timer. Cover the whole crack: a great seam costs nothing and earns a ribbon, a sloppy one costs %d points." % roundi(REPAIR_BAD_PENALTY), HORIZONTAL_ALIGNMENT_LEFT, w, 17, -1, TEXT)
 		y += 150
-		_txt(Vector2(x, y), "Beads laid", 15, DIM)
-		_txt(Vector2(x, y), "%d / %d" % [repair_beads.size(), repair_targets.size()], 17, TEXT, HORIZONTAL_ALIGNMENT_RIGHT, w)
-		var by2 := _hud.end.y - 82
-		_btn("recut", Rect2(x, by2, w, 62), "Recut instead", "R", BUTTON, TEXT)
+		var cov := repair_coverage()
+		var prec := repair_precision()
+		var q := repair_quality_from(cov, prec)
+		_txt(Vector2(x, y), "Crack covered", 15, DIM)
+		_txt(Vector2(x, y), "%d%%" % roundi(cov * 100.0), 17, TEXT, HORIZONTAL_ALIGNMENT_RIGHT, w)
+		y += 30
+		_txt(Vector2(x, y), "Seam on the crack", 15, DIM)
+		_txt(Vector2(x, y), "%d%%" % roundi(prec * 100.0), 17, TEXT, HORIZONTAL_ALIGNMENT_RIGHT, w)
+		y += 30
+		_txt(Vector2(x, y), "Seam so far", 15, DIM)
+		_txt(Vector2(x, y), q.capitalize(), 17, {"great": SEAM_GOLD, "good": GREEN.lightened(0.3)}.get(q, ORANGE), HORIZONTAL_ALIGNMENT_RIGHT, w)
+		var by2 := _hud.end.y - 238
+		_btn("seal", Rect2(x, by2, w, 62), "Seal it", "", Color("c9a14a"))
+		_btn("undo", Rect2(x, by2 + 78, w, 62), "Undo last line", "", BUTTON, TEXT)
+		_btn("recut", Rect2(x, by2 + 156, w, 62), "Recut instead", "R", BUTTON, TEXT)
 		return
 	var g := String(result.get("grade", "C"))
 	var badge := Rect2(x, y, 110, 110)
@@ -2006,8 +2749,12 @@ func _draw_result_hud(x: float, y: float) -> void:
 		["Skipped score", "%.2f in" % float(result["gap_in"]), ""],
 		["Chips", str(int(result["crush"])), ""],
 		["Re-scores", str(int(result["restarts"]) + int(result["backtracks"])), ""],
-		["Relief cuts", "yes" if bool(result["relief_used"]) else ("skipped" if bool(result["relief_needed"]) else "n/a"), ""],
+		["Relief cuts", str(int(result.get("relief_count", 0))) if bool(result["relief_used"]) else ("skipped" if bool(result["relief_needed"]) else "n/a"), ""],
 	]
+	if float(result.get("allowance_penalty", 0.0)) > 0.0:
+		rows.append(["Past the line", "%d%% under, %d%% proud" % [roundi(float(result.get("undercut_frac", 0.0)) * 100.0), roundi(float(result.get("proud_frac", 0.0)) * 100.0)], "-%d" % roundi(float(result["allowance_penalty"]))])
+	if int(result.get("stock_cracks", 0)) > 0:
+		rows.append(["Stock cracked", "%d (piece kept)" % int(result["stock_cracks"]), ""])
 	if bool(result.get("repaired", false)):
 		var pen := float(result.get("repair_penalty", 0.0))
 		rows.append(["Repair", String(result.get("repair_quality", "")).capitalize() + (" (saved it!)" if bool(result.get("saved_it", false)) else ""), "-%d" % roundi(pen) if pen > 0.0 else ""])

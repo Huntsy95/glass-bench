@@ -38,6 +38,25 @@ var _confirm: ConfirmationDialog
 var _content: Control
 
 
+## Emitted when a control asks the settings to close (Help buttons). A host that shows the
+## content elsewhere (the title screen's TitleSettings, see take_content) closes on it.
+signal dismissed
+
+
+func dismiss() -> void:
+	hide()
+	dismissed.emit()
+
+
+## Hands the built settings (a ScrollContainer) to another host, e.g. the title screen's
+## restyled sheet. The logic stays here: every control keeps calling this panel.
+func take_content() -> Control:
+	var scroll := _content.get_parent() as Control
+	if scroll.get_parent() == self:
+		remove_child(scroll)
+	return scroll
+
+
 func setup(m: Node) -> void:
 	main = m
 	canvas = m.canvas
@@ -195,13 +214,13 @@ func _build() -> void:
 	hrow.add_theme_constant_override("separation", 6)
 	card.add_child(hrow)
 	var tour_b := _small("Start the tour", func() -> void:
-		hide()
+		dismiss()
 		if main.has_method("start_tutorial"):
 			main.call("start_tutorial"))
 	tour_b.name = "HelpTour"
 	hrow.add_child(tour_b)
 	var terms_b := _small("Glass terms", func() -> void:
-		hide()
+		dismiss()
 		if main.has_method("open_glossary"):
 			main.call("open_glossary"))
 	terms_b.name = "HelpTerms"
@@ -572,6 +591,11 @@ func reset_settings() -> void:
 		main.call("set_stats_overlay", false, false)
 	if main.has_method("_props_dock_auto"):
 		main.call_deferred("_props_dock_auto")  # file removed below: back to auto collapse
+	if main.has_method("set_bench_preview"):  # 3D preview: shown, small, expanded
+		var bp: Node = main.call("set_bench_preview", true, false)
+		if bp is BenchPreview:
+			(bp as BenchPreview).set_size_mode("small", false)
+			(bp as BenchPreview).set_collapsed(false, false)
 	# main's setters write the file again; remove it so it is truly defaults.
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SETTINGS_PATH))
 	_after()

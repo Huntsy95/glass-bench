@@ -3,7 +3,10 @@ extends Control
 ## Title screen, shown over main.gd at launch (main.show_title). Never shown in headless runs,
 ## `--script` test / screenshot runs, or with `--no-title` (TitleScreen.wants_title).
 ## Menu: Continue (last project), New panel, Open, Tutorial, Settings, Quit.
-## Logo: one of three TitleLogo variants (setting "title_logo"), switchable live under the logo.
+## Logo: one of three TitleLogo variants (setting "title_logo", default Workbench), switchable in
+## the title's Settings sheet ("Title screen" card).
+## Backdrop: TitleParallax, a church interior with stained glass in three mouse-parallax layers.
+## Settings: TitleSettings, the SettingsPanel restyled as a title sheet (same keys, same logic).
 ## Top-right corner: one swatch per theme, the current one boxed in yellow; click to switch.
 ## Bottom: the windowsill, where an owned pet (or the Designer "Demo pet") idles; click it.
 ## Esc only skips the intro animation; Enter picks the first enabled menu entry.
@@ -26,7 +29,8 @@ var main: Node
 var logo: TitleLogo
 var menu_box: VBoxContainer
 var menu_buttons := {}  # id -> Button
-var logo_buttons := {}  # variant -> Button
+var parallax: TitleParallax
+var settings_view: TitleSettings  ## built on first open
 var theme_corner: Control
 var theme_tiles := {}  # theme id -> Button
 var select_box: Control
@@ -81,30 +85,15 @@ func _ready() -> void:
 # ---------- build ----------
 
 func _build() -> void:
+	parallax = TitleParallax.new()
+	parallax.name = "Parallax"
+	parallax.animate = not _reduce
+	add_child(parallax)
 	logo = TitleLogo.new()
 	logo.name = "Logo"
 	logo.animate = not _reduce
 	add_child(logo)
 	logo.set_variant(logo_variant())
-
-	var sw := HBoxContainer.new()
-	sw.name = "LogoSwitcher"
-	sw.add_theme_constant_override("separation", 6)
-	sw.alignment = BoxContainer.ALIGNMENT_CENTER
-	var group := ButtonGroup.new()
-	for v in TitleLogo.VARIANTS:
-		var b := Button.new()
-		b.text = TitleLogo.VARIANT_NAMES[v]
-		b.toggle_mode = true
-		b.button_group = group
-		b.focus_mode = Control.FOCUS_NONE
-		b.add_theme_font_size_override("font_size", 12)
-		b.tooltip_text = "Title animation: %s" % TitleLogo.VARIANT_NAMES[v]
-		b.button_pressed = v == logo.variant
-		b.pressed.connect(set_logo.bind(v))
-		sw.add_child(b)
-		logo_buttons[v] = b
-	add_child(sw)
 
 	menu_box = VBoxContainer.new()
 	menu_box.name = "Menu"
@@ -198,11 +187,10 @@ func _layout() -> void:
 	var lh := clampf(h * 0.38, 200.0, 360.0)
 	logo.position = Vector2((w - lw) * 0.5, h * 0.07)
 	logo.size = Vector2(lw, lh)
-	var sw: Control = get_node("LogoSwitcher")
-	sw.size = sw.get_combined_minimum_size()
-	sw.position = Vector2((w - sw.size.x) * 0.5, logo.position.y + lh + 10)
+	parallax.position = Vector2.ZERO
+	parallax.size = Vector2(w, h - SILL_H)
 	menu_box.size = menu_box.get_combined_minimum_size()
-	menu_box.position = Vector2((w - menu_box.size.x) * 0.5, sw.position.y + sw.size.y + 22)
+	menu_box.position = Vector2((w - menu_box.size.x) * 0.5, logo.position.y + lh + 24)
 	theme_corner.position = Vector2(w - theme_corner.size.x - 24, 16)
 	var sill_y := h - SILL_H
 	pet.position.y = sill_y - pet.size.y + 6
@@ -244,15 +232,30 @@ func _intro() -> void:
 # ---------- settings & state ----------
 
 func logo_variant() -> String:
-	var v := read_setting("title_logo", "leaded")
-	return v if TitleLogo.VARIANTS.has(v) else "leaded"
+	var v := read_setting("title_logo", TitleLogo.DEFAULT)
+	return v if TitleLogo.VARIANTS.has(v) else TitleLogo.DEFAULT
 
 
 func set_logo(v: String) -> void:
 	write_setting("title_logo", v)
 	logo.set_variant(v)
-	if logo_buttons.has(logo.variant):
-		(logo_buttons[logo.variant] as Button).set_pressed_no_signal(true)
+	if settings_view:
+		settings_view.sync_logo(logo.variant)
+
+
+## Opens the title-styled settings sheet (built once; it reuses SettingsPanel's logic).
+func open_settings() -> TitleSettings:
+	if settings_view == null:
+		settings_view = TitleSettings.new()
+		settings_view.name = "Settings"
+		settings_view.setup(self, main)
+		add_child(settings_view)
+	settings_view.open_sheet()
+	return settings_view
+
+
+func settings_open() -> bool:
+	return settings_view != null and settings_view.open
 
 
 func last_project() -> String:
@@ -312,6 +315,9 @@ func _refresh_theme() -> void:
 	_shown_theme = current_theme()
 	var t := _theme_dict(_shown_theme)
 	logo.set_colors(t)
+	parallax.set_colors(t)
+	if settings_view:
+		settings_view.refresh_theme()
 	pet.ink = t.get("ink", pet.ink)
 	for b: Button in theme_tiles.values():
 		b.queue_redraw()
@@ -392,8 +398,8 @@ func do_action(id: String) -> bool:
 					main.call("start_tutorial", 0))
 		"settings":
 			_chosen(id)
-			if main != null and main.has_method("open_settings"):
-				main.call("open_settings")
+			if main != null:
+				open_settings()
 		"quit":
 			_chosen(id)
 			quit_hook.call()
@@ -443,6 +449,12 @@ func default_action() -> String:
 func _input(e: InputEvent) -> void:
 	if closing or not visible:
 		return
+	if e is InputEventKey and settings_open():
+		# The sheet's fields take typing; Esc goes back to the menu.
+		if e.pressed and not e.echo and e.keycode == KEY_ESCAPE:
+			settings_view.close()
+			get_viewport().set_input_as_handled()
+		return
 	if e is InputEventKey:
 		if e.pressed and not e.echo:
 			if e.keycode == KEY_ESCAPE:
@@ -450,6 +462,12 @@ func _input(e: InputEvent) -> void:
 			elif e.keycode == KEY_ENTER or e.keycode == KEY_KP_ENTER:
 				do_action(default_action())
 		get_viewport().set_input_as_handled()  # main's hotkeys stay quiet behind the title
+
+
+## Keys the settings sheet's fields did not take stay away from main's hotkeys.
+func _unhandled_key_input(_e: InputEvent) -> void:
+	if not closing and visible:
+		get_viewport().set_input_as_handled()
 
 
 func _gui_input(e: InputEvent) -> void:
@@ -472,6 +490,7 @@ func _process(_dt: float) -> void:
 	if Juice.reduce_motion != _reduce:
 		_reduce = Juice.reduce_motion
 		logo.set_animate(not _reduce)
+		parallax.set_animate(not _reduce)
 		if not _reduce:
 			logo.restart()
 		pet.animate = not _reduce
@@ -488,18 +507,6 @@ func _draw() -> void:
 	var panel := _col("panel", Color("2b3242"))
 	var ink := _col("ink", Color.BLACK)
 	draw_rect(Rect2(Vector2.ZERO, size), bg)
-	# Quarry lattice: the diamond leading of a plain leaded window, very faint.
-	var step := 64.0
-	var lc := Color(panel, 0.55)
-	var x := -size.y
-	while x < size.x + size.y:
-		draw_line(Vector2(x, 0), Vector2(x + size.y * 0.6, size.y), lc, 2.0)
-		draw_line(Vector2(x + size.y * 0.6, 0), Vector2(x, size.y), lc, 2.0)
-		x += step
-	# Soft light pooled behind the logo.
-	var c := logo.position + logo.size * 0.5 if logo else size * 0.3
-	for i in 6:
-		draw_circle(c, 420.0 - i * 60.0, Color(_col("accent", Color.WHITE), 0.025))
 	# Windowsill along the bottom.
 	var sill := Rect2(0, size.y - SILL_H, size.x, SILL_H)
 	draw_rect(sill, panel)

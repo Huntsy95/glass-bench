@@ -154,7 +154,9 @@ func _test_cancel_and_ortho() -> void:
 	c.set_tool("array")
 	c.click_at(Vector2(1, 1))
 	c.cancel()
-	check(c.tool == "select" and c._clicks.is_empty(), "Esc clears modify state")
+	check(c.tool == "array" and c._clicks.is_empty(), "Esc mid-pick clears modify state and keeps the tool")
+	c.cancel()
+	check(c.tool == "select", "a second Esc puts the tool down")
 	c.selection.clear()
 	c.set_tool("line")
 	c.ortho = true

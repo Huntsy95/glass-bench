@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   GODOT_VERSION: 4.3-stable
 
@@ -63,3 +66,15 @@ jobs:
         with:
           name: GlassBench-windows
           path: export/GlassBench-windows.zip
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot)
+          tag="v${ver}-b${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" export/GlassBench-windows.zip \
+            --target "$GITHUB_SHA" \
+            --title "Glass Bench ${ver} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Windows build of $(git log -1 --format=%s). Download GlassBench-windows.zip, unzip, run GlassBench.exe."

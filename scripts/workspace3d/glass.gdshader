@@ -7,6 +7,10 @@ uniform float alpha = 0.5;
 uniform float streak = 0.0;  // 0 smooth, >0 adds a soft streak / ripple variation
 uniform float grain = 0.0;   // streak direction (radians)
 
+uniform vec3 rim_dir = vec3(-0.45, 0.35, -0.82);  // world-space soft rim light
+uniform vec4 rim_color : source_color = vec4(1.0, 0.94, 0.84, 1.0);
+uniform float rim_energy = 0.35;
+
 varying vec3 wpos;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -35,7 +39,11 @@ void fragment() {
 	float g = fract((wpos.x + wpos.z) * 0.09);
 	float glint = step(abs(g - 0.5), 0.012) + step(abs(g - 0.535), 0.004);
 	EMISSION += vec3(glint * 0.5);
-	ALPHA = clamp(alpha + fres * 0.25 + glint * 0.3, 0.0, 1.0);
+	// Soft rim: grazing views toward the rim light catch a warm sheen across the glass.
+	vec3 rv = normalize((VIEW_MATRIX * vec4(rim_dir, 0.0)).xyz);
+	float rim = fres * smoothstep(-0.3, 0.8, dot(-VIEW, rv) * 0.5 + 0.5);
+	EMISSION += rim_color.rgb * rim * rim_energy;
+	ALPHA = clamp(alpha + fres * 0.25 + glint * 0.3 + rim * 0.15, 0.0, 1.0);
 	ROUGHNESS = 0.2;
 }
 

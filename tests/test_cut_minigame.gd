@@ -23,6 +23,10 @@ func _init() -> void:
 	_test_gauge_readability()
 	_test_vector_cutter()
 	_test_risk_target()
+	_test_allowance_math()
+	_test_score_line_offset()
+	_test_relief_curve_compat()
+	_test_feel_properties()
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)
 
@@ -476,4 +480,86 @@ func _test_risk_target() -> void:
 	g._begin_break()
 	g.choose_tool(String(g.current_break_score()["tool"]))
 	check(g.target == g.break_target(g.current_break_score()), "choosing the pliers sets the target window")
+	g.free()
+
+
+func _test_allowance_math() -> void:
+	var a := 1.0 / 16.0
+	var tol := 1.0 / 16.0
+	check(ScoreLine.allowance_zone(a, a, tol) == "ok" and ScoreLine.allowance_zone(0.001, a, tol) == "ok", "on the score line or in the padding: fine")
+	check(ScoreLine.allowance_zone(-0.01, a, tol) == "undercut", "past the pattern line: undercut")
+	check(ScoreLine.allowance_zone(a + tol + 0.01, a, tol) == "proud", "out past allowance + tolerance: proud")
+	check(ScoreLine.judged_dev(0.02, a, tol) == 0.0 and ScoreLine.judged_dev(-0.05, a, tol) > tol, "judged deviation: free in the band, costly past the line")
+	check(ScoreLine.allowance_zone(-0.03, 0.0, tol) == "ok" and ScoreLine.allowance_zone(-0.07, 0.0, tol) == "undercut", "allowance 0: the old symmetric tolerance")
+	var sq := PackedVector2Array([Vector2(0, 0), Vector2(2, 0), Vector2(2, 2), Vector2(0, 2)])
+	check(is_equal_approx(ScoreLine.signed_distance(Vector2(1, -0.5), sq), 0.5) and is_equal_approx(ScoreLine.signed_distance(Vector2(1, 0.25), sq), -0.25), "signed distance: + outside, - inside")
+
+
+func _test_score_line_offset() -> void:
+	var g := CutMinigame.new()
+	g.autostart_demo = false
+	g.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())
+	var ok := true
+	for e in g.edges:
+		var pts: PackedVector2Array = e["pts"]
+		for k in range(1, pts.size() - 1):
+			var sd := ScoreLine.signed_distance(pts[k], g.piece)
+			if absf(sd - g.allowance) > 0.01:
+				ok = false
+	check(ok, "every score line runs the allowance outside the pattern line")
+	check(absf(g.allowance - 1.0 / 16.0) < 1e-6, "default grind allowance 1/16 in")
+	var h := CutMinigame.new()
+	h.autostart_demo = false
+	var gl := CutMinigame.demo_glass()
+	gl["allowance"] = 0.0
+	h.start(CutMinigame.demo_piece(), gl)
+	check((h.edges[0]["pts"] as PackedVector2Array) == (h.edges[0]["pattern"] as PackedVector2Array), "allowance 0 traces the pattern line itself")
+	# an L shape: the two score lines at its inside corner meet where they cross
+	var L := PackedVector2Array([Vector2(0, 0), Vector2(4, 0), Vector2(4, 2), Vector2(2, 2), Vector2(2, 4), Vector2(0, 4)])
+	var m := CutMinigame.new()
+	m.autostart_demo = false
+	m.start(L, CutMinigame.demo_glass())
+	var joined := false
+	for i in m.edges.size():
+		var a: PackedVector2Array = m.edges[i]["pts"]
+		var b: PackedVector2Array = m.edges[(i + 1) % m.edges.size()]["pts"]
+		if a[a.size() - 1].distance_to(Vector2(2, 2) + Vector2(1, 1) * m.allowance) < 1e-3 and b[0].distance_to(a[a.size() - 1]) < 1e-4:
+			joined = true
+	check(joined, "inside corner: score lines trimmed to their crossing")
+	g.free()
+	h.free()
+	m.free()
+
+
+func _test_relief_curve_compat() -> void:
+	var base := {"kind": "concave", "tightness": 0.9, "needs_relief": true, "timing": 1.0, "tool_ok": true}
+	var none := base.duplicate()
+	none["relief_done"] = false
+	var done := base.duplicate()
+	done["relief_done"] = true
+	var c0 := base.duplicate()
+	c0["relief_count"] = 0
+	c0["relief_rec"] = 2
+	var c2 := c0.duplicate()
+	c2["relief_count"] = 2
+	check(is_equal_approx(ScoreLine.blowout_probability(c0), ScoreLine.blowout_probability(none)), "0 reliefs = the old no-relief risk")
+	check(is_equal_approx(ScoreLine.blowout_probability(c2), ScoreLine.blowout_probability(done)), "the suggested count = the old relieved risk")
+	var c5 := c0.duplicate()
+	c5["relief_count"] = 5
+	check(ScoreLine.blowout_probability(c5) < ScoreLine.blowout_probability(c2), "extra reliefs keep helping a tight curve")
+
+
+func _test_feel_properties() -> void:
+	var g := CutMinigame.new()
+	g.autostart_demo = false
+	g.start(CutMinigame.demo_piece(), CutMinigame.demo_glass())
+	g.choose_relief(true)
+	check("pressure_state" in g and "edge_proximity" in g and g.has_signal("pressure_feel"), "pressure_state / edge_proximity / pressure_feel exposed for the sound")
+	g.cutter_press(g.cutter_anchor())
+	g.pressure = g.band_high() + 0.1
+	g.step(0.01)
+	check(g.pressure_state == "heavy" and g.out_of_band_side == 1 and g.in_grace(), "too hard: heavy, inside the grace at first")
+	check(g.edge_proximity == 1.0 and g.grace_left > 0.0 and g.grace_left < 1.0, "proximity 1 past the edge, grace draining (%.2f)" % g.grace_left)
+	g.cutter_release()
+	check(g.pressure_state == "good" and g.edge_proximity == 0.0, "lifting the cutter resets the feel")
 	g.free()

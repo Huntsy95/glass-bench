@@ -20,6 +20,12 @@ const HATCH_W := 0.5 / 72.0   ## 0.5 pt
 const HATCH_GAP := 0.14       ## inches between hatch lines
 const KEY_PT := 8.5           ## key text size in points, never scaled with the design
 const KEY_HEAD_PT := 10.0
+const URL_PT := 6.5           ## product link under a key row
+const TB_PT := 6.5            ## title block text
+const TB_HEAD_PT := 8.0
+const FOOTER_H := 0.42        ## band under the design on every page for the title block
+const CAL_SIZE := Vector2(1.3, 1.42)  ## calibration block: 1 in square plus its note
+const BRAND := "Made with Glass Bench"
 
 
 # ---------------------------------------------------------------- numbering
@@ -110,7 +116,7 @@ static func label_point(poly: PackedVector2Array, c: Vector2, holes: Array = [])
 
 ## Returns {"tiles": Array[Rect2], "landscape": bool, "paper": Vector2 (as oriented), "cols", "rows"}.
 ## Tiles are ordered row by row from the TOP of the panel (A1, A2, ... B1, ...).
-static func page_layout(panel_w: float, panel_h: float, paper := "letter", margin_in := DEFAULT_MARGIN, overlap_in := 0.5, landscape := -1) -> Dictionary:
+static func page_layout(panel_w: float, panel_h: float, paper := "letter", margin_in := DEFAULT_MARGIN, overlap_in := 0.5, landscape := -1, footer_in := 0.0) -> Dictionary:
 	var base: Vector2 = PAPERS.get(paper, PAPERS.letter)
 	var best: Dictionary = {}
 	var orients: Array = [false, true] if landscape < 0 else [landscape == 1]
@@ -119,7 +125,7 @@ static func page_layout(panel_w: float, panel_h: float, paper := "letter", margi
 	for ls in orients:
 		var pp: Vector2 = Vector2(base.y, base.x) if ls else base
 		var pw := pp.x - 2.0 * margin_in
-		var ph := pp.y - 2.0 * margin_in
+		var ph := pp.y - 2.0 * margin_in - footer_in
 		var cols := _count(panel_w, pw, overlap_in)
 		var rows := _count(panel_h, ph, overlap_in)
 		if best.is_empty() or cols * rows < best.cols * best.rows:
@@ -141,8 +147,8 @@ static func _count(total: float, page: float, overlap: float) -> int:
 	return int(ceil((total - overlap) / (page - overlap) - 1e-6))
 
 
-static func tiles(panel_w: float, panel_h: float, paper := "letter", margin_in := DEFAULT_MARGIN, overlap_in := 0.5, landscape := -1) -> Array[Rect2]:
-	return page_layout(panel_w, panel_h, paper, margin_in, overlap_in, landscape).tiles
+static func tiles(panel_w: float, panel_h: float, paper := "letter", margin_in := DEFAULT_MARGIN, overlap_in := 0.5, landscape := -1, footer_in := 0.0) -> Array[Rect2]:
+	return page_layout(panel_w, panel_h, paper, margin_in, overlap_in, landscape, footer_in).tiles
 
 
 # ---------------------------------------------------------------- scene building
@@ -166,6 +172,11 @@ static func _shape_segs(ctx: Dictionary, s: Dictionary) -> Array:
 			segs.append(["Z"])
 		"arc":
 			segs = _arc_segs(ctx, s.center, s.radius, s.start, s.sweep)
+		_:
+			# Splines (and any later shape type): the same sampled polyline the canvas draws.
+			var pts := Geo.shape_points(s)
+			for k in pts.size():
+				segs.append(["M" if k == 0 else "L", _pt(ctx, pts[k])])
 	return segs
 
 
@@ -214,6 +225,10 @@ static func _rect_segs(r: Rect2) -> Array:
 ## Shapes and piece text for the region `view` (project inches; empty = everything).
 static func _content_ops(project, pieces: Array, opts: Dictionary, ctx: Dictionary, view: Rect2, info: Dictionary) -> Array:
 	var ops: Array = _fill_ops(pieces, opts, ctx, view)
+	var border := Rect2(0, 0, project.width_in, project.height_in)
+	if border_is_cut(pieces, border):
+		var b0 := _pt(ctx, Vector2(0, border.end.y))
+		ops.append(_path_op(_rect_segs(Rect2(b0, border.size)), HAIRLINE, Color.BLACK))
 	for s in project.shapes:
 		if not project.shape_visible(s):
 			continue
@@ -241,6 +256,18 @@ static func _content_ops(project, pieces: Array, opts: Dictionary, ctx: Dictiona
 				var cs := clampf(size * 0.5, 0.08, 0.16)
 				ops.append(_text_op(o + Vector2(0, size * 0.35 + cs * 1.25), str(codes[i]), cs, "code", "middle", Color(0.2, 0.2, 0.2)))
 	return ops
+
+
+## True when the panel border is a cut line: some piece runs along it (Rectangle panels, or a design
+## that reaches the edge). A floating design whose background was dropped (panel shape Auto or
+## Design outline) has no border to print.
+static func border_is_cut(pieces: Array, border: Rect2) -> bool:
+	var tol := 1e-3
+	for pc in pieces:
+		for q in pc.poly:
+			if absf(q.x - border.position.x) < tol or absf(q.x - border.end.x) < tol or absf(q.y - border.position.y) < tol or absf(q.y - border.end.y) < tol:
+				return true
+	return false
 
 
 ## Ink-saving colour under the cut lines, one op per piece with a known glass colour.
@@ -314,6 +341,7 @@ static func key_entries(pieces: Array, opts: Dictionary, info := {}) -> Array:
 		info = piece_info(pieces)
 	var names: Dictionary = opts.get("glass_names", {})
 	var cols: Dictionary = opts.get("glass_colors", {})
+	var urls: Dictionary = opts.get("glass_urls", {})
 	var by_name := {}
 	var entries: Array = []
 	for i in pieces.size():
@@ -321,7 +349,7 @@ static func key_entries(pieces: Array, opts: Dictionary, info := {}) -> Array:
 			continue
 		var nm := str(names[i])
 		if not by_name.has(nm):
-			by_name[nm] = {"name": nm, "color": cols.get(i), "numbers": [], "pieces": []}
+			by_name[nm] = {"name": nm, "color": cols.get(i), "numbers": [], "pieces": [], "url": str(urls.get(i, ""))}
 			entries.append(by_name[nm])
 		by_name[nm].numbers.append(int(info.number[i]))
 		by_name[nm].pieces.append(i)
@@ -377,8 +405,33 @@ static func _key_rows(entries: Array, width: float) -> Array:
 			nums.append(str(n))
 		var t := "%s  -  piece%s %s" % [e.name, "" if nums.size() == 1 else "s", ", ".join(nums)]
 		var lines := _wrap(t, size, maxf(1.0, width - 0.75))
-		rows.append({"entry": e, "lines": lines, "h": maxf(0.26, lines.size() * size * 1.3 + 0.08)})
+		var url := short_url(str(e.get("url", "")), maxf(1.0, width - 0.75), URL_PT / 72.0)
+		# The link rides after the last name line when it fits there, else on a line of its own.
+		var url_x := _text_width(lines[-1]) * size + 0.15 if not lines.is_empty() else 0.0
+		var same_line := url != "" and url_x + _text_width(url) * URL_PT / 72.0 <= width - 0.75
+		var h := lines.size() * size * 1.3 + 0.08 + (URL_PT / 72.0 * 1.35 if url != "" and not same_line else 0.0)
+		rows.append({"entry": e, "lines": lines, "url": url, "url_x": url_x if same_line else -1.0, "h": maxf(0.26, h)})
 	return rows
+
+
+## Product page URL shortened for print: no scheme or "www.", the middle of the path folded to
+## ".../", trimmed to fit `width` inches at `size`. The link itself keeps the full URL.
+static func short_url(url: String, width := 4.0, size := URL_PT / 72.0) -> String:
+	var u := url.strip_edges()
+	if u == "":
+		return ""
+	for pre in ["https://", "http://"]:
+		if u.begins_with(pre):
+			u = u.substr(pre.length())
+	if u.begins_with("www."):
+		u = u.substr(4)
+	u = u.rstrip("/")
+	var parts := u.split("/")
+	if parts.size() > 2:
+		u = parts[0] + "/.../" + parts[-1]
+	while _text_width(u) * size > width and u.length() > 12:
+		u = u.substr(0, u.length() - 4) + "..."
+	return u
 
 
 static func _key_head_h() -> float:
@@ -402,8 +455,22 @@ static func _key_ops(rows: Array, x: float, y: float, mode: String, title := "Gl
 		ops.append(_path_op(_rect_segs(sw), HAIRLINE, Color.BLACK, [], 0, false))
 		ops.append(_text_op(Vector2(x + 0.42, y + 0.1 + size * 0.36), str(e.code), size, "keycode", "start", Color.BLACK, false))
 		var lines: Array = r.lines
+		var url := str(e.get("url", ""))
 		for li in lines.size():
-			ops.append(_text_op(Vector2(x + 0.72, y + 0.1 + size * 0.36 + li * size * 1.3), lines[li], size, "key", "start", Color.BLACK, false))
+			var t := _text_op(Vector2(x + 0.72, y + 0.1 + size * 0.36 + li * size * 1.3), lines[li], size, "key", "start", Color.BLACK, false)
+			if url != "":
+				t["url"] = url
+			ops.append(t)
+		if str(r.get("url", "")) != "":
+			var uy := y + 0.1 + size * 0.36 + (lines.size() - 1) * size * 1.3
+			var ux := x + 0.72
+			if float(r.get("url_x", -1.0)) >= 0.0:
+				ux += float(r.url_x)
+			else:
+				uy += URL_PT / 72.0 * 1.35
+			var t := _text_op(Vector2(ux, uy), str(r.url), URL_PT / 72.0, "keyurl", "start", Color(0.1, 0.25, 0.6), false)
+			t["url"] = url
+			ops.append(t)
 		y += r.h
 	return ops
 
@@ -415,10 +482,26 @@ static func _rows_h(rows: Array) -> float:
 	return h
 
 
+## Calibration block (CAL_SIZE) with its top-left at (x, y): a 1 in x 1 in square with 1/4 in
+## ticks on every side, its label inside and a "measure me" note under it.
 static func _cal_ops(x: float, y: float) -> Array:
-	var r := Rect2(x, y, 1.0, 1.0)
-	return [_path_op(_rect_segs(r), HAIRLINE * 2.0, Color.BLACK, [], 0, false),
-		_text_op(Vector2(x + 0.5, y + 0.55), "1 in", 0.16, "meta", "middle", Color.BLACK, false)]
+	var sq := Rect2(x + (CAL_SIZE.x - 1.0) * 0.5, y, 1.0, 1.0)
+	var ops: Array = [_path_op(_rect_segs(sq), 1.0 / 72.0, Color.BLACK, [], 0, false)]
+	var segs: Array = []
+	for k in [1, 2, 3]:
+		var t: float = 0.25 * k
+		var tl := 0.14 if k == 2 else 0.08
+		segs.append_array([["M", sq.position + Vector2(t, 0)], ["L", sq.position + Vector2(t, tl)]])
+		segs.append_array([["M", Vector2(sq.position.x + t, sq.end.y)], ["L", Vector2(sq.position.x + t, sq.end.y - tl)]])
+		segs.append_array([["M", sq.position + Vector2(0, t)], ["L", sq.position + Vector2(tl, t)]])
+		segs.append_array([["M", Vector2(sq.end.x, sq.position.y + t)], ["L", Vector2(sq.end.x - tl, sq.position.y + t)]])
+	ops.append(_path_op(segs, 0.5 / 72.0, Color.BLACK, [], 0, false))
+	var c := sq.get_center()
+	ops.append(_text_op(c + Vector2(0, -0.02), "1 in x 1 in", 7.5 / 72.0, "cal", "middle", Color.BLACK, false))
+	ops.append(_text_op(c + Vector2(0, 0.13), "ticks every 1/4 in", 5.5 / 72.0, "cal", "middle", Color(0.35, 0.35, 0.35), false))
+	ops.append(_text_op(Vector2(c.x, sq.end.y + 0.15), "Measure me: each side", 6.0 / 72.0, "cal", "middle", Color(0.25, 0.25, 0.25), false))
+	ops.append(_text_op(Vector2(c.x, sq.end.y + 0.27), "must be exactly 1 in (100% scale)", 6.0 / 72.0, "cal", "middle", Color(0.25, 0.25, 0.25), false))
+	return ops
 
 
 static func _title_lines(project, pieces: Array, opts: Dictionary) -> Array[String]:
@@ -426,7 +509,50 @@ static func _title_lines(project, pieces: Array, opts: Dictionary) -> Array[Stri
 	lines.append("%s x %s in  -  %d pieces" % [_f(project.width_in), _f(project.height_in), pieces.size()])
 	if str(opts.get("date", "")) != "":
 		lines.append(str(opts.date))
+	lines.append(BRAND)
 	return lines
+
+
+## Small title block at the bottom-left of the footer band under `avail` (output inches):
+## project name, then size / date / page N of M / "Made with Glass Bench"; `tag` (a tile label
+## such as "A2") sits big at the right end of the band.
+static func _title_block_ops(avail: Rect2, head: String, info_line: String, tag := "") -> Array:
+	var x := avail.position.x + 0.3
+	var y := avail.end.y + 0.08
+	var hs := TB_HEAD_PT / 72.0
+	var ts := TB_PT / 72.0
+	var w := maxf(_text_width(head) * hs, _text_width(info_line) * ts) + 0.16
+	w = minf(w, avail.size.x - 0.6 - (0.6 if tag != "" else 0.0))
+	var box := Rect2(x, y, w, FOOTER_H - 0.12)
+	var ops: Array = [_path_op(_rect_segs(box), 0.5 / 72.0, Color(0.55, 0.55, 0.55), [], 0, false)]
+	ops.append(_text_op(Vector2(x + 0.08, y + 0.04 + hs), head, hs, "tb", "start", Color.BLACK, false))
+	ops.append(_text_op(Vector2(x + 0.08, y + 0.08 + hs + ts * 1.1), info_line, ts, "tb", "start", Color(0.25, 0.25, 0.25), false))
+	if tag != "":
+		ops.append(_text_op(Vector2(avail.end.x - 0.3 - _text_width(tag) * 0.16, y + 0.2), tag, 0.16, "tbtag", "start", Color.BLACK, false))
+	return ops
+
+
+## Top-left corner of the first `size` rect inside `avail` that keeps 0.1 in clear of every
+## rect in `blocked`, scanning from the bottom-right; null when there is no room.
+static func _free_spot(avail: Rect2, blocked: Array, size: Vector2) -> Variant:
+	const STEP := 0.125
+	if avail.size.x < size.x or avail.size.y < size.y:
+		return null
+	var y := avail.end.y - size.y
+	while y >= avail.position.y - 1e-6:
+		var x := avail.end.x - size.x
+		while x >= avail.position.x - 1e-6:
+			var r := Rect2(x, y, size.x, size.y).grow(0.1)
+			var ok := true
+			for b in blocked:
+				if (b as Rect2).intersects(r):
+					ok = false
+					break
+			if ok:
+				return Vector2(x, y)
+			x -= STEP
+		y -= STEP
+	return null
 
 
 ## A scene: {"w","h" (output inches), "ops": Array, "clip": Rect2 (output inches, or empty)}.
@@ -435,7 +561,7 @@ static func single_scene(project, pieces: Array, opts: Dictionary) -> Dictionary
 	var H: float = project.height_in
 	var extras: bool = opts.get("calibration", true) or opts.get("title", true)
 	var pad := 0.5 if extras else 0.0
-	var foot := 1.4 if extras else 0.0
+	var foot := 1.75 if extras else 0.0
 	var cw := maxf(W + 2.0 * pad, 4.5) if extras else W
 	var ch := H + 2.0 * pad + foot
 	var ctx := {"ox": pad, "oy": pad + H}
@@ -457,8 +583,13 @@ static func single_scene(project, pieces: Array, opts: Dictionary) -> Dictionary
 		for i in lines.size():
 			ops.append(_text_op(Vector2(pad, y + i * 0.28), lines[i], 0.22 if i == 0 else 0.16, "meta", "start", Color.BLACK, false))
 	if opts.get("calibration", true):
-		ops.append_array(_cal_ops(cw - pad - 1.0, pad + H + 0.2))
+		ops.append_array(_cal_ops(cw - pad - CAL_SIZE.x, pad + H + 0.2))
 	return {"w": cw, "h": ch, "ops": ops, "clip": Rect2()}
+
+
+## Printable area of a page (inside the margins, above the footer band).
+static func _avail(paper: Vector2, m: float, footer: bool) -> Rect2:
+	return Rect2(m, m, paper.x - 2.0 * m, paper.y - 2.0 * m - (FOOTER_H if footer else 0.0))
 
 
 static func _page_scene(project, pieces: Array, opts: Dictionary, lay: Dictionary, idx: int, info: Dictionary) -> Dictionary:
@@ -477,11 +608,7 @@ static func _page_scene(project, pieces: Array, opts: Dictionary, lay: Dictionar
 			var sx := -1.0 if cx == clip.position.x else 1.0
 			var sy := -1.0 if cy == clip.position.y else 1.0
 			ops.append(_path_op([["M", Vector2(cx, cy + sy * cm)], ["L", Vector2(cx, cy)], ["L", Vector2(cx + sx * cm, cy)]], 0.01, gray, [], 0, false))
-	# Page label.
 	var cols: int = lay.cols
-	var label := "%s%d" % [char(65 + idx / cols), idx % cols + 1]
-	var total: int = opts.get("_total", tiles_a.size())
-	ops.append(_text_op(Vector2(m, m * 0.7), "%s  -  page %d of %d  -  %s" % [label, idx + 1, total, project.name], minf(0.15, m * 0.55), "meta", "start", Color.BLACK, false))
 	# Alignment crosses at overlap centres (identical panel coordinates on neighbouring pages).
 	var ov: float = opts.get("overlap", 0.5)
 	var xs: Array[float] = []
@@ -506,6 +633,12 @@ static func _page_scene(project, pieces: Array, opts: Dictionary, lay: Dictionar
 		for x in all_x + xs:
 			pts.append(Vector2(x, y))
 	var seen := {}
+	# Blocked for the calibration square / title block: crop-mark corners, crosses, and the
+	# bounds of every piece and visible shape on this tile (empty panel area stays usable).
+	var blocked: Array = []
+	for cx in [clip.position.x, clip.end.x]:
+		for cy in [clip.position.y, clip.end.y]:
+			blocked.append(Rect2(cx - cm, cy - cm, 2.0 * cm, 2.0 * cm))
 	for p in pts:
 		var key := Vector2i(roundi(p.x * 1000.0), roundi(p.y * 1000.0))
 		if seen.has(key):
@@ -514,55 +647,158 @@ static func _page_scene(project, pieces: Array, opts: Dictionary, lay: Dictionar
 		var o := _pt(ctx, p)
 		var a := 0.12
 		ops.append(_path_op([["M", o + Vector2(-a, 0)], ["L", o + Vector2(a, 0)], ["M", o + Vector2(0, -a)], ["L", o + Vector2(0, a)]], 0.01, Color(0.8, 0.1, 0.1), [], 0, false))
-	if idx == 0 and opts.get("calibration", true):
-		ops.append_array(_cal_ops(paper.x - 1.1, paper.y - 1.1))
-	return {"w": paper.x, "h": paper.y, "ops": ops, "clip": clip}
+		blocked.append(Rect2(o - Vector2(a, a), Vector2(2.0 * a, 2.0 * a)))
+	for db in design_bounds(project, pieces):
+		var rb: Rect2 = (db as Rect2).grow(0.01)
+		if rb.intersects(tile):
+			var tl := _pt(ctx, Vector2(rb.position.x, rb.end.y))
+			blocked.append(Rect2(tl, rb.size).intersection(clip.grow(0.01)).grow(0.05))
+	var label := "%s%d" % [char(65 + idx / cols), idx % cols + 1]
+	return {"w": paper.x, "h": paper.y, "ops": ops, "clip": clip, "avail": _avail(paper, m, lay.get("footer", false)),
+		"footer": lay.get("footer", false), "blocked": blocked, "tag": label}
 
 
+## Panel-inch bounds of everything that prints on the design: each piece, each visible shape,
+## and the panel border when it is a cut line.
+static func design_bounds(project, pieces: Array) -> Array:
+	var out: Array = []
+	for pc in pieces:
+		var poly: PackedVector2Array = pc.poly
+		if poly.size() >= 3:
+			out.append(_ring_bounds(poly))
+	for s in project.shapes:
+		if not project.shape_visible(s):
+			continue
+		var pts := Geo.shape_points(s)
+		if pts.size() >= 2:
+			out.append(_ring_bounds(pts))
+	if border_is_cut(pieces, Rect2(0, 0, project.width_in, project.height_in)):
+		out.append(Rect2(0, 0, project.width_in, project.height_in))
+	return out
+
+
+## Every page of a pattern print: design tiles, then any glass key pages, then (only when no page
+## has room for it) a final page for the calibration square. Each page gets the title block.
 static func _all_page_scenes(project, pieces: Array, paper: String, opts: Dictionary) -> Array:
 	var o := opts.duplicate()
 	o["margin"] = float(opts.get("margin", DEFAULT_MARGIN))
 	o["overlap"] = float(opts.get("overlap", 0.5))
-	var lay := page_layout(project.width_in, project.height_in, paper, o.margin, o.overlap, int(opts.get("landscape", -1)))
+	var lay := layout_for(project, paper, o)
 	var info := piece_info(pieces)
 	var entries := key_entries(pieces, o, info) if o.get("labels", false) else []
 	var paper_v: Vector2 = lay.paper
 	var mode := str(o.get("fill", "none"))
 	var m: float = o.margin
-	# Single sheet: key below the design when it fits beside the calibration square; otherwise own page(s).
-	var inline_ops: Array = []
-	var key_pages: Array = []
-	if not entries.is_empty():
-		if lay.tiles.size() == 1:
-			var tile: Rect2 = lay.tiles[0]
-			var kx := maxf(m, 0.25)
-			var ky := m + tile.size.y + 0.3
-			var kw := paper_v.x - 2.0 * kx - (1.25 if o.get("calibration", true) else 0.0)
-			var rows := _key_rows(entries, kw)
-			if kw >= 3.0 and ky + _rows_h(rows) <= paper_v.y - maxf(m, 0.25):
-				inline_ops = _key_ops(rows, kx, ky, mode)
-		if inline_ops.is_empty():
-			key_pages = _key_page_chunks(entries, paper_v, m)
-	o["_total"] = lay.tiles.size() + key_pages.size()
+	var cal: bool = o.get("calibration", true)
 	var out: Array = []
 	for i in lay.tiles.size():
-		var sc := _page_scene(project, pieces, o, lay, i, info)
-		if i == 0:
-			sc.ops.append_array(inline_ops)
-		out.append(sc)
+		out.append(_page_scene(project, pieces, o, lay, i, info))
+	# Single sheet: key below the design when it fits beside the calibration square; otherwise own page(s).
+	var key_pages: Array = []
+	if not entries.is_empty():
+		var inline := false
+		if lay.tiles.size() == 1:
+			var sc: Dictionary = out[0]
+			var av: Rect2 = sc.avail
+			var tile: Rect2 = lay.tiles[0]
+			var kx := maxf(m, 0.25)
+			var ky := m + tile.size.y + 0.25
+			var kw := av.end.x - kx - (CAL_SIZE.x + 0.2 if cal else 0.0)
+			var rows := _key_rows(entries, kw)
+			if kw >= 3.0 and ky + _rows_h(rows) <= av.end.y + 1e-6:
+				sc.ops.append_array(_key_ops(rows, kx, ky, mode))
+				sc.blocked.append(Rect2(kx, ky, kw, _rows_h(rows)))
+				inline = true
+			elif kw >= 6.0:
+				# Two columns when one is too tall.
+				var cw := kw * 0.5 - 0.1
+				var rows2 := _key_rows(entries, cw)
+				var half := int(ceil(rows2.size() / 2.0))
+				var a := rows2.slice(0, half)
+				var b := rows2.slice(half)
+				var h := maxf(_rows_h(a), _rows_h(b))
+				if ky + h <= av.end.y + 1e-6:
+					sc.ops.append_array(_key_ops(a, kx, ky, mode))
+					sc.ops.append_array(_key_ops(b, kx + kw * 0.5 + 0.1, ky + _key_head_h(), mode, ""))
+					sc.blocked.append(Rect2(kx, ky, kw, h))
+					inline = true
+		if not inline:
+			key_pages = _key_page_chunks(entries, paper_v, m, true)
 	for k in key_pages.size():
 		var km := maxf(m, 0.5)
-		var ops: Array = [_text_op(Vector2(km, km * 0.7), "Glass key  -  page %d of %d  -  %s" % [lay.tiles.size() + k + 1, o._total, project.name], 0.15, "meta", "start", Color.BLACK, false)]
-		ops.append_array(_key_ops(key_pages[k], km, km + 0.2, mode, "Glass key" if k == 0 else "Glass key (continued)"))
-		out.append({"w": paper_v.x, "h": paper_v.y, "ops": ops, "clip": Rect2()})
+		var ops: Array = _key_ops(key_pages[k], km, km, mode, "Glass key" if k == 0 else "Glass key (continued)")
+		out.append({"w": paper_v.x, "h": paper_v.y, "ops": ops, "clip": Rect2(), "avail": _avail(paper_v, m, true),
+			"footer": true, "blocked": [Rect2(km, km, paper_v.x - 2.0 * km, _rows_h(key_pages[k]))], "tag": "Key"})
+	if cal:
+		_place_calibration(out, paper_v, m)
+	_add_title_blocks(out, project, o, "%s x %s in  |  %d pieces" % [_f(project.width_in), _f(project.height_in), pieces.size()])
 	return out
 
 
+## The page layout a pattern print uses. A footer band is kept free for the title block when that
+## costs no extra page ("footer": true); otherwise the title block shrinks to one line in the
+## bottom margin. Page count is always the same as page_layout() without a footer.
+static func layout_for(project, paper: String, opts: Dictionary) -> Dictionary:
+	var m := float(opts.get("margin", DEFAULT_MARGIN))
+	var ov := float(opts.get("overlap", 0.5))
+	var ls := int(opts.get("landscape", -1))
+	var bare := page_layout(project.width_in, project.height_in, paper, m, ov, ls)
+	bare["footer"] = false
+	if not opts.get("title", true):
+		return bare
+	var fl := page_layout(project.width_in, project.height_in, paper, m, ov, ls, FOOTER_H)
+	if fl.tiles.size() > bare.tiles.size():
+		return bare
+	fl["footer"] = true
+	return fl
+
+
+## Puts the calibration block on the first page with room, clear of the design, the key and
+## crop marks; adds a "Print check" page when none has room.
+static func _place_calibration(pages: Array, paper: Vector2, m: float) -> void:
+	for sc in pages:
+		var at: Variant = _free_spot(sc.avail, sc.blocked, CAL_SIZE)
+		if at != null:
+			sc.ops.append_array(_cal_ops(at.x, at.y))
+			sc.blocked.append(Rect2(at, CAL_SIZE))
+			return
+	var av := _avail(paper, m, true)
+	var ops: Array = [_text_op(av.position + Vector2(0, KEY_HEAD_PT / 72.0), "Print check", KEY_HEAD_PT / 72.0, "keyhead", "start", Color.BLACK, false),
+		_text_op(av.position + Vector2(0, KEY_HEAD_PT / 72.0 + 0.22), "Print every page at 100% (actual size, no fit-to-page). Measure the square: if it is not 1 in, fix the printer scale and reprint.", KEY_PT / 72.0, "key", "start", Color.BLACK, false)]
+	ops.append_array(_cal_ops(av.position.x, av.position.y + 0.6))
+	pages.append({"w": paper.x, "h": paper.y, "ops": ops, "clip": Rect2(), "avail": av, "footer": true, "blocked": [], "tag": "Check"})
+
+
+## Title block (or, with title off, a bare page label) on every page; needs the final page count.
+static func _add_title_blocks(pages: Array, project, opts: Dictionary, size_text: String) -> void:
+	var total := pages.size()
+	var date := str(opts.get("date", ""))
+	for i in pages.size():
+		var sc: Dictionary = pages[i]
+		var tag := str(sc.get("tag", ""))
+		if not opts.get("title", true):
+			var m: float = opts.get("margin", DEFAULT_MARGIN)
+			sc.ops.append(_text_op(Vector2(maxf(m, 0.05) + 0.3, sc.h - maxf(m, 0.15) * 0.35), "%s  -  page %d of %d" % [tag, i + 1, total], minf(0.12, maxf(m, 0.1) * 0.5), "meta", "start", Color.BLACK, false))
+			continue
+		var parts := PackedStringArray([size_text])
+		if date != "":
+			parts.append(date)
+		parts.append(("%s  -  page %d of %d" % [tag, i + 1, total]) if tag != "" else "page %d of %d" % [i + 1, total])
+		parts.append(BRAND)
+		if sc.get("footer", true):
+			sc.ops.append_array(_title_block_ops(sc.avail, str(project.name), "  |  ".join(parts), tag))
+		else:
+			# The design fills the page: one small line in the bottom margin, clear of the crop marks.
+			var m: float = opts.get("margin", DEFAULT_MARGIN)
+			var ts := minf(TB_PT / 72.0, maxf(m, 0.1) * 0.4)
+			sc.ops.append(_text_op(Vector2(sc.avail.position.x + 0.3, sc.h - m * 0.38), str(project.name) + "  |  " + "  |  ".join(parts), ts, "tb", "start", Color(0.2, 0.2, 0.2), false))
+
+
 ## Splits the key into page-sized row chunks (a separate final page, or several for a long key).
-static func _key_page_chunks(entries: Array, paper: Vector2, margin: float) -> Array:
+static func _key_page_chunks(entries: Array, paper: Vector2, margin: float, footer := true) -> Array:
 	var km := maxf(margin, 0.5)
 	var rows := _key_rows(entries, paper.x - 2.0 * km)
-	var avail := paper.y - 2.0 * km - 0.2 - _key_head_h()
+	var avail := paper.y - 2.0 * km - _key_head_h() - (FOOTER_H if footer else 0.0)
 	var pages: Array = []
 	var cur: Array = []
 	var h := 0.0
@@ -578,9 +814,17 @@ static func _key_page_chunks(entries: Array, paper: Vector2, margin: float) -> A
 	return pages
 
 
+## Pages an export writes: pattern pages (design tiles, key pages, maybe a print-check page),
+## or piece-template sheets when opts.templates is true.
+static func export_scenes(project, pieces: Array, paper := "letter", opts := {}) -> Array:
+	if opts.get("templates", false):
+		return template_scenes(project, pieces, opts)
+	return _all_page_scenes(project, pieces, paper, opts)
+
+
 ## Pages a tiled export writes (design tiles plus any glass key pages).
 static func page_count(project, pieces: Array, paper := "letter", opts := {}) -> int:
-	return _all_page_scenes(project, pieces, paper, opts).size()
+	return export_scenes(project, pieces, paper, opts).size()
 
 
 # ---------------------------------------------------------------- SVG
@@ -591,7 +835,7 @@ static func to_svg(project, pieces: Array, opts := {}) -> String:
 
 static func to_svg_pages(project, pieces: Array, paper := "letter", opts := {}) -> Array[String]:
 	var out: Array[String] = []
-	for sc in _all_page_scenes(project, pieces, paper, opts):
+	for sc in export_scenes(project, pieces, paper, opts):
 		out.append(_scene_to_svg(sc))
 	return out
 
@@ -660,9 +904,12 @@ static func _svg_op(op: Dictionary) -> String:
 		if op.cap == 1:
 			extra += ' stroke-linecap="round"'
 		return '<path d="%s" fill="none" stroke="%s" stroke-width="%s"%s/>\n' % [" ".join(d), col, _f(op.w), extra]
-	var weight := ' font-weight="bold"' if op.cls in ["num", "keycode", "keyhead"] else ""
-	return '<text class="%s" x="%s" y="%s" font-size="%s" font-family="%s" text-anchor="%s" fill="%s"%s>%s</text>\n' % [
+	var weight := ' font-weight="bold"' if op.cls in ["num", "keycode", "keyhead", "tbtag", "tnum"] else ""
+	var txt := '<text class="%s" x="%s" y="%s" font-size="%s" font-family="%s" text-anchor="%s" fill="%s"%s>%s</text>' % [
 		op.cls, _f(op.p.x), _f(op.p.y), _f(op.size), FONT_FAMILY, op.anchor, col, weight, _esc(op.s)]
+	if str(op.get("url", "")) != "":
+		txt = '<a href="%s" target="_blank">%s</a>' % [_esc(op.url), txt]
+	return txt + "\n"
 
 
 static func _esc(t: String) -> String:
@@ -670,6 +917,8 @@ static func _esc(t: String) -> String:
 
 
 static func _f(v: float) -> String:
+	if not is_finite(v):
+		return "0"  # never write nan / inf: PDF readers reject the whole page
 	var s := "%.4f" % v
 	if s.contains("."):
 		s = s.rstrip("0").rstrip(".")
@@ -679,26 +928,35 @@ static func _f(v: float) -> String:
 # ---------------------------------------------------------------- PDF
 
 static func to_pdf(project, pieces: Array, paper := "letter", opts := {}) -> PackedByteArray:
-	return scenes_to_pdf(_all_page_scenes(project, pieces, paper, opts))
+	return scenes_to_pdf(export_scenes(project, pieces, paper, opts))
 
 
 ## Minimal PDF 1.4: catalog(1), pages(2), Helvetica(3), then page/content pairs.
-static func scenes_to_pdf(scenes: Array) -> PackedByteArray:
+## Text ops with a "url" become /Link annotations (objects after the page/content pairs).
+static func scenes_to_pdf(pages: Array) -> PackedByteArray:
 	var objs: Array[PackedByteArray] = []
 	var kids := PackedStringArray()
-	for i in scenes.size():
+	var annots: Array[PackedByteArray] = []
+	for i in pages.size():
 		kids.append("%d 0 R" % (4 + i * 2))
 	objs.append("<< /Type /Catalog /Pages 2 0 R >>".to_ascii_buffer())
-	objs.append(("<< /Type /Pages /Kids [%s] /Count %d >>" % [" ".join(kids), scenes.size()]).to_ascii_buffer())
+	objs.append(("<< /Type /Pages /Kids [%s] /Count %d >>" % [" ".join(kids), pages.size()]).to_ascii_buffer())
 	objs.append("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_ascii_buffer())
-	for i in scenes.size():
-		var sc: Dictionary = scenes[i]
+	for i in pages.size():
+		var sc: Dictionary = pages[i]
 		var stream := _pdf_stream(sc).to_ascii_buffer()
-		objs.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s %s] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % [_f(sc.w * 72.0), _f(sc.h * 72.0), 5 + i * 2]).to_ascii_buffer())
+		var refs := PackedStringArray()
+		for op in sc.ops:
+			if op.t == "text" and str(op.get("url", "")) != "":
+				refs.append("%d 0 R" % (4 + pages.size() * 2 + annots.size()))
+				annots.append(_pdf_link(op, sc.h).to_ascii_buffer())
+		var annot_s := " /Annots [%s]" % " ".join(refs) if not refs.is_empty() else ""
+		objs.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s %s] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R%s >>" % [_f(sc.w * 72.0), _f(sc.h * 72.0), 5 + i * 2, annot_s]).to_ascii_buffer())
 		var c := ("<< /Length %d >>\nstream\n" % stream.size()).to_ascii_buffer()
 		c.append_array(stream)
 		c.append_array("\nendstream".to_ascii_buffer())
 		objs.append(c)
+	objs.append_array(annots)
 	var out := "%PDF-1.4\n".to_ascii_buffer()
 	var offsets: Array[int] = []
 	for i in objs.size():
@@ -713,6 +971,16 @@ static func scenes_to_pdf(scenes: Array) -> PackedByteArray:
 	x += "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % [objs.size() + 1, xref_pos]
 	out.append_array(x.to_ascii_buffer())
 	return out
+
+
+## Link annotation over a text op's box (PDF points, Y up), opening its url.
+static func _pdf_link(op: Dictionary, H: float) -> String:
+	var size: float = op.size
+	var w := _text_width(op.s) * size
+	var x0: float = op.p.x - (w * 0.5 if op.anchor == "middle" else 0.0)
+	var y0: float = H - op.p.y - size * 0.25
+	return "<< /Type /Annot /Subtype /Link /Rect [%s %s %s %s] /Border [0 0 0] /A << /S /URI /URI (%s) >> >>" % [
+		_n(x0 * 72.0), _n(y0 * 72.0), _n((x0 + w) * 72.0), _n((y0 + size * 1.2) * 72.0), _pdf_text(str(op.url))]
 
 
 static func _pdf_stream(sc: Dictionary) -> String:
@@ -816,3 +1084,201 @@ static func _pdf_text(t: String) -> String:
 		else:
 			out += ch
 	return out
+
+
+# ---------------------------------------------------------------- piece templates
+
+const TEMPLATE_GAP := 0.12        ## inches between neighbouring templates on the sheet
+const TEMPLATE_CUT_MARGIN := 0.125  ## "Cut-line margin": dashed scissor line this far outside
+
+
+## Piece templates for full-sheet Letter label paper: each piece's target shape (the design outline
+## shrunk by half the foil gap, PieceInstance.target_from_design) at 1:1 with its number, glass
+## letter and grain arrow, shelf-packed over as many pages as it takes.
+## opts: foil_gap (in; default Tuning piece.foil_gap), cut_margin (in; 0 = off), glass_names (for
+## letters), grain ({piece_index: degrees, design frame}), date, title, calibration, margin.
+static func template_scenes(project, pieces: Array, opts := {}) -> Array:
+	var paper: Vector2 = PAPERS.letter
+	var m := float(opts.get("margin", DEFAULT_MARGIN))
+	var footer: bool = opts.get("title", true)
+	var avail := _avail(paper, m, footer)
+	var items := template_items(pieces, opts)
+	var placed := pack_shelves(items, avail.size, TEMPLATE_GAP)
+	var pages: Array = []
+	var skipped: Array = []
+	for it in items:
+		if not placed.has(it.index):
+			skipped.append(it.number)
+	var n_pages := 0
+	for k in placed:
+		n_pages = maxi(n_pages, int(placed[k].page) + 1)
+	for pg in maxi(1, n_pages):
+		pages.append({"w": paper.x, "h": paper.y, "ops": [], "clip": Rect2(), "avail": avail, "footer": footer, "blocked": [], "tag": ""})
+	if not skipped.is_empty():
+		skipped.sort()
+		var nums := PackedStringArray()
+		for n in skipped:
+			nums.append(str(n))
+		pages[0].ops.append(_text_op(avail.position + Vector2(0, 0.12), "Too big for one Letter sheet, use the full pattern: piece%s %s" % ["" if nums.size() == 1 else "s", ", ".join(nums)], KEY_PT / 72.0, "key", "start", Color(0.6, 0.1, 0.1), false))
+		pages[0].blocked.append(Rect2(avail.position, Vector2(avail.size.x, 0.2)))
+	for it in items:
+		if not placed.has(it.index):
+			continue
+		var pl: Dictionary = placed[it.index]
+		var sc: Dictionary = pages[pl.page]
+		var at: Vector2 = avail.position + pl.pos
+		sc.ops.append_array(_template_ops(it, at))
+		sc.blocked.append(Rect2(at, it.size))
+	if opts.get("calibration", true):
+		_place_calibration(pages, paper, m)
+	_add_title_blocks(pages, project, opts, "Piece templates 1:1  |  foil gap %s in  |  %d pieces" % [fraction(float(it_gap(opts))), items.size()])
+	return pages
+
+
+static func it_gap(opts: Dictionary) -> float:
+	if opts.has("foil_gap"):
+		return maxf(0.0, float(opts.foil_gap))
+	return Tuning.get_f("piece.foil_gap", PieceInstance.FOIL_GAP)
+
+
+## One record per piece, in piece-number order: {"index", "number", "code", "grain" (deg),
+## "rings": [outer, holes...] in the template's own frame (rotated 90 degrees when that is the
+## only way it fits a sheet), "cut" (scissor ring or empty), "size" (with padding), "origin"}.
+static func template_items(pieces: Array, opts := {}) -> Array:
+	var info := piece_info(pieces)
+	var codes := key_codes(pieces, opts, info)
+	var grain: Dictionary = opts.get("grain", {})
+	var gap := it_gap(opts)
+	var cut := maxf(0.0, float(opts.get("cut_margin", 0.0)))
+	var m := float(opts.get("margin", DEFAULT_MARGIN))
+	var sheet := _avail(PAPERS.letter, m, opts.get("title", true)).size
+	var pad := cut + 0.03
+	var items: Array = []
+	for i in pieces.size():
+		var pc: Dictionary = pieces[i]
+		var poly: PackedVector2Array = pc.poly
+		if poly.size() < 3:
+			continue
+		var rings: Array = [PieceInstance.target_from_design(poly, gap)]
+		for h in pc.get("holes", []):
+			var grown := Geometry2D.offset_polygon(h, gap * 0.5, Geometry2D.JOIN_MITER)
+			rings.append(grown[0] if gap > 0.0 and not grown.is_empty() else PackedVector2Array(h))
+		var g := float(grain.get(i, 0.0))
+		var b := _ring_bounds(rings[0])
+		var fits := func(r: Rect2) -> bool: return r.size.x + 2.0 * pad <= sheet.x and r.size.y + 2.0 * pad <= sheet.y
+		if not fits.call(b) and fits.call(Rect2(b.position, Vector2(b.size.y, b.size.x))):
+			var rot: Array = []
+			for r in rings:
+				var o := PackedVector2Array()
+				for q in r:
+					o.append(Vector2(q.y, -q.x))  # 90 degrees clockwise
+				rot.append(o)
+			rings = rot
+			g -= 90.0
+			b = _ring_bounds(rings[0])
+		var cut_ring := PackedVector2Array()
+		if cut > 0.0:
+			var grown := Geometry2D.offset_polygon(rings[0], cut, Geometry2D.JOIN_ROUND)
+			if not grown.is_empty():
+				cut_ring = grown[0]
+		items.append({"index": i, "number": int(info.number[i]), "code": str(codes.get(i, "")), "grain": g,
+			"rings": rings, "cut": cut_ring, "bounds": b, "pad": pad, "size": b.size + Vector2(pad, pad) * 2.0,
+			"area": absf(float(pc.get("area", b.get_area())))})
+	items.sort_custom(func(a: Dictionary, c: Dictionary) -> bool: return a.number < c.number)
+	return items
+
+
+static func _ring_bounds(r: PackedVector2Array) -> Rect2:
+	var b := Rect2(r[0], Vector2.ZERO)
+	for q in r:
+		b = b.expand(q)
+	return b
+
+
+## Shelf packer: tallest first, left to right on shelves, a new shelf when the row is full and a
+## new page when the sheet is. Returns {item index: {"page", "pos" (top-left, sheet inches)}};
+## items larger than the sheet are left out.
+static func pack_shelves(items: Array, sheet: Vector2, gap := TEMPLATE_GAP) -> Dictionary:
+	var order := items.duplicate()
+	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if absf(a.size.y - b.size.y) > 1e-6:
+			return a.size.y > b.size.y
+		return a.number < b.number)
+	var out := {}
+	var page := 0
+	var x := 0.0
+	var y := 0.0
+	var shelf_h := 0.0
+	for it in order:
+		var s: Vector2 = it.size
+		if s.x > sheet.x + 1e-6 or s.y > sheet.y + 1e-6:
+			continue
+		if x > 0.0 and x + s.x > sheet.x + 1e-6:
+			x = 0.0
+			y += shelf_h + gap
+			shelf_h = 0.0
+		if y + s.y > sheet.y + 1e-6:
+			page += 1
+			x = 0.0
+			y = 0.0
+			shelf_h = 0.0
+		out[it.index] = {"page": page, "pos": Vector2(x, y)}
+		x += s.x + gap
+		shelf_h = maxf(shelf_h, s.y)
+	return out
+
+
+## Drawing for one template with its padded box at `at` (sheet inches, Y down).
+static func _template_ops(it: Dictionary, at: Vector2) -> Array:
+	var b: Rect2 = it.bounds
+	var pad: float = it.pad
+	var ctx := {"ox": at.x + pad - b.position.x, "oy": at.y + pad + b.end.y}
+	var ops: Array = []
+	if (it.cut as PackedVector2Array).size() >= 3:
+		ops.append(_path_op(_ring_segs(ctx, it.cut), 0.5 / 72.0, Color(0.45, 0.45, 0.45), [0.06, 0.04], 0, false))
+	for r in it.rings:
+		ops.append(_path_op(_ring_segs(ctx, r), 0.75 / 72.0, Color.BLACK, [], 0, false))
+	var outer: PackedVector2Array = it.rings[0]
+	var holes: Array = it.rings.slice(1)
+	var lp := label_point(outer, _ring_bounds(outer).end + Vector2.ONE, holes)  # outside: always scan for the roomiest spot
+	var o := _pt(ctx, lp)
+	var span := minf(b.size.x, b.size.y)
+	var size := clampf(0.3 * sqrt(float(it.area)), 0.1, 0.4)
+	size = minf(size, maxf(0.1, span * 0.45))
+	var cs := clampf(size * 0.55, 0.07, 0.16)
+	var g := deg_to_rad(float(it.grain))
+	var d := Vector2(cos(g), -sin(g))
+	var L := clampf(span * 0.5, 0.2, 0.9)
+	var arrow_h := absf(d.y) * L + 0.06
+	var top := o.y - (size + cs * 1.25 + 0.1 + arrow_h) * 0.5
+	ops.append(_text_op(Vector2(o.x, top + size * 0.8), str(it.number), size, "tnum", "middle", Color.BLACK, false))
+	var y := top + size * 0.8
+	if str(it.code) != "":
+		y += cs * 1.25
+		ops.append(_text_op(Vector2(o.x, y), str(it.code), cs, "tcode", "middle", Color(0.2, 0.2, 0.2), false))
+	# Grain arrow under the text (design-frame degrees; output is Y down).
+	var c := Vector2(o.x, y + 0.1 + arrow_h * 0.5)
+	var tip := c + d * L * 0.5
+	var hd := minf(0.08, L * 0.3)
+	ops.append(_path_op([["M", c - d * L * 0.5], ["L", tip], ["M", tip - d.rotated(0.45) * hd], ["L", tip], ["L", tip - d.rotated(-0.45) * hd]],
+		0.6 / 72.0, Color(0.15, 0.15, 0.15), [], 1, false))
+	return ops
+
+
+static func _ring_segs(ctx: Dictionary, r: PackedVector2Array) -> Array:
+	var segs: Array = []
+	for k in r.size():
+		segs.append(["M" if k == 0 else "L", _pt(ctx, r[k])])
+	segs.append(["Z"])
+	return segs
+
+
+## 0.03125 -> "1/32"; other values as decimals.
+static func fraction(v: float) -> String:
+	if absf(v - roundf(v)) < 1e-6:
+		return str(int(roundf(v)))
+	for den in [2, 4, 8, 16, 32, 64]:
+		var num: float = v * den
+		if absf(num - roundf(num)) < 1e-6:
+			return "%d/%d" % [int(roundf(num)), den]  # the first hit is already in lowest terms
+	return _f(v)

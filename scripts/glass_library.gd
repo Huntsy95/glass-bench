@@ -176,3 +176,21 @@ static func save_filter(f: Dictionary, path := "user://settings.cfg") -> void:
 	for k in ["textures", "opacity", "colors", "sort"]:
 		cf.set_value(FILTER_SECTION, k, f.get(k, empty_filter()[k]))
 	cf.save(path)
+
+
+# --- Grain ----------------------------------------------------------------------------------
+## Whether grain direction matters when laying out and cutting this sheet. Smooth, clear
+## (cathedral) glass looks the same any way you turn it, so it is grain-free. Textured,
+## streaky, wispy and opal (semi or opaque) sheets have a direction. An entry may set
+## "grain": true / false to override. One rule for Layout, its warnings and the Fit step.
+static func has_grain(g: Dictionary) -> bool:
+	if g.has("grain"):
+		return bool(g["grain"])
+	if g.is_empty():
+		return true  # unknown glass: assume it has a direction
+	if str(g.get("opacity", "clear")) != "clear":
+		return true
+	for t in textures_of(g):
+		if t != "smooth":
+			return true
+	return false

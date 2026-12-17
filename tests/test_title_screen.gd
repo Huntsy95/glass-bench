@@ -3,7 +3,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/test_title_screen.gd
 
 var failures := 0
-const KEYS := ["title_logo", "title_demo_pet", "title_pet_pets", "last_project", "active_pet", "theme"]
+const KEYS := ["title_logo", "title_demo_pet", "title_pet_pets", "last_project", "active_pet", "theme", "grid_step", "bench_preview"]
 
 
 func check(cond: bool, label: String) -> void:
@@ -74,7 +74,7 @@ func _test_logos() -> void:
 	var l2 := TitleLogo.new()
 	check(l2.piece_count() > 40 and l2.edge_count() > l2.piece_count(), "wordmark has glass pieces and lead lines")
 	l2.set_variant("nope")
-	check(l2.variant == "leaded", "unknown variant falls back to leaded")
+	check(l2.variant == "workbench" and TitleLogo.DEFAULT == "workbench", "unknown variant falls back to the Workbench default")
 	l2.free()
 	# Reduce motion: settled frame, time does not move.
 	var rm := TitleLogo.new()
@@ -87,6 +87,35 @@ func _test_logos() -> void:
 
 
 func _test_title(m: Node) -> void:
+	# Default logo: Workbench, when nothing is saved.
+	var cf := ConfigFile.new()
+	cf.load("user://settings.cfg")
+	if cf.has_section_key("ui", "title_logo"):
+		cf.erase_section_key("ui", "title_logo")
+		cf.save("user://settings.cfg")
+	var ts0: TitleScreen = m.show_title()
+	await process_frame
+	check(ts0.logo.variant == "workbench", "Workbench is the default title logo")
+	# Parallax church backdrop.
+	var px := ts0.parallax
+	check(px != null and px.layers.size() == 3 and px.get_index() == 0, "parallax backdrop has 3 layers behind everything")
+	check(px.size.y <= ts0.size.y - TitleScreen.SILL_H + 1.0 and px.size.x >= ts0.size.x - 1.0, "backdrop fills the room above the sill")
+	px.set_pointer(Vector2(1, 0.5))
+	for i in 30:
+		px.advance(0.05)
+	var o0 := px.layer_offset(0)
+	var o2 := px.layer_offset(2)
+	check(o0.x < 0.0 and o2.x < o0.x * 2.0, "mouse moves the near layer more than the far one (%s / %s)" % [o0, o2])
+	Juice.set_reduce_motion(true, false)
+	await process_frame
+	px.advance(0.05)
+	check(px.layer_offset(2) == Vector2.ZERO and not px.animate, "reduce motion holds the parallax still")
+	Juice.set_reduce_motion(false, false)
+	await process_frame
+	ts0.free()
+	m.title_screen = null
+	await process_frame
+
 	TitleScreen.write_setting("title_logo", "sun")
 	TitleScreen.write_setting("title_demo_pet", "false")
 	TitleScreen.write_setting("active_pet", "")
@@ -96,8 +125,14 @@ func _test_title(m: Node) -> void:
 		await process_frame
 	check(is_instance_valid(ts) and ts.get_parent() == m, "show_title adds the overlay to main")
 	check(ts.logo.variant == "sun", "title_logo setting picks the variant")
-	ts.set_logo("workbench")
-	check(ts.logo.variant == "workbench" and TitleScreen.read_setting("title_logo", "") == "workbench" and ts.logo_buttons["workbench"].button_pressed, "switcher changes and saves the logo")
+	check(ts.find_child("LogoSwitcher", true, false) == null, "logo switcher is tucked away (in Settings)")
+	var sv: TitleSettings = ts.open_settings()
+	await process_frame
+	check(sv.logo_buttons["sun"].button_pressed, "title Settings shows the current logo")
+	sv.logo_buttons["workbench"].pressed.emit()
+	check(ts.logo.variant == "workbench" and TitleScreen.read_setting("title_logo", "") == "workbench" and sv.logo_buttons["workbench"].button_pressed, "switcher in title Settings changes and saves the logo")
+	sv.close()
+	await _settle()
 	var f0: int = ts.logo.frames_drawn
 	for i in 5:
 		await process_frame
@@ -157,8 +192,7 @@ func _test_title(m: Node) -> void:
 	var quits := [0]
 	ts.quit_hook = func() -> void: quits[0] += 1
 	check(ts.do_action("quit") and quits[0] == 1 and is_instance_valid(ts), "Quit routes to the quit hook")
-	check(ts.do_action("settings") and m.settings_panel != null and m.settings_panel.visible and is_instance_valid(ts), "Settings opens the settings panel over the title")
-	m.settings_panel.hide()
+	await _test_title_settings(m, ts)
 	check(ts.do_action("new"), "New panel routes")
 	await _settle()
 	check(not is_instance_valid(ts) and m.title_screen == null, "the title closes after New panel")
@@ -201,6 +235,34 @@ func _test_title(m: Node) -> void:
 	check(not is_instance_valid(ts) or ts.is_queued_for_deletion(), "reduce motion: closes without a fade")
 	Juice.set_reduce_motion(false, false)
 	await process_frame
+
+
+func _test_title_settings(m: Node, ts: TitleScreen) -> void:
+	var canvas_open: bool = m.settings_panel != null and m.settings_panel.visible
+	check(ts.do_action("settings") and ts.settings_open() and is_instance_valid(ts), "Settings opens the title's own settings sheet")
+	await process_frame
+	var sv := ts.settings_view
+	check(not canvas_open and (m.settings_panel == null or not m.settings_panel.visible), "not the canvas gear popover")
+	check(sv.is_title_styled() and sv.get_parent() == ts and sv.visible, "the sheet is styled for the title and sits over it")
+	check(sv.panel is SettingsPanel and sv.panel.grid_step.is_inside_tree() and sv.is_ancestor_of(sv.panel.grid_step), "it reuses SettingsPanel's controls")
+	check(sv.find_child("GlassStrip", true, false) != null and sv.find_child("TitleCard", true, false) != null, "stained glass strip and Title screen card")
+	# A change persists to the same settings file, and the canvas sees it.
+	var gs: OptionButton = sv.panel.grid_step
+	var pick := 0 if gs.selected != 0 else 1
+	gs.select(pick)
+	gs.item_selected.emit(pick)
+	check(is_equal_approx(m.canvas.grid_step_in, SettingsPanel.GRID_STEPS[pick]), "grid step changes live")
+	check(TitleScreen.read_setting("grid_step", "") == str(SettingsPanel.GRID_STEPS[pick]), "and is saved to user://settings.cfg")
+	m.open_settings()
+	check(m.settings_panel.grid_step.selected == pick, "the canvas gear shows the same value")
+	m.settings_panel.hide()
+	# Esc closes the sheet but keeps the title.
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	root.push_input(esc)
+	await _settle()
+	check(not ts.settings_open() and not sv.visible and is_instance_valid(ts) and not ts.closing, "Esc closes the sheet, the title stays")
 
 
 ## Waits for the title's fade (0.4 s real time; headless frames can run faster than 60 fps).

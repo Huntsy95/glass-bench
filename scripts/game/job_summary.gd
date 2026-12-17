@@ -14,7 +14,11 @@ static func perimeter(poly: PackedVector2Array) -> float:
 
 
 ## True when the placement keeps the grain along +X (turned 0 or 180 degrees).
+## Placements of grain-free glass (GlassLibrary.has_grain false) carry grain_free = true and
+## always count as on grain.
 static func grain_ok(pl: Dictionary) -> bool:
+	if bool(pl.get("grain_free", false)):
+		return true
 	var xf: Transform2D = pl.get("xform", Transform2D.IDENTITY)
 	return absf(xf.x.y) < 0.02
 

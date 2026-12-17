@@ -10,7 +10,7 @@ extends PanelContainer
 ## as "ribbon_order"; ids missing from a saved order (new buttons) go to their default slot.
 
 const ICON_DIR := "res://assets/icons/"
-const BTN := 30         # tool button size (square)
+const BTN := 32         # tool button size (square; 2 px roomier than the first cut)
 const POSITIONS := ["top", "bottom", "left", "right"]
 const POSITION_NAMES := ["Top", "Bottom", "Left", "Right"]
 const COLUMNS := 2      # icon columns in the Left / Right strip
@@ -1021,7 +1021,7 @@ func _begin_drag(at: Vector2) -> void:
 	drag_preview.visible = drag_preview.texture != null
 	drag_preview.size = Vector2(24, 24)
 	if _drag["kind"] == "group":
-		Sfx.play("click")
+		Sfx.play("drag_pick")
 	_drag_to(at)
 
 
@@ -1056,6 +1056,7 @@ func _drag_to(at: Vector2) -> void:
 				ok = at[ax] <= br.position[ax] + len_n
 		if ok:
 			_reorder(parent, n, best.get_index())
+			Sfx.play("slide")
 	if drag_preview.visible:
 		drag_preview.global_position = at - drag_preview.size * 0.5 + Vector2(6, 6)
 	_place_marker()
@@ -1125,7 +1126,7 @@ func _end_drag() -> void:
 	_finish_drag()
 	if moved:
 		save_order()
-		Sfx.play("tink")
+		Sfx.play("drop")
 
 
 ## Esc (or a reset) mid-drag: put the dragged button or group back where it started.

@@ -204,7 +204,9 @@ static func mean_accuracy(samples: Array, tol := TOL) -> float:
 	for smp in samples:
 		if int(smp.get("st", ST_OK)) == ST_LIGHT:
 			continue
-		t += sample_accuracy(float(smp["dev"]), tol)
+		# "jdev" = judged deviation (outline samples judged against the grind allowance band);
+		# falls back to the raw distance from the score line.
+		t += sample_accuracy(float(smp.get("jdev", smp["dev"])), tol)
 	return t / samples.size()
 
 
@@ -372,6 +374,86 @@ static func recommended_tool(kind: String, tightness: float) -> String:
 	return TOOL_RUNNING
 
 
+# --- grind allowance ---------------------------------------------------------------------------
+
+## Outward unit normal of segment a->b of the closed outline `poly` (by an inside test).
+static func outward_normal(a: Vector2, b: Vector2, poly: PackedVector2Array) -> Vector2:
+	var t := (b - a).normalized()
+	var n := t.orthogonal()
+	var mid := (a + b) * 0.5
+	if Geometry2D.is_point_in_polygon(mid + n * 0.01, poly) and not Geometry2D.is_point_in_polygon(mid - n * 0.01, poly):
+		n = -n
+	return n
+
+
+## The edge polyline `pts` of outline `poly` pushed outward by `d` (mitered at inner vertices,
+## the miter capped at 2x). Its ends move along their own segment's normal, so each edge's score
+## line runs parallel to its pattern line and corners keep their shape for split_edges.
+static func offset_edge(pts: PackedVector2Array, poly: PackedVector2Array, d: float) -> PackedVector2Array:
+	if d <= 0.0 or pts.size() < 2:
+		return pts.duplicate()
+	var seg_n: Array = []
+	var flip := 1.0
+	# one orientation for the whole edge: decide from its longest segment
+	var best := 0
+	for i in pts.size() - 1:
+		if pts[i].distance_squared_to(pts[i + 1]) > pts[best].distance_squared_to(pts[best + 1]):
+			best = i
+	var nb := outward_normal(pts[best], pts[best + 1], poly)
+	if nb.dot((pts[best + 1] - pts[best]).normalized().orthogonal()) < 0.0:
+		flip = -1.0
+	for i in pts.size() - 1:
+		var t := (pts[i + 1] - pts[i])
+		seg_n.append(t.normalized().orthogonal() * flip if t.length() > 1e-9 else nb)
+	var out := PackedVector2Array()
+	for i in pts.size():
+		var n: Vector2
+		if i == 0:
+			n = seg_n[0]
+		elif i == pts.size() - 1:
+			n = seg_n[seg_n.size() - 1]
+		else:
+			var m: Vector2 = (seg_n[i - 1] + seg_n[i])
+			if m.length() < 1e-6:
+				m = seg_n[i]
+			m = m.normalized()
+			n = m / maxf(0.5, m.dot(seg_n[i]))
+		out.append(pts[i] + n * d)
+	return out
+
+
+## Signed distance from the closed outline `poly`: positive outside, negative inside.
+static func signed_distance(p: Vector2, poly: PackedVector2Array) -> float:
+	var ring := poly.duplicate()
+	if ring.size() > 0:
+		ring.append(ring[0])
+	var d := distance_to_polyline(p, ring)
+	return -d if Geometry2D.is_point_in_polygon(p, poly) else d
+
+
+## Judged deviation of an outline sample from its signed distance `sd` to the pattern line.
+## The fine band runs from u = -max(0, tol - allowance) to allowance + tol: anywhere in it is free
+## (scored on the score line or wandered into the padding). Outside, it reads as tol + overshoot,
+## so sample_accuracy falls off over one more tol as before. allowance 0 gives the old rule.
+static func judged_dev(sd: float, allowance: float, tol: float) -> float:
+	var lo := -maxf(0.0, tol - allowance)
+	var hi := allowance + tol
+	if sd < lo:
+		return tol + (lo - sd)
+	if sd > hi:
+		return tol + (sd - hi)
+	return 0.0
+
+
+## Where a sample landed: "undercut" (past the pattern line), "proud" (out past the band) or "ok".
+static func allowance_zone(sd: float, allowance: float, tol: float) -> String:
+	if sd < -maxf(0.0, tol - allowance):
+		return "undercut"
+	if sd > allowance + tol:
+		return "proud"
+	return "ok"
+
+
 # --- blowout -----------------------------------------------------------------------------------
 
 ## Chance (0..0.95) that breaking this score blows out (cracks into the piece).
@@ -386,15 +468,50 @@ static func blowout_probability(f: Dictionary) -> float:
 	var kind := String(f.get("kind", "straight"))
 	var relief_done := bool(f.get("relief_done", false))
 	if kind == "concave":
-		p += maxf(0.0, tight - 0.4) * 0.25 if relief_done else tight * 0.6
-		if bool(f.get("needs_relief", false)) and not relief_done:
-			p += 0.18
+		var w_done := Tuning.get_f("cut.blowout_relief_done", 0.25)
+		var w_none := Tuning.get_f("cut.blowout_no_relief", 0.6)
+		var w_miss := Tuning.get_f("cut.blowout_missing_relief", 0.18)
+		var needs := bool(f.get("needs_relief", false))
+		if f.has("relief_count") and needs:
+			var r0 := tight * w_none + w_miss
+			var r_rec := maxf(0.0, tight - 0.4) * w_done
+			p += relief_curve(int(f["relief_count"]), int(f.get("relief_rec", 1)), r0, r_rec)
+		else:
+			p += maxf(0.0, tight - 0.4) * w_done if relief_done else tight * w_none
+			if needs and not relief_done:
+				p += w_miss
 	elif kind == "convex":
 		p += maxf(0.0, tight - 0.5) * 0.2
 	if not bool(f.get("tool_ok", true)):
 		p += 0.15
 	p += maxf(0.0, PEAK_ZONE - float(f.get("timing", 1.0))) * 0.9
 	return clampf(p, 0.0, 0.95)
+
+
+## Inside-curve blowout term after `n` relief scores on that curve. `rec` is the suggested count
+## (relief_count); r0 the risk with none, r_rec the risk at the suggested count. Each relief lowers
+## it with diminishing returns: up to rec it eases from r0 to r_rec, past rec every extra relief
+## takes RELIEF_DECAY of what is left down toward the floor r_rec * RELIEF_FLOOR. Unlimited reliefs
+## are allowed; once another one would gain under 0.5 points the risk counts as minimized.
+const RELIEF_DECAY := 0.5   ## TUNING: cut.relief_decay
+const RELIEF_FLOOR := 0.3   ## TUNING: cut.relief_floor (fraction of the suggested-count risk)
+const RELIEF_MAX := 12      ## most relief scores per inside curve (TUNING: cut.relief_max)
+
+
+static func relief_curve(n: int, rec: int, r0: float, r_rec: float) -> float:
+	rec = maxi(rec, 1)
+	if n <= 0:
+		return r0
+	if n < rec:
+		var u := 1.0 - float(n) / float(rec)
+		return r0 + (r_rec - r0) * (1.0 - u * u)
+	var floor_v := r_rec * Tuning.get_f("cut.relief_floor", RELIEF_FLOOR)
+	return floor_v + (r_rec - floor_v) * pow(Tuning.get_f("cut.relief_decay", RELIEF_DECAY), float(n - rec))
+
+
+## True when one more relief on that curve would lower its risk by less than half a point.
+static func relief_minimized(n: int, rec: int, r0: float, r_rec: float) -> bool:
+	return relief_curve(n, rec, r0, r_rec) - relief_curve(n + 1, rec, r0, r_rec) < 0.005
 
 
 static func roll_blowout(prob: float, rng: RandomNumberGenerator) -> bool:
@@ -430,11 +547,11 @@ static func compute_score(stats: Dictionary) -> Dictionary:
 
 
 static func grade_for(total: float) -> String:
-	if total >= GRADE_S:
+	if total >= Tuning.get_f("score.grade_s", GRADE_S):
 		return "S"
-	if total >= GRADE_A:
+	if total >= Tuning.get_f("score.grade_a", GRADE_A):
 		return "A"
-	if total >= GRADE_B:
+	if total >= Tuning.get_f("score.grade_b", GRADE_B):
 		return "B"
 	return "C"
 
@@ -445,4 +562,5 @@ static func is_perfect(r: Dictionary) -> bool:
 	return (not bool(r.get("cracked", false)) and float(r.get("accuracy", 0.0)) >= 97.0
 		and float(r.get("gap_in", 0.0)) <= 0.0 and int(r.get("crush", 0)) == 0
 		and int(r.get("restarts", 0)) == 0 and int(r.get("backtracks", 0)) == 0
-		and bool(r.get("relief_ok", true)) and float(r.get("min_timing", 0.0)) >= PEAK_ZONE)
+		and bool(r.get("relief_ok", true)) and float(r.get("min_timing", 0.0)) >= PEAK_ZONE
+		and int(r.get("stock_cracks", 0)) == 0 and int(r.get("undercut_flaws", 0)) == 0)

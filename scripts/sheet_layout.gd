@@ -132,12 +132,30 @@ static func _fits(poly: PackedVector2Array, ra: Rect2, placed: Array) -> bool:
 ## stock: glass_id -> [GlassStock items] to fill first (smallest that fits, then new sheets).
 ## Offcut sheets also carry {stock_id, outline, holes, factory_edges, area}; new sheets carry
 ## factory_edges (the rectangle). Offcuts ignore `margin` so pieces can sit against factory edges.
-static func auto_layout(pieces_by_glass: Dictionary, sheet_size: Variant = DEFAULT_SIZE, allow_rotate_180 := true, margin := 0.25, stock := {}) -> Dictionary:
+## allow_rotate_180: true / false (0 and 180 or 0 only), an Array of turns in degrees to try, or
+## a Dictionary glass_id -> either of those. gap: extra clear space (inches) kept between
+## pieces on top of the kerf (0 = pieces may touch kerf to kerf).
+static func auto_layout(pieces_by_glass: Dictionary, sheet_size: Variant = DEFAULT_SIZE, allow_rotate_180: Variant = true, margin := 0.25, stock := {}, gap := 0.0) -> Dictionary:
 	var out := {}
 	for gid in pieces_by_glass:
 		var size: Vector2 = sheet_size.get(gid, DEFAULT_SIZE) if sheet_size is Dictionary else sheet_size
-		out[gid] = _layout_one(pieces_by_glass[gid], size, allow_rotate_180, margin, stock.get(gid, []))
+		var rot: Variant = allow_rotate_180.get(gid, true) if allow_rotate_180 is Dictionary else allow_rotate_180
+		out[gid] = _layout_one(pieces_by_glass[gid], size, rot, margin, stock.get(gid, []), gap)
 	return out
+
+
+## Turns (degrees) auto-layout tries for an orientation choice:
+## "keep" grain (0 / 180), "quarter" (90 degree steps), "free" (45 degree steps).
+const ORIENT_TURNS := {"keep": [0.0, 180.0], "quarter": [0.0, 90.0, 180.0, 270.0],
+	"free": [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]}
+
+
+static func turns_for(rot: Variant) -> Array:
+	if rot is Array:
+		return rot if not rot.is_empty() else [0.0]
+	if rot is String:
+		return ORIENT_TURNS.get(rot, [0.0, 180.0])
+	return [0.0, 180.0] if bool(rot) else [0.0]
 
 
 static func offcut_sheet(item: Dictionary) -> Dictionary:
@@ -155,7 +173,7 @@ static func _region(sheet: Dictionary) -> Dictionary:
 	return {"outline": sheet.outline, "holes": sheet.holes} if sheet.has("outline") else {}
 
 
-static func _layout_one(items: Array, size: Vector2, rot: bool, margin: float, offcuts: Array = []) -> Array:
+static func _layout_one(items: Array, size: Vector2, rot: Variant, margin: float, offcuts: Array = [], gap := 0.0) -> Array:
 	var list := items.duplicate()
 	list.sort_custom(func(a, b) -> bool: return absf(area_of(a.poly)) > absf(area_of(b.poly)))
 	var sheets: Array = []
@@ -182,7 +200,7 @@ static func _layout_one(items: Array, size: Vector2, rot: bool, margin: float, o
 			if si < 0:
 				var sh := offcut_sheet(unopened[-1 - si])
 				var st := {"placed": [], "free": sh.area}
-				var pl: Variant = _find_spot(it.index, shape, sh.size, 0.0, rot, st.placed, _region(sh))
+				var pl: Variant = _find_spot(it.index, shape, sh.size, 0.0, rot, st.placed, _region(sh), gap)
 				if pl != null:
 					unopened.remove_at(-1 - si)
 					sh.placements.append(pl)
@@ -194,7 +212,7 @@ static func _layout_one(items: Array, size: Vector2, rot: bool, margin: float, o
 				continue
 			if area > states[si].free:
 				continue
-			var pl: Variant = _find_spot(it.index, shape, sheets[si].size, 0.0 if sheets[si].has("stock_id") else margin, rot, states[si].placed, _region(sheets[si]))
+			var pl: Variant = _find_spot(it.index, shape, sheets[si].size, 0.0 if sheets[si].has("stock_id") else margin, rot, states[si].placed, _region(sheets[si]), gap)
 			if pl != null:
 				sheets[si].placements.append(pl)
 				states[si].free -= area
@@ -205,7 +223,7 @@ static func _layout_one(items: Array, size: Vector2, rot: bool, margin: float, o
 			var st := {"placed": [], "free": usable}
 			sheets.append(sheet)
 			states.append(st)
-			var pl: Variant = _find_spot(it.index, shape, size, margin, rot, st.placed)
+			var pl: Variant = _find_spot(it.index, shape, size, margin, rot, st.placed, {}, gap)
 			if pl == null:  # larger than the sheet: park it at the margin so it shows as out of bounds
 				pl = make_placement(it.index, shape, Vector2(margin, margin))
 				st.placed.append({"rect": bounds_of(pl.poly_world), "poly": pl.poly_world})
@@ -214,16 +232,30 @@ static func _layout_one(items: Array, size: Vector2, rot: bool, margin: float, o
 	return sheets
 
 
-static func _find_spot(index: int, shape: PackedVector2Array, size: Vector2, margin: float, rot: bool, placed: Array, region := {}) -> Variant:
-	var variants: Array = [false]
-	if rot:
-		variants.append(true)
+## Grown copy of a polygon (largest outline) for gap checks; the polygon itself when d <= 0.
+static func _grown(poly: PackedVector2Array, d: float) -> PackedVector2Array:
+	if d <= 1e-6:
+		return poly
+	var best := poly
+	var best_a := -1.0
+	for q in Geometry2D.offset_polygon(poly, d, Geometry2D.JOIN_MITER):
+		if absf(area_of(q)) > best_a:
+			best = q
+			best_a = absf(area_of(q))
+	return best
+
+
+static func _find_spot(index: int, shape: PackedVector2Array, size: Vector2, margin: float, rot: Variant, placed: Array, region := {}, gap := 0.0) -> Variant:
+	var variants: Array = turns_for(rot)
 	var best: Variant = null
 	var best_key := Vector2(INF, INF)
-	for r180 in variants:
+	var half := maxf(0.0, gap) * 0.5
+	for turn in variants:
+		var r180: Variant = float(turn)
 		var xf0 := place_xform(shape, Vector2.ZERO, r180)
 		var base: PackedVector2Array = xf0 * shape
 		var bb := bounds_of(base)  # at origin either way
+		var probe := _grown(base, half)  # pieces keep `gap` apart: each is grown by half of it
 		var max_x := size.x - margin - bb.size.x
 		var max_y := size.y - margin - bb.size.y
 		if max_x < margin - 1e-6 or max_y < margin - 1e-6:
@@ -237,22 +269,31 @@ static func _find_spot(index: int, shape: PackedVector2Array, size: Vector2, mar
 				break
 			var x := margin
 			while x <= max_x + 1e-6:
-				var ra := Rect2(Vector2(x, y), bb.size)
+				var ra := Rect2(Vector2(x, y), bb.size).grow(half)
 				var poly := PackedVector2Array()
 				poly.resize(base.size())
 				for i in base.size():
 					poly[i] = base[i] + Vector2(x, y)
-				if _fits(poly, ra, placed) and (region.is_empty() or GlassStock.fits(region, poly)):
+				var test := poly
+				if half > 0.0:
+					test = PackedVector2Array()
+					test.resize(probe.size())
+					for i in probe.size():
+						test[i] = probe[i] + Vector2(x, y)
+				if _fits(test, ra, placed) and (region.is_empty() or GlassStock.fits(region, poly)):
 					var key := Vector2(y, x)
 					if key < best_key:
 						best_key = key
 						best = make_placement(index, shape, Vector2(x, y), r180)
+						best["_probe"] = test
 					found = true
 					break
 				x += GRID
 			y += GRID
 	if best != null:
-		placed.append({"rect": bounds_of(best.poly_world), "poly": best.poly_world})
+		var pr: PackedVector2Array = best["_probe"]
+		best.erase("_probe")
+		placed.append({"rect": bounds_of(pr), "poly": pr})
 	return best
 
 

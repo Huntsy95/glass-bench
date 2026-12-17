@@ -46,6 +46,21 @@ var _cut_btn: Button
 var _off_btn: CheckButton
 var _bg_sb: StyleBoxFlat
 var _stock_provided := false  ## true once set_stock() was called; the offcut controls stay hidden until then
+# Auto-place options. Changing one while auto-place is on re-packs live (debounced).
+const GAP_MAX := 0.5  ## spacing slider top, inches
+const ORIENTS := ["free", "keep", "quarter"]
+const ORIENT_NAMES := {"free": "Keep grain, turn grain-free glass freely", "keep": "Keep grain on every glass", "quarter": "Allow 90° turns on every glass"}
+const REPACK_DELAY := 0.15
+var gap := 0.0  ## extra space between pieces on top of the kerf (inches)
+var orient := "free"  ## see ORIENTS / turns_for()
+var flush_edges := false  ## true: no edge margin on new sheets, pieces pack against the factory edges
+var auto_place := false  ## true while the sheets show an auto-layout (no hand moves since)
+var repacks := 0  ## auto-layout runs (tests watch the debounce)
+var _repack_timer: Timer
+var _gap_slider: HSlider
+var _gap_label: Label
+var _orient_opt: OptionButton
+var _flush_chk: CheckBox
 
 
 ## Drawing and mouse handling for the sheet and the tray strip.
@@ -160,7 +175,7 @@ class Board extends Control:
 		if not drag.is_empty():
 			tmp.placements = tmp.placements.filter(func(p): return p.index != drag.index)
 			tmp.placements.append(drag_placement())
-		var v := SheetLayout.validate(tmp, view.MARGIN)
+		var v := SheetLayout.validate(tmp, view.margin())
 		for pr in v.overlaps:
 			_bad[pr[0]] = true
 			_bad[pr[1]] = true
@@ -339,12 +354,15 @@ class Board extends Control:
 	## the sheet's grain (or always while lifted), plus the turn in degrees while lifted.
 	func _draw_grain(pl: Dictionary, px: PackedVector2Array, lifted: bool) -> void:
 		var xf: Transform2D = pl.xform
-		var ok := JobSummary.grain_ok(pl)
-		if ok and not lifted:
+		var free: bool = not view.grain_matters(int(pl.index))
+		var ok: bool = not view.is_off_grain(pl)
+		if (ok and not lifted) or (free and not lifted):
 			return
 		var c := GlassAssign.interior_point(px)
 		var dir := xf.x.normalized()
 		var col := Color("f4f1e6", 0.9) if ok else Color("f0b43c")
+		if free:
+			col = Color("f4f1e6", 0.45)  # grain-free glass: a faint arrow, never a warning
 		var half := clampf(scale_px() * 0.6, 12.0, 30.0)
 		var a := c - dir * half
 		var off := dir.orthogonal() * clampf(scale_px() * 0.35, 9.0, 16.0)
@@ -354,7 +372,7 @@ class Board extends Control:
 		draw_colored_polygon(PackedVector2Array([b + off + dir * 6.0, b + off - dir + dir.orthogonal() * 4.0, b + off - dir - dir.orthogonal() * 4.0]), col)
 		if lifted:
 			var deg := SheetLayout.rot_deg(xf)
-			var txt := "%s°%s" % [_n(deg if deg <= 180.0 else deg - 360.0), "" if ok else "  off grain"]
+			var txt := "%s°%s" % [_n(deg if deg <= 180.0 else deg - 360.0), "  no grain, any turn is fine" if free else ("" if ok else "  off grain")]
 			var font := get_theme_default_font()
 			var at := c + Vector2(-font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x * 0.5, -half - 14.0)
 			draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.7))
@@ -429,7 +447,7 @@ class Board extends Control:
 				draw_line(to_px(f[0]), to_px(f[1]), Color("f4f1e6", 0.85), 3.0)
 		else:
 			draw_colored_polygon(PackedVector2Array([r.position, r.position + Vector2(r.size.x * 0.35, 0), r.position + Vector2(0, r.size.y * 0.5)]), Color(1, 1, 1, 0.10))
-			var m: float = view.MARGIN * scale_px()
+			var m: float = view.margin() * scale_px()
 			draw_rect(Rect2(r.position + Vector2(m, m), r.size - Vector2(m, m) * 2), Color(0, 0, 0, 0.25), false, 1.0)
 			draw_rect(r, ink, false, 3.0)
 		# header line: grain arrow + size
@@ -629,15 +647,111 @@ func stats() -> Dictionary:
 	return SheetLayout.stats(layout(), library)
 
 
+## Edge margin new sheets keep clear (0 with "flush to factory edges").
+func margin() -> float:
+	return 0.0 if flush_edges else MARGIN
+
+
+func glass_entry(id: String) -> Dictionary:
+	for g in library:
+		if g.get("id", "") == id:
+			return g
+	return {}
+
+
+## Whether grain direction matters for piece `index` (its glass, GlassLibrary.has_grain).
+func grain_matters(index: int) -> bool:
+	return GlassLibrary.has_grain(glass_entry(String(_glass_of.get(index, ""))))
+
+
+## Off grain only counts on glass that has a grain.
+func is_off_grain(pl: Dictionary) -> bool:
+	return grain_matters(int(pl.index)) and not JobSummary.grain_ok(pl)
+
+
+## Placed pieces of grain glass turned off the grain (Layout warning).
+func off_grain_count() -> int:
+	var n := 0
+	for g in _state:
+		for sh in _state[g].sheets:
+			for pl in sh.placements:
+				if is_off_grain(pl):
+					n += 1
+	return n
+
+
+## Turns auto-layout may try for glass `g` under the current orientation choice.
+func turns_for(g: String) -> Array:
+	match orient:
+		"keep":
+			return SheetLayout.turns_for("keep")
+		"quarter":
+			return SheetLayout.turns_for("quarter")
+	return SheetLayout.turns_for("free" if not GlassLibrary.has_grain(glass_entry(g)) else "keep")
+
+
+func _turns_map(ids: Array) -> Dictionary:
+	var m := {}
+	for g in ids:
+		m[g] = turns_for(g)
+	return m
+
+
+func set_gap(v: float) -> void:
+	gap = clampf(v, 0.0, GAP_MAX)
+	_sync_options()
+	_options_changed()
+
+
+func set_orient(o: String) -> void:
+	if o in ORIENTS:
+		orient = o
+	_sync_options()
+	_options_changed()
+
+
+func set_flush_edges(on: bool) -> void:
+	flush_edges = on
+	_sync_options()
+	_options_changed()
+	if _board != null:
+		_board.refresh_bad()
+
+
+## Option changed: while auto-place is on, re-pack after a short pause (slider drags fire a lot).
+func _options_changed() -> void:
+	if not auto_place or canvas == null or _board == null:
+		return
+	if _repack_timer != null and _repack_timer.is_inside_tree():
+		_repack_timer.start(REPACK_DELAY)
+	else:
+		auto_layout()
+
+
+func _sync_options() -> void:
+	if _gap_slider == null:
+		return
+	_gap_slider.set_value_no_signal(gap)
+	_gap_label.text = "%s in" % Board._n(gap)
+	_orient_opt.select(ORIENTS.find(orient))
+	_flush_chk.set_pressed_no_signal(flush_edges)
+
+
 func auto_layout() -> void:
 	var sizes := {}
 	for g in _state:
 		sizes[g] = _state[g].size
-	var res := SheetLayout.auto_layout(_by_glass, sizes, true, MARGIN, _stock_map())
+	var res := SheetLayout.auto_layout(_by_glass, sizes, _turns_map(_by_glass.keys()), margin(), _stock_map(), gap)
+	repacks += 1
+	auto_place = true
 	for g in _state:
 		_state[g].sheets = res.get(g, [])
 	for i in _shape:
 		_rot[i] = 0.0
+	for g in _state:
+		for sh in _state[g].sheets:
+			for pl in sh.placements:
+				_rot[pl.index] = SheetLayout.rot_deg(pl.xform)
 	if not _by_glass.has(gid):
 		gid = _by_glass.keys()[0] if not _by_glass.is_empty() else ""
 	sheet_i = 0
@@ -719,10 +833,12 @@ static func poly_sig(poly: PackedVector2Array) -> String:
 
 func _stamp_sigs() -> void:
 	for g in _state:
+		var free := not GlassLibrary.has_grain(glass_entry(g))
 		for s in _state[g].sheets:
 			for p in s.placements:
 				if not p.has("sig") and _shape.has(p.index):
 					p["sig"] = poly_sig(_shape[p.index])
+				p["grain_free"] = free  # JobSummary.grain_ok reads it
 
 
 func _drop_stale() -> void:
@@ -738,6 +854,7 @@ func _drop_stale() -> void:
 
 ## rot: bool (true = 180) or degrees, see SheetLayout.place_xform.
 func place(index: int, pos: Vector2, rot: Variant = 0.0) -> void:
+	auto_place = false  # a hand move: options no longer re-pack over it
 	for g in _state:
 		for s in _state[g].sheets:
 			s.placements = s.placements.filter(func(p): return p.index != index)
@@ -750,6 +867,7 @@ func place(index: int, pos: Vector2, rot: Variant = 0.0) -> void:
 
 
 func unplace(index: int) -> void:
+	auto_place = false
 	for s in sheets():
 		s.placements = s.placements.filter(func(p): return p.index != index)
 	_after_change()
@@ -839,6 +957,7 @@ func _build_ui() -> void:
 	var close := _btn("Close", "Back to the design (Esc)")
 	close.pressed.connect(func() -> void: close_requested.emit())
 	head.add_child(close)
+	root.add_child(_options_row())
 	var tabs_card := PanelContainer.new()
 	tabs_card.theme_type_variation = "Card"
 	root.add_child(tabs_card)
@@ -870,6 +989,56 @@ func _build_ui() -> void:
 	_step_spin.value = rotate_step
 	_step_spin.value_changed.connect(set_rotate_step)
 	foot.add_child(_step_spin)
+
+
+## Auto-place options: spacing slider, orientation, flush to factory edges.
+func _options_row() -> Control:
+	var row := HBoxContainer.new()
+	row.name = "AutoOptions"
+	row.add_theme_constant_override("separation", 8)
+	var gl := Label.new()
+	gl.theme_type_variation = "DimLabel"
+	gl.text = "Auto-place spacing"
+	row.add_child(gl)
+	_gap_slider = HSlider.new()
+	_gap_slider.name = "GapSlider"
+	_gap_slider.min_value = 0.0
+	_gap_slider.max_value = GAP_MAX
+	_gap_slider.step = 0.03125
+	_gap_slider.custom_minimum_size = Vector2(120, 0)
+	_gap_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_gap_slider.focus_mode = Control.FOCUS_NONE
+	_gap_slider.tooltip_text = "Space left between pieces, on top of the grinding allowance. Left packs tight; right leaves room to score and break."
+	_gap_slider.value_changed.connect(set_gap)
+	row.add_child(_gap_slider)
+	_gap_label = Label.new()
+	_gap_label.theme_type_variation = "DimLabel"
+	_gap_label.custom_minimum_size = Vector2(56, 0)
+	row.add_child(_gap_label)
+	_orient_opt = OptionButton.new()
+	_orient_opt.name = "OrientOption"
+	_orient_opt.theme_type_variation = "SmallButton"
+	_orient_opt.focus_mode = Control.FOCUS_NONE
+	for o in ORIENTS:
+		_orient_opt.add_item(ORIENT_NAMES[o])
+	_orient_opt.tooltip_text = "How auto-place may turn pieces. Clear smooth glass has no grain, so it can turn any way."
+	_orient_opt.item_selected.connect(func(i: int) -> void: set_orient(ORIENTS[i]))
+	row.add_child(_orient_opt)
+	_flush_chk = CheckBox.new()
+	_flush_chk.name = "FlushEdges"
+	_flush_chk.text = "Flush to factory edges"
+	_flush_chk.focus_mode = Control.FOCUS_NONE
+	_flush_chk.tooltip_text = "Pack pieces right against the sheet's straight factory edges (no margin): fewer cuts, less waste."
+	_flush_chk.toggled.connect(set_flush_edges)
+	row.add_child(_flush_chk)
+	_repack_timer = Timer.new()
+	_repack_timer.one_shot = true
+	_repack_timer.timeout.connect(func() -> void:
+		if auto_place:
+			auto_layout())
+	row.add_child(_repack_timer)
+	_sync_options()
+	return row
 
 
 ## Current turn of piece `i` in degrees [0, 360).
@@ -985,7 +1154,7 @@ func _on_size(idx: int) -> void:
 	if not _state.has(gid):
 		return
 	_state[gid].size = SheetLayout.SHEET_SIZES[idx]
-	var res := SheetLayout.auto_layout({gid: _by_glass[gid]}, _state[gid].size, true, MARGIN, _stock_map())
+	var res := SheetLayout.auto_layout({gid: _by_glass[gid]}, _state[gid].size, _turns_map([gid]), margin(), _stock_map(), gap)
 	_state[gid].sheets = res[gid]
 	sheet_i = 0
 	_after_change()

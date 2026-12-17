@@ -26,6 +26,6 @@ void fragment() {
 
 void light() {
 	float ndl = dot(NORMAL, LIGHT);
-	float lit = smoothstep(0.0, 0.06, ndl) * step(0.5, ATTENUATION);
+	float lit = smoothstep(0.0, 0.06, ndl) * smoothstep(0.15, 0.85, ATTENUATION);
 	DIFFUSE_LIGHT += LIGHT_COLOR / PI * mix(shade, 1.0, lit);
 }

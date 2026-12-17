@@ -888,8 +888,36 @@ func redo() -> void:
 	_restore(d)
 
 
-## Esc: drop the half-drawn shape and go back to the glass cutter.
+## True while a tool has something half-done that Esc should drop: typed input, picked
+## points, a polygon option step, an angle tool pick, a tangent pick, an offset side.
+func has_pending_input() -> bool:
+	if tool == "select":
+		return false
+	if _buf != "" or not _clicks.is_empty() or not _mline.is_empty() or not _ttr.is_empty():
+		return true
+	if _mod_shape >= 0 or _line_ang != null or not _photo_cal.is_empty() or not _photo_drag.is_empty():
+		return true
+	return tool == "polygon" and _poly_stage in ["mode", "radius", "edge"]
+
+
+## Esc: mid-shape it drops only that shape and keeps the tool; with nothing in progress
+## it puts the tool down and goes back to the glass cutter.
 func cancel() -> void:
+	if has_pending_input():
+		_buf = ""
+		_clicks.clear()
+		_mline.clear()
+		_ttr.clear()
+		_mod_shape = -1
+		_line_ang = null
+		_photo_cal.clear()
+		_photo_drag = {}
+		_press = {}
+		if tool == "polygon" and _poly_stage in ["mode", "radius", "edge"]:
+			_poly_stage = "center"
+		status_changed.emit(_tool_hint())
+		queue_redraw()
+		return
 	_buf = ""
 	_measure = {}
 	_mline.clear()

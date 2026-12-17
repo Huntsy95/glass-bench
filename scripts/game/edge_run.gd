@@ -38,6 +38,7 @@ const SKINS := {
 		"beat": "TACK", "beat_hint": "tack the joint", "drift": 1.15, "zone": 0.28,
 		"slip": "Bead went flat!", "big": "Blob!", "tool": "iron", "color": Color("cfd6e0")},
 }
+## Defaults below; the live values of the edge.* keys come from Tuning (debug menu, Ctrl+Shift+D) via tv().
 const CORNER_DEG := 25.0      ## a turn sharper than this is a corner beat
 const SLIP_LEN := 0.6         ## inches worked outside the zone = one slip
 const BIG_SLIP := 0.85        ## |balance| reached during a slip = big slip (notch / blob / wrinkle)
@@ -208,6 +209,11 @@ static func signed_turns(poly: PackedVector2Array) -> PackedFloat32Array:
 	return out
 
 
+## Live value of a tunable from the debug tuning menu (key "edge.<name>"); the constant is the default.
+static func tv(name: String, dflt: float) -> float:
+	return Tuning.get_f("edge." + name, dflt)
+
+
 ## Corner beats: vertices turning sharper than deg. Sorted by arc length; vertex 0 (the start)
 ## is placed at the end of the lap so the run never opens on a beat.
 static func find_corners(poly: PackedVector2Array, deg := CORNER_DEG) -> Array:
@@ -239,16 +245,19 @@ static func curvature_at(poly: PackedVector2Array, cl: PackedFloat32Array, tr: P
 
 ## Balance drift per inch for a curvature: gentle on straights, stronger on curves and corners.
 static func drift_rate(curv: float, mult := 1.0) -> float:
-	return (DRIFT_BASE + DRIFT_CURVE * minf(absf(curv), CURV_CAP)) * mult
+	return (tv("drift_base", DRIFT_BASE) + tv("drift_curve", DRIFT_CURVE) * minf(absf(curv), CURV_CAP)) * mult
 
 
 ## Beat accuracy from the ring phase t (0 = ring wide, 1 = ring on the marker). After the ring
 ## has looped once, a slightly late press (just past the close) also counts.
-static func beat_accuracy(t: float, looped := false, window := BEAT_WINDOW) -> float:
+static func beat_accuracy(t: float, looped := false, window := -1.0) -> float:
+	if window < 0.0:
+		window = tv("beat_window", BEAT_WINDOW)
+	var perfect := tv("beat_perfect", BEAT_PERFECT)
 	var err := absf(1.0 - t)
 	if looped:
 		err = minf(err, absf(t))
-	return clampf(1.0 - maxf(0.0, err - BEAT_PERFECT) / maxf(window - BEAT_PERFECT, 1e-6), 0.0, 1.0)
+	return clampf(1.0 - maxf(0.0, err - perfect) / maxf(window - perfect, 1e-6), 0.0, 1.0)
 
 
 ## Score 0..100: 70% band time (100% if there are no beats), 30% beat accuracy, minus modest
@@ -256,7 +265,7 @@ static func beat_accuracy(t: float, looped := false, window := BEAT_WINDOW) -> f
 static func compute_score(band_pct: float, beat_acc: float, n_beats: int, n_slips: int, n_notches: int) -> Dictionary:
 	var band := clampf(band_pct / 100.0, 0.0, 1.0)
 	var base := 100.0 * band if n_beats <= 0 else 70.0 * band + 30.0 * clampf(beat_acc, 0.0, 1.0)
-	var total := clampf(base - SLIP_COST * n_slips - NOTCH_COST * n_notches, 0.0, 100.0)
+	var total := clampf(base - tv("slip_cost", SLIP_COST) * n_slips - tv("notch_cost", NOTCH_COST) * n_notches, 0.0, 100.0)
 	total = snappedf(total, 0.1)
 	return {"score": total, "grade": ScoreLine.grade_for(total)}
 
@@ -315,7 +324,7 @@ func start(piece_poly: PackedVector2Array, glass_info: Dictionary = {}, run_mode
 	turns = signed_turns(piece)
 	length = cum[cum.size() - 1]
 	corners = find_corners(piece)
-	speed = maxf(SPEED_MIN, length / 12.0)
+	speed = maxf(tv("speed_min", SPEED_MIN), length / 12.0)
 	var rng := RandomNumberGenerator.new()
 	if rng_seed != 0:
 		rng.seed = rng_seed
@@ -425,15 +434,16 @@ func step(dt: float) -> void:
 		return
 	_result_t = 0.0
 	if phase == Phase.RUN or phase == Phase.BEAT:
-		balance = clampf(balance + steer * STEER_RATE * dt, -1.0, 1.0)
+		balance = clampf(balance + steer * tv("steer_rate", STEER_RATE) * dt, -1.0, 1.0)
 	if phase == Phase.BEAT:
-		ring_t += dt / BEAT_PERIOD
+		ring_t += dt / maxf(tv("beat_period", BEAT_PERIOD), 0.05)
 		if ring_t >= 1.0:
 			ring_t = fmod(ring_t, 1.0)
 			ring_looped = true
 		return
 	if phase != Phase.RUN or not advance_held:
 		return
+	speed = maxf(tv("speed_min", SPEED_MIN), length / 12.0)  # live: the debug tuning menu
 	var left := speed * dt
 	_spin += left * 9.0
 	while left > 1e-6 and phase == Phase.RUN:
@@ -462,7 +472,7 @@ func _advance(ds: float) -> void:
 	var mid := progress + ds * 0.5
 	var curv := curvature_at(piece, cum, turns, mid)
 	var mult := float(skin["drift"])
-	var drift := (DRIFT_BASE * sin(mid * 1.3 + _wobble_phase) + DRIFT_CURVE * curv) * mult
+	var drift := (tv("drift_base", DRIFT_BASE) * sin(mid * 1.3 + _wobble_phase) + tv("drift_curve", DRIFT_CURVE) * curv) * mult
 	balance = clampf(balance + drift * ds, -1.0, 1.0)
 	progress += ds
 	dist_total += ds
@@ -475,14 +485,15 @@ func _advance(ds: float) -> void:
 	else:
 		st = 1
 		_out_run += ds
-		if _out_run >= SLIP_LEN:
-			_out_run -= SLIP_LEN
+		var slip_len := maxf(tv("slip_len", SLIP_LEN), 0.01)
+		if _out_run >= slip_len:
+			_out_run -= slip_len
 			slips += 1
 			_excursion_slipped = true
 			marks.append({"s": progress, "kind": "slip"})
 			_flash(String(skin["slip"]), ORANGE)
 			sfx.emit("slip")
-		if absf(balance) >= BIG_SLIP:
+		if absf(balance) >= tv("big_slip", BIG_SLIP):
 			st = 2
 			if not _excursion_big and _excursion_slipped:  # a big slip needs a slip first
 				_excursion_big = true
@@ -555,10 +566,10 @@ func _gui_input(event: InputEvent) -> void:
 						set_advance(Input.is_key_pressed(KEY_SPACE))
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
-					nudge(WHEEL_NUDGE)
+					nudge(tv("wheel_nudge", WHEEL_NUDGE))
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if mb.pressed:
-					nudge(-WHEEL_NUDGE)
+					nudge(-tv("wheel_nudge", WHEEL_NUDGE))
 	accept_event()
 
 
@@ -896,7 +907,7 @@ func _draw_corners() -> void:
 			var rr := lerpf(110.0, r + 3.0, ring_t)
 			draw_arc(p, r + 3.0, 0, TAU, 32, Color(TEXT, 0.6), 2.0)
 			draw_arc(p, rr, 0, TAU, 48, INK, 9.0)
-			var rc := ACCENT if absf(1.0 - ring_t) <= BEAT_WINDOW else TEXT
+			var rc := ACCENT if absf(1.0 - ring_t) <= tv("beat_window", BEAT_WINDOW) else TEXT
 			draw_arc(p, rr, 0, TAU, 48, rc, 4.5)
 
 
@@ -1050,10 +1061,10 @@ func _draw_result_hud(x: float, y: float, w: float) -> void:
 	var rows := [
 		["In the zone", "%.1f%%" % float(result.get("band_pct", 0.0)), "x0.70"],
 		["%ss" % String(skin["beat"]).capitalize(), "%d%%" % roundi(float(result.get("beat_accuracy", 0.0)) * 100.0), "x0.30" if not corners.is_empty() else "n/a"],
-		["Slips", str(int(result.get("slips", 0))), "-%d" % roundi(SLIP_COST * int(result.get("slips", 0)))],
+		["Slips", str(int(result.get("slips", 0))), "-%d" % roundi(tv("slip_cost", SLIP_COST) * int(result.get("slips", 0)))],
 	]
 	if mode == "grind":
-		rows.append(["Notches", str(int(result.get("notches", 0))), "-%d" % roundi(NOTCH_COST * int(result.get("notches", 0)))])
+		rows.append(["Notches", str(int(result.get("notches", 0))), "-%d" % roundi(tv("notch_cost", NOTCH_COST) * int(result.get("notches", 0)))])
 	for row in rows:
 		_txt(Vector2(x, y), String(row[0]), 16, DIM)
 		_txt(Vector2(x + 150, y), String(row[1]), 17, TEXT)

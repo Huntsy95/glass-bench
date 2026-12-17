@@ -22,6 +22,7 @@ func _init() -> void:
 	c = m.canvas
 	m.set_mode("designer")
 	m.show_step(0)
+	m.set_bench_preview(false, false)  # the 3D preview window covers the top-right of the canvas
 	for i in 3:
 		await process_frame
 	await _run()

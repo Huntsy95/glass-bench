@@ -7,8 +7,16 @@ extends Control
 ## x runs along +X and its y along +Z, centered on the board.
 ## Open it with main.toggle_bench3d() (BENCH3D / WORKSPACE, or View > 3D bench). Esc closes.
 ## Mouse: RMB / MMB drag orbits, Shift+drag pans, wheel zooms; the nav ball snaps views.
+## Preview mode (preview = true, set before adding): the embeddable window BenchPreview docks in
+## the canvas corner. No overlay UI (set_compact), LMB drags orbit too, hotkeys only while the
+## mouse is over it, Esc does not close it, and the SubViewport renders on demand: a design
+## change or camera move renders a few frames, then the last frame stays (no idle cost).
+## Lighting: warm key light with soft shadow edges, a shader-side cool fill and a soft rim
+## (RIM_DIR) so glass edges catch light, and each glass piece throws a pale colored "caustic"
+## onto the paper (caustics_root).
 
 signal closed
+signal escape_pressed  ## preview mode: Esc while hovered (BenchPreview shrinks a popped view)
 
 const PatternExport := preload("res://scripts/export/pattern_export.gd")
 
@@ -22,7 +30,14 @@ const PAPER_MARGIN := 1.0
 const PIN_COLORS := [Color("#e5484d"), Color("#f2b84b"), Color("#3e63dd"), Color("#30a46c")]
 const AXIS_COLORS := [Color("#e5484d"), Color("#30a46c"), Color("#3e63dd")]
 const SURFACES := ["homasote", "mat"]
+const RIM_DIR := Vector3(-0.45, 0.35, -0.82)  ## toward the soft rim light (shader-side)
+const CAUSTIC_LIFT := 0.6  ## fake light path height (in) for the caustic offset; real glass is 0.15
+const RENDER_FRAMES := 3  ## preview: frames rendered after each change
 
+var preview := false
+var compact := false  ## overlay UI hidden (small preview)
+var render_requests := 0  ## preview: how many on-demand renders were asked for (tests)
+var _render_left := 0
 var canvas: Node
 var panel_w := 8.0
 var panel_h := 8.0
@@ -48,6 +63,7 @@ var board: MeshInstance3D
 var paper: MeshInstance3D
 var pins_root: Node3D
 var glass_root: Node3D
+var caustics_root: Node3D
 var axes_root: Node3D
 var pattern_vp: SubViewport
 var pattern_art: BenchPatternArt
@@ -59,6 +75,8 @@ var surface_button: Button
 var pixel_button: Button
 var axes_button: Button
 var title_label: Label
+var title_panel: PanelContainer
+var hint_label: Label
 var _drag := 0  ## 0 none, 1 orbit, 2 pan
 var _built := false
 
@@ -98,10 +116,12 @@ func _do_refresh() -> void:
 
 
 func _ready() -> void:
-	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not preview:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	focus_mode = Control.FOCUS_ALL
-	if canvas and "show_axes" in canvas:
+	focus_mode = Control.FOCUS_CLICK if preview else Control.FOCUS_ALL
+	clip_contents = true
+	if canvas and "show_axes" in canvas and not preview:
 		axes_on = bool(canvas.show_axes)
 	_build_view()
 	_build_world()
@@ -109,7 +129,47 @@ func _ready() -> void:
 	_built = true
 	_rebuild_design()
 	fit_view()
-	grab_focus()
+	if preview:
+		set_compact(true)
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		request_render()
+		resized.connect(request_render)
+	else:
+		grab_focus()
+
+
+## Preview: render the next few frames, then hold the last one.
+func request_render() -> void:
+	if not preview or vp == null:
+		return
+	render_requests += 1
+	_render_left = RENDER_FRAMES
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+
+
+func is_rendering() -> bool:
+	return vp != null and vp.render_target_update_mode == SubViewport.UPDATE_ALWAYS
+
+
+func _process(_dt: float) -> void:
+	if not preview or _render_left <= 0:
+		return
+	if _drag != 0:
+		return  # keep rendering while the camera is being dragged
+	_render_left -= 1
+	if _render_left <= 0:
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+## Hide (or show) the overlay chrome: title, button row, hint, nav ball.
+func set_compact(on: bool) -> void:
+	compact = on
+	for n in [title_panel, pill, hint_label]:
+		if n:
+			(n as Control).visible = not on
+	if nav_ball:
+		nav_ball.visible = not on
+	request_render()
 
 
 func _collect() -> void:
@@ -147,7 +207,7 @@ func _build_view() -> void:
 	view_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	vp = SubViewport.new()
 	vp.own_world_3d = true
-	vp.msaa_3d = Viewport.MSAA_4X
+	vp.msaa_3d = Viewport.MSAA_2X if preview else Viewport.MSAA_4X
 	vp.handle_input_locally = false
 	view_box.add_child(vp)
 	pattern_vp = SubViewport.new()
@@ -219,9 +279,10 @@ func _build_world() -> void:
 	world.add_child(we)
 	key_light = DirectionalLight3D.new()
 	key_light.name = "KeyLight"
-	key_light.light_color = Color("#fff3df")
-	key_light.light_energy = 0.72
+	key_light.light_color = Color("#ffe6c2")  # warm late-afternoon key
+	key_light.light_energy = 0.8
 	key_light.shadow_enabled = true
+	key_light.shadow_blur = 2.2  # softer shadow edges
 	key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	key_light.directional_shadow_max_distance = 140.0
 	key_light.shadow_bias = 0.04
@@ -246,6 +307,9 @@ func _build_world() -> void:
 	glass_root = Node3D.new()
 	glass_root.name = "Glass"
 	world.add_child(glass_root)
+	caustics_root = Node3D.new()
+	caustics_root.name = "Caustics"
+	world.add_child(caustics_root)
 	axes_root = Node3D.new()
 	axes_root.name = "Axes"
 	world.add_child(axes_root)
@@ -258,7 +322,7 @@ func _rebuild_design() -> void:
 	for n in _static:
 		n.queue_free()
 	_static.clear()
-	for root in [pins_root, glass_root, axes_root]:
+	for root in [pins_root, glass_root, caustics_root, axes_root]:
 		for ch in root.get_children():
 			root.remove_child(ch)
 			ch.queue_free()
@@ -294,6 +358,9 @@ func _rebuild_design() -> void:
 	for pd in pieces_data:
 		if not (pd.glass as Dictionary).is_empty():
 			glass_root.add_child(_glass_piece(pd))
+			var cm := _caustic(pd)
+			if cm:
+				caustics_root.add_child(cm)
 	_build_axes()
 	set_surface(surface)
 	set_axes(axes_on)
@@ -301,6 +368,7 @@ func _rebuild_design() -> void:
 		var n := glass_root.get_child_count()
 		title_label.text = "3D bench   %s   %s x %s in   %d pieces, %d with glass" % [
 			project_name if project_name != "" else "Untitled", String.num(panel_w, 2), String.num(panel_h, 2), pieces_data.size(), n]
+	request_render()
 
 
 func _update_pattern_texture() -> void:
@@ -328,6 +396,7 @@ func _bake_pattern_mips() -> void:
 	var mat := paper.material_override as ShaderMaterial
 	if mat:
 		mat.set_shader_parameter("pattern", ImageTexture.create_from_image(img))
+	request_render()
 
 
 func _add_pin(at: Vector3, col: Color) -> void:
@@ -392,10 +461,76 @@ func _glass_piece(pd: Dictionary) -> MeshInstance3D:
 		gmat = tint
 	var mi := MeshInstance3D.new()
 	mi.name = "Glass_%s" % pd.number
-	mi.mesh = extrude_mesh(poly, GLASS_Y, GLASS_Y + GLASS_T, gmat, _mat("ink.gdshader", {"ink": INK}))
+	mi.mesh = extrude_mesh(poly, GLASS_Y, GLASS_Y + GLASS_T, gmat,
+		_mat("glass_edge.gdshader", {"ink": INK, "tint": col, "rim_dir": RIM_DIR}))
 	# only the opaque ink edges cast: a thin shadow sliver along each piece lifts it off the paper
 	mi.set_meta("glass_id", str(g.get("id", "")))
 	return mi
+
+
+## Where the key light's travel direction lands on the paper, per inch of height (design xy).
+func light_shift() -> Vector2:
+	if key_light == null:
+		return Vector2.ZERO
+	var d := -key_light.transform.basis.z
+	if d.y > -0.05:
+		return Vector2.ZERO
+	return Vector2(d.x, d.z) / -d.y
+
+
+## The pale colored light a piece throws onto the paper: its outline shifted along the key
+## light and grown a little, with a soft edge (UV.x 0 at the rim). Opal throws less color.
+func _caustic(pd: Dictionary) -> MeshInstance3D:
+	var g: Dictionary = pd.glass
+	var poly: PackedVector2Array = pd.poly
+	var off := light_shift() * CAUSTIC_LIFT
+	var col := Color.from_string(str(g.get("color", "#888888")), Color.GRAY)
+	var strength := {"clear": 0.42, "semi": 0.3}.get(str(g.get("opacity", "opaque")), 0.16) as float
+	var outer := Geometry2D.offset_polygon(poly, 0.08)
+	if outer.is_empty():
+		return null
+	var o: PackedVector2Array = outer[0]
+	var y := 0.009
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# soft ring: outer outline (UV 0) to the piece outline (UV 1)
+	var c := Vector2.ZERO
+	for q in poly:
+		c += q
+	c /= maxf(1.0, poly.size())
+	var tris := Geometry2D.triangulate_polygon(poly)
+	for k in range(0, tris.size(), 3):
+		for j in 3:
+			st.set_uv(Vector2(1, 0))
+			st.add_vertex(to_world(poly[tris[k + j]] + off, y))
+	var n := o.size()
+	for i in n:
+		var a := o[i]
+		var b := o[(i + 1) % n]
+		# nearest inner points: project each outer point back toward the piece
+		var ai := _closest_on(poly, a)
+		var bi := _closest_on(poly, b)
+		for pair in [[a, 0.0], [b, 0.0], [bi, 1.0], [a, 0.0], [bi, 1.0], [ai, 1.0]]:
+			st.set_uv(Vector2(pair[1], 0))
+			st.add_vertex(to_world((pair[0] as Vector2) + off, y))
+	var mi := MeshInstance3D.new()
+	mi.name = "Caustic_%s" % pd.number
+	mi.mesh = st.commit()
+	mi.material_override = _mat("caustic.gdshader", {"tint": col, "strength": strength})
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+static func _closest_on(poly: PackedVector2Array, p: Vector2) -> Vector2:
+	var best := poly[0]
+	var bd := INF
+	for i in poly.size():
+		var q := Geometry2D.get_closest_point_to_segment(p, poly[i], poly[(i + 1) % poly.size()])
+		var d := q.distance_squared_to(p)
+		if d < bd:
+			bd = d
+			best = q
+	return best
 
 
 static func _area(p: PackedVector2Array) -> float:
@@ -501,6 +636,7 @@ func set_surface(s: String) -> void:
 		pins_root.visible = surface == "homasote"
 	if surface_button:
 		surface_button.text = "Homasote" if surface == "homasote" else "Cutting mat"
+	request_render()
 
 
 func toggle_surface() -> void:
@@ -514,6 +650,7 @@ func set_pixel(on: bool) -> void:
 		view_box.stretch_shrink = 3 if on else 1
 	if pixel_button:
 		pixel_button.set_pressed_no_signal(on)
+	request_render()
 
 
 func set_axes(on: bool) -> void:
@@ -522,6 +659,7 @@ func set_axes(on: bool) -> void:
 		axes_root.visible = on
 	if axes_button:
 		axes_button.set_pressed_no_signal(on)
+	request_render()
 
 
 func fit_view() -> void:
@@ -534,7 +672,8 @@ func fit_view() -> void:
 
 func _fit_dist() -> float:
 	var r := maxf(panel_w, panel_h) + PAPER_MARGIN * 2.0 + 4.0
-	return clampf(r / (2.0 * tan(deg_to_rad(camera.fov * 0.5))) * 1.05, 6.0, 300.0)
+	var k := 0.86 if preview else 1.05  # the preview window is small: frame the paper tighter
+	return clampf(r / (2.0 * tan(deg_to_rad(camera.fov * 0.5))) * k, 6.0, 300.0)
 
 
 ## Snaps the camera to look along -axis at the board center: UP = top, BACK (+Z) = front,
@@ -583,9 +722,13 @@ func _apply_camera() -> void:
 	camera.transform = Transform3D(b, target + b.z * dist)
 	if nav_ball:
 		nav_ball.set_camera_basis(b)
+	request_render()
 
 
 func close() -> void:
+	if preview:  # the docked preview is hidden by its BenchPreview, never freed from here
+		escape_pressed.emit()
+		return
 	closed.emit()
 	queue_free()
 
@@ -602,10 +745,16 @@ func _gui_input(event: InputEvent) -> void:
 		elif mb.pressed and mb.double_click and mb.button_index == MOUSE_BUTTON_MIDDLE:
 			fit_view()  # double-click the wheel: fit
 			_drag = 0
+		elif preview and mb.pressed and mb.double_click and mb.button_index == MOUSE_BUTTON_LEFT:
+			fit_view()  # preview: double-click fits
+			_drag = 0
 		elif mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			if mb.pressed:
-				_drag = 2 if mb.shift_pressed else 1
-				grab_focus()
+				# preview: LMB orbits, RMB pans (Shift+drag pans either way)
+				_drag = 2 if (mb.shift_pressed or (preview and mb.button_index == MOUSE_BUTTON_RIGHT)) else 1
+				if not preview:
+					grab_focus()
+				request_render()
 			else:
 				_drag = 0
 		accept_event()
@@ -622,6 +771,16 @@ func _input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	if k == null or not k.pressed or k.echo or not is_visible_in_tree():
 		return
+	if preview:
+		# The canvas keeps its hotkeys; the preview only listens while the mouse is over it.
+		# A popped (not compact) preview also docks on Esc from anywhere.
+		var over := get_global_rect().has_point(get_global_mouse_position())
+		if k.keycode == KEY_ESCAPE and (over or not compact):
+			escape_pressed.emit()
+			get_viewport().set_input_as_handled()
+			return
+		if not over:
+			return
 	if k.keycode == KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
 		close()
@@ -688,6 +847,7 @@ func _build_ui() -> void:
 	resized.connect(func() -> void: nav_ball.position = Vector2(size.x - nav_ball.size.x - 16.0, 16.0))
 
 	var tp := PanelContainer.new()
+	title_panel = tp
 	tp.add_theme_stylebox_override("panel", _pill_style())
 	tp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tp.position = Vector2(16, 16)
@@ -709,13 +869,15 @@ func _build_ui() -> void:
 	for b in [surface_button, pixel_button, axes_button,
 			_pill_button("Top", "Look straight down (T)", false, func() -> void: snap_view(Vector3.UP)),
 			_pill_button("Fit", "Reset the view (Home)", false, fit_view),
-			_pill_button("2D canvas", "Back to the 2D canvas (Esc)", false, close)]:
+			_pill_button("Dock" if preview else "2D canvas", "Dock the preview again (Esc)" if preview else "Back to the 2D canvas (Esc)", false, close)]:
 		row.add_child(b)
 	add_child(pill)
 	pill.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
 	var hint := Label.new()
-	hint.text = "RMB / MMB drag orbit    Shift+drag pan    Wheel zoom    X axes    Esc back to 2D"
+	hint_label = hint
+	hint.text = ("Drag orbit    Right or Shift+drag pan    Wheel zoom    X axes    Esc docks" if preview
+		else "RMB / MMB drag orbit    Shift+drag pan    Wheel zoom    X axes    Esc back to 2D")
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.72))
 	hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
 	hint.add_theme_constant_override("outline_size", 4)

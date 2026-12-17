@@ -26,6 +26,110 @@ func _canvas() -> DesignCanvas:
 	return c
 
 
+func _test_lighting() -> void:
+	var c := _canvas()
+	root.add_child(c)
+	var w := (load("res://scenes/workspace3d/workspace_3d.tscn") as PackedScene).instantiate() as Workspace3D
+	w.setup(c)
+	root.add_child(w)
+	await process_frame
+	var kc := w.key_light.light_color
+	check(kc.r > kc.b + 0.15, "key light is warm (%s)" % kc)
+	check(w.key_light.shadow_blur > 1.0, "shadow edges are softened")
+	check(w.caustics_root.get_child_count() == w.glass_root.get_child_count(), "each glass piece throws colored light on the paper")
+	var cm := w.caustics_root.get_child(0) as MeshInstance3D
+	var gm := w.glass_root.get_child(0) as MeshInstance3D
+	check(cm.mesh.get_aabb().position.y < gm.mesh.get_aabb().position.y, "the caustic lies on the paper, under the glass")
+	var mat := cm.material_override as ShaderMaterial
+	check(mat != null and (mat.get_shader_parameter("tint") as Color).r > 0.5, "tinted by the glass color (red)")
+	check(w.light_shift().length() > 0.1, "caustic is shifted along the light")
+	var edge := gm.mesh.surface_get_material(1) as ShaderMaterial
+	check(edge != null and edge.shader.resource_path.ends_with("glass_edge.gdshader"), "glass edges catch the rim light")
+	w.queue_free()
+	c.queue_free()
+	await process_frame
+
+
+func _test_preview_widget() -> void:
+	var holder := Control.new()
+	holder.size = Vector2(1000, 700)
+	root.add_child(holder)
+	var c := _canvas()
+	holder.add_child(c)
+	var bp := BenchPreview.new()
+	bp.setup(null, c)
+	holder.add_child(bp)
+	await process_frame
+	await process_frame
+	var w := bp.bench
+	check(w != null and w.preview and w.compact, "preview widget holds a compact preview bench")
+	check(bp.is_docked_top_right(), "widget docks top-right")
+	check(not w.nav_ball.visible and not w.pill.visible, "no bench chrome in the small preview")
+	# on-demand rendering: idle frames hold, changes render
+	for i in 8:
+		await process_frame
+	check(not w.is_rendering(), "idle: the preview stops rendering")
+	var r0 := w.render_requests
+	c.assign_glass(Vector2(9, 2), "wm-candy-apple")
+	await process_frame
+	await process_frame
+	check(w.glass_root.get_child_count() == 3 and w.render_requests > r0, "a design change rebuilds and re-renders the preview")
+	var r1 := w.render_requests
+	w.orbit(Vector2(30, 0))
+	check(w.render_requests > r1 and w.is_rendering(), "orbiting renders")
+	# LMB drag orbits in the preview
+	var y0 := w.yaw
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	w._gui_input(press)
+	var mm := InputEventMouseMotion.new()
+	mm.relative = Vector2(40, 0)
+	mm.button_mask = MOUSE_BUTTON_MASK_LEFT
+	w._gui_input(mm)
+	check(not is_equal_approx(w.yaw, y0), "left drag orbits inside the preview")
+	var rel := press.duplicate() as InputEventMouseButton
+	rel.pressed = false
+	w._gui_input(rel)
+	# RMB pans
+	var t0 := w.target
+	var rp := InputEventMouseButton.new()
+	rp.button_index = MOUSE_BUTTON_RIGHT
+	rp.pressed = true
+	w._gui_input(rp)
+	var mm2 := InputEventMouseMotion.new()
+	mm2.relative = Vector2(30, 10)
+	mm2.button_mask = MOUSE_BUTTON_MASK_RIGHT
+	w._gui_input(mm2)
+	check(w.target != t0, "right drag pans inside the preview")
+	rp.pressed = false
+	w._gui_input(rp)
+	# keys over the canvas are not stolen
+	var ax := w.axes_on
+	var xk := InputEventKey.new()
+	xk.keycode = KEY_X
+	xk.pressed = true
+	w._input(xk)
+	check(w.axes_on == ax, "hotkeys are left to the canvas when the mouse is elsewhere")
+	# pop larger and back
+	var small := bp.size
+	bp.set_popped(true)
+	await process_frame
+	check(bp.size.x > small.x * 1.5 and not w.compact and w.nav_ball.visible, "Larger pops it up with the full bench controls")
+	w.escape_pressed.emit()
+	await process_frame
+	check(not bp.popped and w.compact and bp.size.x < small.x + 2.0, "Esc docks it again")
+	bp.set_collapsed(true, false)
+	await process_frame
+	check(not w.visible and bp.size.y < 60.0, "collapsible to its header")
+	bp.set_collapsed(false, false)
+	bp.set_size_mode("medium", false)
+	await process_frame
+	check(bp.size.x > small.x + 100.0, "medium is bigger")
+	holder.queue_free()
+	await process_frame
+
+
 func _init() -> void:
 	await process_frame
 	root.size = Vector2i(1440, 900)
@@ -117,40 +221,80 @@ func _init() -> void:
 	c.queue_free()
 	await process_frame
 
-	# from the main scene
+	# lighting polish + caustics (standalone bench)
+	await _test_lighting()
+	# docked preview widget
+	await _test_preview_widget()
+
+	# from the main scene: the 3D bench is a docked preview window now
 	var m: Node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(m)
 	for i in 6:
 		await process_frame
 	root.size = Vector2i(1440, 900)
 	await process_frame
+	if m.bench3d != null:  # a saved "shown" preview from settings: start from hidden
+		m.set_bench_preview(false)
 	m.canvas.project.shapes.append({"type": "line", "a": Vector2(4, 0), "b": Vector2(4, 8)})
 	m.canvas.refresh_pieces()
 	m.canvas.assign_glass(Vector2(2, 2), "wm-candy-apple")
-	check(m.run_command("BENCH3D") and m.bench3d != null, "BENCH3D opens the 3D bench")
+	check(m.run_command("BENCH3D") and m.bench3d is BenchPreview, "BENCH3D shows the 3D preview window")
 	await process_frame
-	var b3: Workspace3D = m.bench3d
-	check(b3.is_inside_tree() and b3.get_parent() == m.canvas, "it overlays the canvas")
-	check(b3.size.x >= m.canvas.size.x - 1.0 and b3.size.y >= m.canvas.size.y - 1.0, "and fills it")
-	check(m.overlay_active, "3D bench owns the keyboard")
+	await process_frame
+	var bp: BenchPreview = m.bench3d
+	var b3: Workspace3D = bp.bench
+	check(bp.is_inside_tree() and bp.get_parent() == m.canvas, "it docks in the canvas")
+	check(bp.is_docked_top_right(), "in the canvas's top-right corner")
+	check(bp.size.x < m.canvas.size.x * 0.5 and bp.size.y < m.canvas.size.y * 0.5, "and is small (%s)" % bp.size)
+	check(not m.overlay_active, "the canvas keeps the keyboard")
+	check(b3.preview and b3.compact, "preview mode, no overlay chrome")
 	check(b3.glass_root.get_child_count() == 1, "main canvas glass shows in 3D")
+	check(TitleScreen.read_setting("bench_preview", "") == "true", "shown state is saved")
+	# live update from the main canvas
+	m.canvas.assign_glass(Vector2(6, 6), "wm-candy-apple")
+	await process_frame
+	await process_frame
+	check(b3.glass_root.get_child_count() == 2, "live: glass assigned on the canvas appears in the preview")
+	# Esc over the canvas does not close it
 	var esc := InputEventKey.new()
 	esc.keycode = KEY_ESCAPE
 	esc.pressed = true
 	root.push_input(esc)
 	await process_frame
-	await process_frame
-	check(m.bench3d == null and not m.overlay_active, "Esc closes and returns to 2D")
+	check(is_instance_valid(bp) and m.bench3d == bp, "Esc on the canvas leaves the preview open")
 	check(m.canvas.is_visible_in_tree(), "2D canvas is showing")
-	check(m.run_command("workspace") and m.bench3d != null, "WORKSPACE alias opens it")
+	# collapse / size persist
+	bp.set_collapsed(true)
+	await process_frame
+	check(not b3.visible and bp.size.y < 60.0, "collapse shrinks it to its header")
+	check(TitleScreen.read_setting("bench_preview_collapsed", "") == "true", "collapsed state is saved")
+	bp.set_collapsed(false)
+	bp.set_size_mode("medium")
+	await process_frame
+	check(TitleScreen.read_setting("bench_preview_size", "") == "medium" and b3.custom_minimum_size == BenchPreview.SIZES["medium"], "medium size is saved")
 	m.toggle_bench3d()
 	await process_frame
-	check(m.bench3d == null, "toggle closes it again")
+	check(m.bench3d == null and TitleScreen.read_setting("bench_preview", "") == "false", "toggle hides it and saves that")
+	check(m.run_command("workspace") and m.bench3d is BenchPreview, "WORKSPACE alias shows it")
+	await process_frame
+	check((m.bench3d as BenchPreview).size_mode == "medium", "it comes back at the remembered size")
+	(m.bench3d as BenchPreview).set_size_mode("small")
+	m.toggle_bench3d()
 	m.ribbon_action("bench3d")
-	check(m.bench3d != null, "ribbon View action opens it")
-	m.ribbon_action("bench3d")
+	check(m.bench3d != null, "ribbon View action shows it")
+	await process_frame
+	# Settings reset restores the defaults (shown, small, expanded)
+	(m.bench3d as BenchPreview).set_collapsed(true)
+	m.set_bench_preview(false)
+	m.open_settings()
+	m.settings_panel.hide()
+	m.settings_panel.reset_settings()
+	await process_frame
+	check(m.bench3d is BenchPreview and not (m.bench3d as BenchPreview).collapsed and (m.bench3d as BenchPreview).size_mode == "small", "Reset settings shows the preview again, small and open")
 	check(ResourceLoader.exists("res://assets/icons/bench3d.svg"), "bench3d icon exists")
 	check(load("res://scripts/commands.gd").resolve("bench3d").cmd == "bench3d", "command vocabulary")
+	m.queue_free()
+	await process_frame
 
 	if failures == 0:
 		print("All tests passed.")

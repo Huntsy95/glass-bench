@@ -124,7 +124,7 @@ func _run() -> void:
 	# ---- drag Pointer (slot 1) to slot 3, check the live marker mid-drag ----
 	var sel: Button = r.item_buttons["select"]
 	var arc: Button = r.item_buttons["arc"]
-	var tinks: int = int(Sfx.counts.get("tink", 0))
+	var tinks: int = int(Sfx.counts.get("drop", 0))
 	await _drag(_center(sel), _center(arc), false)
 	check(r.is_dragging(), "dragging past the threshold starts a reorder drag")
 	await create_timer(0.2).timeout  # let the neighbours finish sliding aside
@@ -140,7 +140,7 @@ func _run() -> void:
 	check(c.tool == "line", "the drop does not activate the dragged tool (tool %s)" % c.tool)
 	check(not r.drop_marker.visible and not r.drag_preview.visible and sel.modulate.a == 1.0, "marker and ghost cleared")
 	check(sel.scale.x > 0.99, "press squash released after the drop (scale %.2f)" % sel.scale.x)
-	check(int(Sfx.counts.get("tink", 0)) > tinks, "drop plays a sound")
+	check(int(Sfx.counts.get("drop", 0)) > tinks, "drop plays the soft drop cue (not the glass tink)")
 	var saved: Variant = JSON.parse_string(_saved("ribbon_order"))
 	check(saved is Dictionary and saved["home"]["items"]["draw"] == want, "order saved in settings.cfg")
 	# The dragged button still works as a button.
