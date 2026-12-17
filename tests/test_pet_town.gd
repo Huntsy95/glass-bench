@@ -1,6 +1,8 @@
 extends SceneTree
 ## Pet town: earning into capped purses, Bank cap and interest, offline cap, buying, and the strip.
 
+const Themes := preload("res://scripts/themes.gd")
+
 var fails := 0
 
 
@@ -16,8 +18,9 @@ func _init() -> void:
 	t.state = PetTown.fresh_state(1000.0)
 	check(t.owns_pet("crow"), "crow is the starter pet")
 	check(t.cap() == 50.0, "purse cap starts at 50")
-	t.tick(60.0 * 10)
-	check(absf(t.amount("shinies") - 10.0) < 0.01, "crow earns 1 shiny a minute: %s" % t.amount("shinies"))
+	t.tick(60.0)
+	var per_min := float(PetTown.pet_def("crow").earn_per_min)
+	check(absf(t.amount("shinies") - per_min) < 0.01, "crow earns its rate in a minute: %s" % t.amount("shinies"))
 	t.tick(60.0 * 100)
 	check(t.amount("shinies") == 50.0, "purse stops at the cap")
 	check(t.blocker("bank") == "", "bank affordable at 50: " + t.blocker("bank"))
@@ -46,7 +49,8 @@ func _init() -> void:
 	check(t.blocker("house:spider") == "Not enough yet", "house needs silk")
 	t.state.wallet.silk = 30.0
 	check(t.buy("house:spider"), "buy spider house")
-	check(absf(t.rate("spider") - 1.2) < 1e-6, "house speeds spider up 50%: %s" % t.rate("spider"))
+	var sp := float(PetTown.pet_def("spider").earn_per_min)
+	check(absf(t.rate("spider") - sp * 1.5) < 1e-6, "house speeds spider up 50%%: %s" % t.rate("spider"))
 	check(t.blocker("vault").begins_with("Needs"), "vault needs the bank")
 	check(t.blocker("museum") == "Coming later", "museum is coming later")
 	t.state.wallet.shinies = 0.0
@@ -57,6 +61,33 @@ func _init() -> void:
 	for p in PetTown.roster():
 		data_ok = data_ok and PetTown.data().currencies.has(p.currency) and TitlePet.SPECIES.has(p.sprite)
 	check(data_ok, "every pet has a known currency and sprite")
+
+	# upgrades
+	t.state.buildings.append("bank")
+	t.state.wallet.silk = 500.0
+	check(t.upgrade_blocker("house:spider/bed") == "", "bed buyable: " + t.upgrade_blocker("house:spider/bed"))
+	check(t.buy_upgrade("house:spider/bed"), "buy the bed")
+	check(absf(t.rate("spider") - sp * 1.5 * 1.25) < 1e-6, "bed adds 25%%: %s" % t.rate("spider"))
+	check(t.upgrade_blocker("house:spider/treats2").begins_with("Needs"), "bigger jar needs the jar")
+	check(t.tap("spider") == 0, "no jar, no tap")
+	t.buy_upgrade("house:spider/treats")
+	check(t.tap("spider") == 1, "jar gives 1 a click")
+	t.buy_upgrade("house:spider/pet_theme")
+	check(t.unlocked_themes() == ["moonsilk"], "spider unlocks Moonsilk: %s" % [t.unlocked_themes()])
+	Themes.unlocked = t.unlocked_themes()
+	check(Themes.ids().has("moonsilk") and Themes.get_theme("moonsilk").name == "Moonsilk", "theme shows up in Themes")
+	Themes.unlocked = []
+	t.buy_upgrade("house:spider/flowers")
+	check(t.looks("house:spider") == ["flowers"], "vanity look recorded")
+	t.state.wallet.shinies = 300.0
+	var cap0 := t.cap()
+	check(t.buy_upgrade("bank/deposit"), "buy deposit boxes")
+	check(t.cap() == cap0 + 500.0, "deposit adds 500 to the purse")
+	check(t.offline_hours() == 8.0, "offline starts at 8 h")
+	check(PetTown.upgrades_of("work:bench_bot")[4].sound_pack == "robo", "per-pet sound pack resolves")
+	Sfx.set_pack("robo", false)
+	check(Sfx.pack.id == "robo" and Sfx.pack.pitch > 1.0, "sound pack applies")
+	Sfx.set_pack("", false)
 
 	# strip UI inside the main scene
 	var m = (load("res://scenes/main.tscn") as PackedScene).instantiate()
@@ -72,7 +103,7 @@ func _init() -> void:
 	await create_timer(0.4).timeout
 	check(v.visible and v.slide > 0.9, "clicking a pet opens the town")
 	var ls := v.lots()
-	check(ls.has("bank") and ls.has("house:crow") and ls.has("pet:spider"), "lots list buildings, houses and pets: %s" % [ls])
+	check(ls.has("bank") and not ls.has("house:crow") and ls.has("pet:spider"), "town lots: shared buildings and pets (homes live in the pet view): %s" % [ls])
 	m.pet_town.state.wallet.shinies = 50.0
 	var bi := ls.find("bank")
 	var motion := InputEventMouseMotion.new()
@@ -82,6 +113,14 @@ func _init() -> void:
 	check(not v._card_btn.disabled, "unlock enabled when affordable")
 	v._card_btn.pressed.emit()
 	check(m.pet_town.has_building("bank"), "unlock buys the bank")
+	# left click on a pet: its own buildings plus the bank row, no strip
+	(v.walkers.get_child(0) as ScreenPet).clicked.emit()
+	await create_timer(0.4).timeout
+	check(v.focus_pet == "crow" and v.lots() == ["house:crow", "work:crow", "bank", "vault", "adoption"], "pet view lists its buildings: %s" % [v.lots()])
+	check((v.walkers.get_child(0) as ScreenPet).frozen, "the clicked pet stands still")
+	var hearts0: int = (v.walkers.get_child(0) as ScreenPet)._hearts.size()
+	(v.walkers.get_child(0) as ScreenPet).clicked.emit()
+	check((v.walkers.get_child(0) as ScreenPet)._hearts.size() == hearts0 + 1, "second click pets it")
 	var esc := InputEventKey.new()
 	esc.keycode = KEY_ESCAPE
 	esc.pressed = true

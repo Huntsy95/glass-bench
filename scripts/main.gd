@@ -275,6 +275,8 @@ func _ready() -> void:
 	Sfx.install(self)  # game-feel: click / toggle / popup sounds and minigame cues (scripts/audio/sfx.gd)
 	Juice.install(self)  # hover lift, press squash, step pill, popup pop (scripts/ui/juice.gd)
 	Tuning.install(self)  # Ctrl+Shift+D debug tuning menu, debug builds / --dev only (scripts/debug/tuning_menu.gd)
+	if not _under_test():
+		Themes.unlocked = PetTown.load_saved().unlocked_themes()  # pet town themes must exist before the saved one loads
 	theme_id = _load_theme_id()
 	custom_color = Color.from_string(_load_setting("custom_color", Themes.CUSTOM_DEFAULT.to_html(false)), Themes.CUSTOM_DEFAULT)
 	custom_dark = _load_setting("custom_dark", "true") == "true"
@@ -1866,7 +1868,10 @@ func _build_pet_town() -> void:
 		pet_town.state = PetTown.fresh_state(Time.get_unix_time_from_system())
 	else:
 		pet_town = PetTown.load_saved()
+	Themes.unlocked = pet_town.unlocked_themes()
+	pet_town.changed.connect(func() -> void: Themes.unlocked = pet_town.unlocked_themes())
 	pet_town_view = PetTownView.create(pet_town)
+	pet_town_view.use_theme = func(id: String) -> void: apply_theme(id)
 	# walk the whole bottom edge, standing on top of the command line / status bar row
 	pet_town_view.walk_span = func() -> Vector2: return Vector2(8.0, size.x - 8.0)
 	pet_town_view.walk_floor = func() -> float:

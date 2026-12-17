@@ -237,17 +237,35 @@ static func _lin_lum(c: Color) -> float:
 
 
 ## All themes including the generated default custom one (for menus/tests).
+## Theme ids unlocked in the pet town (set by main from PetTown.unlocked_themes()).
+static var unlocked: Array = []
+
+
+static func _pet_themes() -> Array:
+	var out: Array = []
+	for d in PetTown.theme_defs():
+		if str(d.get("id", "")) in unlocked:
+			var t := make_custom(Color(str(d.primary)), bool(d.get("dark", true)))
+			t["id"] = str(d.id)
+			t["name"] = str(d.name)
+			out.append(t)
+	return out
+
+
 static func all() -> Array:
-	return THEMES + [make_custom(CUSTOM_DEFAULT, true)]
+	return THEMES + _pet_themes() + [make_custom(CUSTOM_DEFAULT, true)]
 
 
 static func ids() -> Array:
-	return THEMES.map(func(t: Dictionary) -> String: return t["id"]) + ["custom"]
+	return all().map(func(t: Dictionary) -> String: return t["id"])
 
 
 static func get_theme(id: String) -> Dictionary:
 	if id == "custom":
 		return make_custom(CUSTOM_DEFAULT, true)
+	for t in _pet_themes():
+		if t["id"] == id:
+			return t
 	for t in THEMES:
 		if t["id"] == id:
 			return t

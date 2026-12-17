@@ -3,8 +3,8 @@ extends TitlePet
 ## A desktop-pet style walker for the main window (Screen Pets feel): no panel behind it, a
 ## 2.5D sprite (the TitlePet pixel template extruded into little cubes, seen from a high
 ## three-quarter angle), walks the bottom bar. Clicks only land on the sprite itself.
-## Left click: pet it (hop + heart). Drag: pick it up and drop it; it falls back to the floor.
-## Right-click or double-click: town_requested (the pet town opens only when asked).
+## Left click: clicked (the pet town view shows this pet's buildings; a second click pets it).
+## Drag: pick it up and drop it; it falls back to the floor. Right-click: town_requested.
 
 signal town_requested
 signal dropped
@@ -17,6 +17,7 @@ const DRAG_START := 6.0
 
 var ground_y := 0.0  ## y of the control's top when standing on the floor
 var held := false
+var frozen := false  ## stands still (its buildings are showing)
 var _press_at := Vector2.ZERO
 var _pressed := false
 var _grab := Vector2.ZERO
@@ -75,10 +76,7 @@ func _gui_input(e: InputEvent) -> void:
 			town_requested.emit()
 			accept_event()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed and mb.double_click:
-				_pressed = false
-				town_requested.emit()
-			elif mb.pressed:
+			if mb.pressed:
 				_pressed = true
 				_press_at = mb.global_position
 				_grab = mb.position
@@ -86,7 +84,7 @@ func _gui_input(e: InputEvent) -> void:
 				if held:
 					_drop()
 				elif _pressed:
-					pet()
+					clicked.emit()
 				_pressed = false
 			accept_event()
 	elif e is InputEventMouseMotion and _pressed:
@@ -120,6 +118,9 @@ func step(dt: float) -> void:
 		_state_left = 1.0
 		queue_redraw()
 		return
+	if frozen and not _falling:
+		walking = false
+		_state_left = 1.0
 	if _falling:
 		_vy += GRAVITY * dt
 		position.y += _vy * dt

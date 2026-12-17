@@ -67,6 +67,7 @@ static var instance: Sfx
 static var volume := 0.8
 static var ui_on := true
 static var hover_on := false
+static var pack := {"id": "", "pitch": 1.0, "db": 0.0}  ## pet town sound pack: a pitch/gain profile on UI cues
 static var counts := {}
 static var last_cue := ""
 static var last_variant := 0
@@ -106,6 +107,7 @@ static func load_settings() -> void:
 	volume = clampf(float(cf.get_value("ui", "sfx_volume", DEFAULTS.sfx_volume)) if ok else DEFAULTS.sfx_volume, 0.0, 1.0)
 	ui_on = (str(cf.get_value("ui", "sfx_ui", "true")) == "true") if ok else true
 	hover_on = (str(cf.get_value("ui", "sfx_hover", "false")) == "true") if ok else false
+	set_pack(str(cf.get_value("ui", "sound_pack", "")) if ok else "", false)
 	_loaded = true
 	_apply_volume()
 
@@ -115,6 +117,16 @@ static func _save(key: String, value: Variant) -> void:
 	cf.load(SETTINGS_PATH)
 	cf.set_value("ui", key, value)
 	cf.save(SETTINGS_PATH)
+
+
+## Sound packs from the pet town ("" = the default sounds). They retune the UI cues only.
+static func set_pack(id: String, persist := true) -> void:
+	pack = {"id": "", "pitch": 1.0, "db": 0.0}
+	for d in PetTown.sound_pack_defs():
+		if str(d.get("id", "")) == id and id != "":
+			pack = {"id": id, "pitch": float(d.get("pitch", 1.0)), "db": float(d.get("db", 0.0))}
+	if persist:
+		_save("sound_pack", pack.id)
 
 
 static func set_volume(v: float, persist := true) -> void:
@@ -281,8 +293,9 @@ func _play(cue: String, pitch: float, db: float) -> void:
 	var v := pick_variant(cue, _rng)
 	last_variant = v
 	p.stream = stream(cue, v)
-	p.pitch_scale = clampf(pitch * _rng.randf_range(1.0 - j, 1.0 + j), 0.3, 3.0)
-	p.volume_db = level_db(cue) + db + _rng.randf_range(-GAIN_JITTER, GAIN_JITTER)
+	var ui := UI_CUES.has(cue)
+	p.pitch_scale = clampf(pitch * (float(pack.pitch) if ui else 1.0) * _rng.randf_range(1.0 - j, 1.0 + j), 0.3, 3.0)
+	p.volume_db = level_db(cue) + db + (float(pack.db) if ui else 0.0) + _rng.randf_range(-GAIN_JITTER, GAIN_JITTER)
 	p.play()
 
 
