@@ -41,7 +41,7 @@ const ALIASES := {
 	"ribbon": "ribbon", "hud": "hud", "numbers": "numbers", "num": "numbers",
 	"panelshape": "panelshape", "paneledge": "panelshape",
 	"safety": "safety", "cutcheck": "safety",
-	"gallery": "gallery", "preview": "gallery", "render": "gallery",
+	"gallery": "gallery", "preview": "gallery", "render": "gallery", "title": "title", "menu": "title",
 	"bench3d": "bench3d", "workspace": "bench3d", "3d": "bench3d",
 }
 

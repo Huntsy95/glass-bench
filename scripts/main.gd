@@ -916,6 +916,10 @@ func _header() -> Control:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(spacer)
+	var title_b := icon_button("title", "Title", "Back to the title screen (your work stays open). Command: TITLE")
+	title_b.name = "HeaderTitle"
+	title_b.pressed.connect(func() -> void: show_title())
+	h.add_child(title_b)
 	for item in FILE_BUTTONS:
 		var b := icon_button(item[0], item[1], item[2])
 		b.pressed.connect(Callable(self, item[3]))
@@ -2301,6 +2305,7 @@ func run_command(text: String) -> bool:
 					guide_card_open = true
 					_guide_card_sync()
 		"gallery": open_gallery()
+		"title": show_title()
 		"bench3d": toggle_bench3d()
 		"panelshape":
 			var ps := String(args[0]) if not args.is_empty() else ""
