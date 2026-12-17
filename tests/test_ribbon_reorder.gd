@@ -258,12 +258,13 @@ func _run() -> void:
 		await process_frame
 
 	# ---- layer wrench beside the layer picker ----
-	var wrench: Button = r.item_buttons.get("layer_manager")
-	check(wrench != null and wrench.icon != null, "wrench button with an icon")
-	check(wrench.get_parent() == r.item_buttons["layer_combo"].get_parent(), "wrench sits in the Layers group")
+	check(not r.item_buttons.has("layer_manager"), "no separate wrench button any more")
+	var wrench: Button = r.item_buttons.get("layer_panel")
+	check(wrench != null and wrench.icon != null and wrench.tooltip_text.begins_with("Configure layers"), "Configure layers button with an icon")
+	check(wrench.get_parent() == r.item_buttons["layer_combo"].get_parent(), "it sits in the Layers group")
 	check(r.layer_combo.get_item_icon(0) != null, "layer picker shows colour chips")
 	var stub_src := GDScript.new()
-	stub_src.source_code = "extends Control\nvar opened := 0\nfunc open_layer_manager() -> void:\n\topened += 1\nfunc ribbon_note(_t: String) -> void:\n\tpass\nfunc _save_setting(_k: String, _v: String) -> void:\n\tpass\n"
+	stub_src.source_code = "extends Control\nvar opened := 0\nfunc open_layer_manager() -> void:\n\topened += 1\nfunc ribbon_action(_id: String) -> void:\n\topened += 1\nfunc ribbon_note(_t: String) -> void:\n\tpass\nfunc _save_setting(_k: String, _v: String) -> void:\n\tpass\n"
 	stub_src.reload()
 	var stub: Node = stub_src.new()
 	var real_host := r.host
@@ -271,7 +272,7 @@ func _run() -> void:
 	await _press(_center(wrench))
 	_button(_center(wrench), false)
 	await process_frame
-	check(int(stub.get("opened")) == 1, "wrench click calls open_layer_manager()")
+	check(int(stub.get("opened")) == 1, "Configure layers click opens the layer menu")
 	r.host = real_host
 	stub.free()
 	if m.has_method("open_layer_manager"):

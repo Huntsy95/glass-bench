@@ -45,11 +45,15 @@ func _run(m: Node) -> void:
 
 	# Layers are gone from the right panel; the ribbon has the wrench button.
 	check(m.get("layers_box") == null, "no layer list in the side panel")
-	var wrench: Button = null
-	for b in m.ribbon.find_children("*", "Button", true, false):
-		if (b as Button).tooltip_text.begins_with("Layer manager"):
-			wrench = b
-	check(wrench != null, "ribbon has the Layer manager (wrench) button")
+	var cfg: Button = m.ribbon.item_buttons.get("layer_panel")
+	check(cfg != null and cfg.tooltip_text.begins_with("Configure layers") and not m.ribbon.item_buttons.has("layer_manager"), "ribbon has one Configure layers button (no wrench)")
+	check(not cfg.button_pressed, "it is unlit while the layer menu is closed")
+	m.open_layer_manager()
+	await process_frame
+	check(cfg.button_pressed, "lit while the layer menu is open")
+	m.layer_manager.hide()
+	await process_frame
+	check(not cfg.button_pressed, "unlit again once it closes")
 	check(m.has_method("open_layer_manager"), "main.open_layer_manager exists")
 
 	# LAYER with no name opens the manager; one row per layer.

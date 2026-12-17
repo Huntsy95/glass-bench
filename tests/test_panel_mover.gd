@@ -1,0 +1,135 @@
+extends SceneTree
+## Side panels (Properties, step panel): drag off to float, drop at an edge to dock, resize,
+## hide from the ribbon, per-step state for the step panel.
+
+var failures := 0
+var m: Node
+
+
+func _init() -> void:
+	root.size = Vector2i(1440, 900)
+	m = load("res://scenes/main.tscn").instantiate()
+	root.add_child(m)
+	for i in 12:
+		await process_frame
+	root.size = Vector2i(1440, 900)  # headless resets it while the scene starts
+	for i in 4:
+		await process_frame
+	for k in ["panel_props", "panel_step2", "panel_step3"]:
+		for f in ["side", "w", "rect", "hidden"]:
+			m._save_setting("%s_%s" % [k, f], "")
+	m.set_bench_preview(false, false)
+	m.set_mode("designer")
+	m.show_step(0)
+	m.set_props_dock_collapsed(false, false)
+	await _frames(3)
+	var pm: PanelMover = m.props_mover
+	var dock: Control = m.props_dock
+	var canvas_frame: Control = m.canvas_frame
+	check(pm.side == "left" and dock.get_parent() == pm.body and dock.get_index() < canvas_frame.get_index(), "Properties starts docked left of the canvas")
+	var rb: Button = m.ribbon.item_buttons.get("panel_toggle")
+	check(rb != null and rb.button_pressed, "ribbon Panel button is lit while the panel shows")
+	# drag the title to the middle: it floats
+	var grip: Control = pm.grip
+	await _drag(grip.get_global_rect().get_center(), Vector2(500, 150))
+	check(pm.side == "float" and dock.get_parent() == m.float_layer, "dragging the title pulls it off as a floating window")
+	check(m._load_setting("panel_props_side", "") == "float", "floating is saved")
+	var fr := dock.get_global_rect()
+	# resize floating from the bottom-right corner
+	await _drag(fr.end - Vector2(2, 2), Vector2(60, 40))
+	check(dock.size.x > fr.size.x + 50.0, "floating panel resizes from its corner (%s -> %s)" % [fr.size, dock.size])
+	# drop at the right edge: docks right of the canvas
+	await _drag(grip.get_global_rect().get_center(), Vector2(1430, 300) - grip.get_global_rect().get_center())
+	check(pm.side == "right" and dock.get_parent() == pm.body and dock.get_index() > canvas_frame.get_index(), "dropping at the right edge docks it right")
+	await _frames(2)
+	# resize docked right from its inner (left) edge
+	var r0 := dock.get_global_rect()
+	await _drag(Vector2(r0.position.x + 1, r0.get_center().y), Vector2(-80, 0))
+	check(dock.size.x > r0.size.x + 70.0, "docked panel widens from its inner edge (%.0f -> %.0f)" % [r0.size.x, dock.size.x])
+	# back to the left edge
+	await _drag(grip.get_global_rect().get_center(), Vector2(10, 300) - grip.get_global_rect().get_center())
+	check(pm.side == "left" and dock.get_index() < canvas_frame.get_index(), "dropping at the left edge docks it left")
+	# hide / show from the ribbon
+	m.ribbon_action("panel_toggle")
+	await _frames(2)
+	check(not dock.visible and not rb.button_pressed, "Panel button hides it and goes unlit")
+	m.ribbon_action("panel_toggle")
+	await _frames(2)
+	check(dock.visible and rb.button_pressed, "and shows it again")
+	# collapsed strip still works
+	m.set_props_dock_collapsed(true, false)
+	await _frames(2)
+	check(dock.size.x < 60.0, "collapse still makes a thin strip (%.0f)" % dock.size.x)
+	m.set_props_dock_collapsed(false, false)
+	# step panel keeps its own state per step
+	m.show_step(1)
+	await _frames(3)
+	var sm: PanelMover = m.side_mover
+	var side: Control = m.side_scroll
+	check(side.visible and sm.side == "right" and not dock.visible, "Glass step shows its panel on the right")
+	var rg: Button = m.ribbon.item_buttons.get("panel_toggle_g")
+	check(rg != null and rg.button_pressed, "the Glass set has a lit Panel button too")
+	await _drag(m.side_title.get_global_rect().get_center(), Vector2(10, 300) - m.side_title.get_global_rect().get_center())
+	check(sm.side == "left" and side.get_index() < canvas_frame.get_index(), "Glass panel docks left")
+	m.show_step(2)
+	await _frames(3)
+	check(sm.side == "right" and side.get_index() > canvas_frame.get_index(), "Pattern panel keeps its own spot (right)")
+	m.ribbon_action("panel_toggle")
+	await _frames(2)
+	check(not side.visible, "Pattern panel hides from the ribbon")
+	m.show_step(1)
+	await _frames(2)
+	check(side.visible and sm.side == "left", "back on Glass: shown, docked left")
+	m.show_step(2)
+	await _frames(2)
+	check(not side.visible, "Pattern remembers it is hidden")
+	m.ribbon_action("panel_toggle")
+	# reset
+	m.open_settings()
+	m.settings_panel.hide()
+	m.settings_panel.reset_settings()
+	m.show_step(0)
+	await _frames(3)
+	check(pm.side == "left" and dock.visible, "Reset settings puts Properties back on the left")
+	root.remove_child(m)
+	m.free()
+	print("FAILED: %d" % failures if failures else "All tests passed.")
+	quit(1 if failures else 0)
+
+
+func _frames(n := 2) -> void:
+	for i in n:
+		await process_frame
+
+
+func _drag(from: Vector2, d: Vector2) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = true
+	e.position = from
+	e.global_position = from
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(e)
+	await process_frame
+	for i in range(1, 5):
+		var mm := InputEventMouseMotion.new()
+		mm.position = from + d * (i / 4.0)
+		mm.global_position = mm.position
+		mm.button_mask = MOUSE_BUTTON_MASK_LEFT
+		root.push_input(mm)
+		await process_frame
+	var u := InputEventMouseButton.new()
+	u.button_index = MOUSE_BUTTON_LEFT
+	u.pressed = false
+	u.position = from + d
+	u.global_position = u.position
+	root.push_input(u)
+	await _frames(2)
+
+
+func check(cond: bool, label: String) -> void:
+	if cond:
+		print("  ok  ", label)
+	else:
+		failures += 1
+		print("  FAIL ", label)

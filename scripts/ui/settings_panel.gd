@@ -596,6 +596,10 @@ func reset_settings() -> void:
 		if bp is BenchPreview:
 			(bp as BenchPreview).set_size_mode("small", false)
 			(bp as BenchPreview).set_collapsed(false, false)
+	for k in ["props_mover", "side_mover"]:  # side panels back to their docks, shown
+		var pm: Variant = main.get(k)
+		if pm is PanelMover:
+			(pm as PanelMover).reset()
 	# main's setters write the file again; remove it so it is truly defaults.
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SETTINGS_PATH))
 	_after()

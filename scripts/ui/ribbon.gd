@@ -78,8 +78,7 @@ const TABS := [
 		]},
 		{"id": "layers", "name": "Layers", "items": [
 			{"id": "layer_combo", "name": "Layer", "tip": "Current layer", "kind": "layer_combo"},
-			{"id": "layer_panel", "name": "Layer panel", "tip": "Show or hide the layer list in the side panel", "kind": "layer_toggle", "icon": "layer"},
-			{"id": "layer_manager", "name": "Layer manager", "tip": "Layer manager: colors, line weights, visibility, reset to defaults", "kind": "action", "icon": "wrench", "glyph": "⚒"},
+			{"id": "layer_panel", "name": "Configure layers", "tip": "Configure layers", "kind": "layer_toggle", "icon": "layer"},
 		]},
 		{"id": "utilities", "name": "Measure", "items": [
 			{"id": "measure", "name": "Measure", "kind": "tool", "glyph": "↔", "variants": [
@@ -97,6 +96,7 @@ const TABS := [
 			{"id": "photo_insert", "name": "Insert photo", "tip": "Insert a photo to trace over (PHOTO). Hide or show it with H", "kind": "action", "icon": "photo", "glyph": "▨"},
 			{"id": "trace_guides", "name": "Guides", "tip": "Trace guides: pick a simple preset design to trace over (GUIDES)", "kind": "action", "icon": "guides", "glyph": "◬"},
 			{"id": "gallery", "name": "Gallery", "tip": "Preview the finished panel in light: time of day, god rays, patina (GALLERY)", "kind": "action", "icon": "gallery", "glyph": "▩"},
+			{"id": "panel_toggle", "name": "Panel", "tip": "Show or hide the Properties panel. Drag its title to move it; drop it at the left or right edge to dock it", "kind": "action", "icon": "dock", "glyph": "▯"},
 			{"id": "bench3d", "name": "3D bench", "tip": "See the pattern and cut glass on a 3D Homasote board or cutting mat; Esc returns (BENCH3D)", "kind": "action", "icon": "bench3d", "glyph": "◰"},
 			{"id": "more", "name": "More", "tip": "More: annotation and viewports (coming later)", "kind": "overflow", "glyph": "…", "entries": [
 				{"id": "text", "name": "Text", "kind": "soon", "glyph": "A"},
@@ -115,6 +115,7 @@ const TABS := [
 			{"id": "glass_library", "name": "Library", "tip": "Open the glass library", "kind": "action", "icon": "bench", "glyph": "▤"},
 			{"id": "layout", "name": "Layout", "tip": "Lay the pieces out on glass sheets (step 4)", "kind": "action", "icon": "grid", "glyph": "▦"},
 			{"id": "cut", "name": "Cut", "tip": "Cut queue: score and break each piece (Artisan mode)", "kind": "action", "icon": "trim", "glyph": "✂"},
+			{"id": "panel_toggle_g", "name": "Panel", "tip": "Show or hide this step's panel. Drag its title to move it; drop it at the left or right edge to dock it", "kind": "action", "icon": "dock", "glyph": "▯"},
 		]},
 	]},
 ]
@@ -425,7 +426,7 @@ func _build_item(it: Dictionary) -> Control:
 		"layer_toggle":
 			_toggle_btns.append(b)
 			b.toggle_mode = true
-			b.button_pressed = true
+			b.button_pressed = false  # lit only while its menu is open (sync_view)
 			b.toggled.connect(func(_on: bool) -> void: host.ribbon_action(id))
 		"tool":
 			b.toggle_mode = true
@@ -442,7 +443,7 @@ func _build_item(it: Dictionary) -> Control:
 		"action":
 			if id == "layer_manager":
 				b.pressed.connect(open_layer_manager)
-			elif id == "bench3d":  # lit while the 3D preview is open (main calls sync_view)
+			elif id in ["bench3d", "panel_toggle", "panel_toggle_g", "trace_guides"]:  # lit while open (main calls sync_view)
 				b.toggle_mode = true
 				b.toggled.connect(func(_on: bool) -> void: host.ribbon_action(id))
 			else:
@@ -814,6 +815,17 @@ func sync_view() -> void:
 	var st := {"grid": canvas.grid_mode != "off", "axes": canvas.show_axes, "fill": canvas.show_pieces}
 	if host and "bench3d" in host:
 		st["bench3d"] = is_instance_valid(host.get("bench3d"))
+	# Toggle-style buttons are lit only while the thing they open is open.
+	if host and "layer_manager" in host:
+		var lm: Variant = host.get("layer_manager")
+		st["layer_panel"] = lm is Window and is_instance_valid(lm) and (lm as Window).visible
+	if host and "guide_card_open" in host:
+		st["trace_guides"] = bool(host.get("guide_card_open")) and int(host.get("step")) == 0
+	if host and host.has_method("current_panel_mover"):
+		var pm = host.call("current_panel_mover")
+		if pm != null:
+			st["panel_toggle"] = not pm.hidden
+			st["panel_toggle_g"] = not pm.hidden
 	for k in st:
 		if item_buttons.has(k):
 			(item_buttons[k] as Button).set_pressed_no_signal(st[k])

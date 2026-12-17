@@ -175,6 +175,9 @@ var stats_overlay: StatsOverlay  ## F4 panel stats over the canvas's top-left co
 var props_dock: PanelContainer  ## left Properties dock (selection, tool options, panel)
 var props_scroll: ScrollContainer
 var props_collapse: Button
+var float_layer: Control  ## full-window layer for floating side panels (PanelMover)
+var props_mover: PanelMover  ## Properties dock: move / dock / resize / hide
+var side_mover: PanelMover  ## step panel (Glass, Pattern, Layout...): one saved state per step
 var side_scroll: ScrollContainer  ## right panel: step cards (hidden on the Design step)
 var dock_content: VBoxContainer
 var width_spin: SpinBox
@@ -813,7 +816,6 @@ func _build_ui() -> void:
 	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	side_scroll.add_child(side)
-	side_scroll.custom_minimum_size.x = 304
 	side_scroll.visible = false  # the app opens on Design, whose cards live in the left dock
 	body.add_child(side_scroll)
 	body.add_child(_properties_dock())
@@ -821,8 +823,34 @@ func _build_ui() -> void:
 	body.add_child(right_holder)
 	root.add_child(bottom_holder)
 
+	# Floating side panels sit on a full-window layer above the body row.
+	float_layer = Control.new()
+	float_layer.name = "FloatLayer"
+	float_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	float_layer.top_level = true  # sized to the window, whatever size this node has
+	add_child(float_layer)
+	var fit_layer := func() -> void:
+		float_layer.position = Vector2.ZERO
+		float_layer.size = get_viewport_rect().size
+	get_viewport().size_changed.connect(fit_layer)
+	fit_layer.call()
+	props_mover = PanelMover.new()
+	props_mover.name = "PropsMover"
+	add_child(props_mover)
+	props_mover.setup(self, props_dock, props_dock.find_child("DockHead", true, false), float_layer, body, left_holder, right_holder)
+	props_mover.slim = props_dock_collapsed
+	props_mover.changed.connect(_sync_panel_button)
+	side_mover = PanelMover.new()
+	side_mover.name = "SideMover"
+	add_child(side_mover)
+	side_mover.setup(self, side_scroll, side_title, float_layer, body, left_holder, right_holder)
+	side_mover.changed.connect(_sync_panel_button)
+
 	ribbon = Ribbon.new()
 	ribbon.setup(self, {"top": top_holder, "bottom": bottom_holder, "left": left_holder, "right": right_holder})
+	props_mover.use_key("panel_props", "left", 252.0)
+	side_mover.set_active(false)
+	side_mover.use_key("panel_step1", "right", 304.0)
 	tool_buttons = ribbon.tool_buttons
 	controls_dialog = AcceptDialog.new()
 	controls_dialog.title = "Controls"
@@ -1145,6 +1173,7 @@ func _properties_dock() -> Control:
 	v.add_theme_constant_override("separation", 6)
 	props_dock.add_child(v)
 	var head := HBoxContainer.new()
+	head.name = "DockHead"
 	v.add_child(head)
 	var t := Label.new()
 	t.name = "DockTitle"
@@ -1220,7 +1249,10 @@ func props_dock_collapsed() -> bool:
 func set_props_dock_collapsed(on: bool, persist := true) -> void:
 	props_scroll.visible = not on
 	(props_dock.find_child("DockTitle", true, false) as Label).visible = not on
-	props_dock.custom_minimum_size.x = 0.0 if on else 252.0
+	if props_mover:
+		props_mover.apply()
+	else:
+		props_dock.custom_minimum_size.x = 0.0 if on else 252.0
 	props_collapse.text = "»" if on else "«"
 	props_collapse.tooltip_text = "Show the Properties dock" if on else "Collapse the Properties dock"
 	if persist:
@@ -1233,6 +1265,7 @@ func open_layer_manager() -> LayerManager:
 		layer_manager = LayerManager.new()
 		add_child(layer_manager)
 		layer_manager.setup(self)
+		layer_manager.visibility_changed.connect(_sync_panel_button)  # ribbon button lit while open
 	layer_manager.rebuild()
 	var at := Vector2i(canvas_frame.get_screen_position()) + Vector2i(10, 10) if canvas_frame else Vector2i(40, 80)
 	layer_manager.popup(Rect2i(at, Vector2i.ZERO))
@@ -1666,6 +1699,7 @@ func ribbon_action(id: String) -> void:
 		"trace_guides": toggle_guide_card()
 		"gallery": open_gallery()
 		"bench3d": toggle_bench3d()
+		"panel_toggle", "panel_toggle_g": toggle_side_panel()
 		"grid": _set_grid(last_grid if canvas.grid_mode == "off" else "off")
 		"axes":
 			canvas.show_axes = not canvas.show_axes
@@ -2447,6 +2481,7 @@ func toggle_guide_card() -> void:
 		reveal_props_dock()
 	else:
 		_props_dock_release()
+	_sync_panel_button()
 
 
 func _guide_card() -> Control:
@@ -2674,10 +2709,12 @@ func show_step(i: int) -> void:
 	side_title.text = STEP_TITLES[step]
 	for n in design_nodes:
 		n.visible = step == 0
-	if props_dock:
-		props_dock.visible = step == 0
-	if side_scroll:
-		side_scroll.visible = step != 0
+	if props_mover:
+		props_mover.set_active(step == 0)
+	if side_mover:
+		side_mover.use_key("panel_step%d" % (step + 1), "right", 304.0)
+		side_mover.set_active(step != 0)
+	_sync_panel_button()
 	if step == 0:
 		opt_box.visible = opt_rows.has(canvas.tool)
 	else:
@@ -3565,6 +3602,23 @@ func open_gallery() -> GalleryView:
 
 ## 3D preview window (BenchPreview: a live Workspace3D docked in the canvas's top-right
 ## corner). BENCH3D / 3D / the ribbon button show or hide it (saved as "bench_preview").
+## The panel this step uses: Properties on Design, the step panel elsewhere.
+func current_panel_mover() -> PanelMover:
+	return props_mover if step == 0 else side_mover
+
+
+## Ribbon Panel button: hide or show this step's side panel.
+func toggle_side_panel() -> void:
+	var pm := current_panel_mover()
+	if pm:
+		pm.set_hidden(not pm.hidden)
+
+
+func _sync_panel_button() -> void:
+	if ribbon != null and ribbon.has_method("sync_view"):
+		ribbon.sync_view()
+
+
 ## Lights the ribbon's 3D bench button while the preview is open.
 func _sync_bench_button() -> void:
 	if ribbon != null and ribbon.has_method("sync_view"):
