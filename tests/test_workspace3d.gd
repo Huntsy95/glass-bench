@@ -279,6 +279,35 @@ func _init() -> void:
 	await process_frame
 	check((m.bench3d as BenchPreview).size_mode == "medium", "it comes back at the remembered size")
 	(m.bench3d as BenchPreview).set_size_mode("small")
+	# ribbon button is lit while the preview is open
+	var rb: Button = m.ribbon.item_buttons.get("bench3d")
+	check(rb != null and rb.toggle_mode and rb.button_pressed, "ribbon 3D bench button is highlighted while open")
+	# drag the header to move, drag a border to resize; both are saved
+	var bq: BenchPreview = m.bench3d
+	await process_frame
+	var p0 := bq.position
+	await _ldrag(bq, bq.title_label.get_global_rect().get_center(), Vector2(-200, 120))
+	check(bq.position.distance_to(p0 + Vector2(-200, 120)) < 2.0, "header drag moves the window (%s -> %s)" % [p0, bq.position])
+	check(TitleScreen.read_setting("bench_preview_pos", "") != "", "position is saved")
+	var s0 := bq.size
+	var r0 := bq.get_global_rect()
+	await _ldrag(bq, Vector2(r0.end.x - 2, r0.end.y - 2), Vector2(80, 60))
+	check(bq.size.distance_to(s0 + Vector2(80, 60)) < 2.0, "corner drag resizes freely (%s -> %s)" % [s0, bq.size])
+	check(absf(bq.bench.custom_minimum_size.x - (BenchPreview.SIZES["small"].x + 80)) < 2.0, "the 3D view grows with it")
+	check(TitleScreen.read_setting("bench_preview_wh", "") == "%d,%d" % [roundi(bq.view_wh.x), roundi(bq.view_wh.y)], "size is saved")
+	var l0 := bq.get_global_rect()
+	await _ldrag(bq, Vector2(l0.position.x + 2, l0.get_center().y), Vector2(-50, 0))
+	check(absf(bq.get_global_rect().end.x - l0.end.x) < 2.0 and bq.size.x > l0.size.x + 45.0, "left border grows it leftward, right edge stays")
+	await _ldrag(bq, bq.title_label.get_global_rect().get_center(), Vector2(5000, -5000))
+	check(bq.get_global_rect().end.x <= m.canvas.get_global_rect().end.x + 1.0 and bq.position.y >= 0.0, "it stays on the canvas")
+	var keep := bq.size
+	m.toggle_bench3d()
+	await process_frame
+	check(not rb.button_pressed, "ribbon button unlit when closed")
+	m.toggle_bench3d()
+	await process_frame
+	check((m.bench3d as BenchPreview).size.distance_to(keep) < 2.0, "comes back at the dragged size")
+	(m.bench3d as BenchPreview).set_size_mode("small")
 	m.toggle_bench3d()
 	m.ribbon_action("bench3d")
 	check(m.bench3d != null, "ribbon View action shows it")
@@ -301,3 +330,29 @@ func _init() -> void:
 	else:
 		printerr("%d test(s) failed." % failures)
 	quit(1 if failures > 0 else 0)
+
+
+func _ldrag(target: Control, from: Vector2, d: Vector2) -> void:
+	var steps := 4
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = true
+	e.position = from
+	e.global_position = from
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(e)
+	await process_frame
+	for i in range(1, steps + 1):
+		var mm := InputEventMouseMotion.new()
+		mm.position = from + d * (float(i) / steps)
+		mm.global_position = mm.position
+		mm.button_mask = MOUSE_BUTTON_MASK_LEFT
+		root.push_input(mm)
+		await process_frame
+	var u := InputEventMouseButton.new()
+	u.button_index = MOUSE_BUTTON_LEFT
+	u.pressed = false
+	u.position = from + d
+	u.global_position = u.position
+	root.push_input(u)
+	await process_frame

@@ -3544,6 +3544,12 @@ func open_gallery() -> GalleryView:
 
 ## 3D preview window (BenchPreview: a live Workspace3D docked in the canvas's top-right
 ## corner). BENCH3D / 3D / the ribbon button show or hide it (saved as "bench_preview").
+## Lights the ribbon's 3D bench button while the preview is open.
+func _sync_bench_button() -> void:
+	if ribbon != null and ribbon.has_method("sync_view"):
+		ribbon.sync_view()
+
+
 func toggle_bench3d() -> Control:
 	return set_bench_preview(not is_instance_valid(bench3d))
 
@@ -3555,6 +3561,7 @@ func set_bench_preview(on: bool, persist := true) -> Control:
 		if is_instance_valid(bench3d):
 			bench3d.close()
 		bench3d = null
+		_sync_bench_button()
 		return null
 	if is_instance_valid(bench3d):
 		return bench3d
@@ -3565,7 +3572,9 @@ func set_bench_preview(on: bool, persist := true) -> Control:
 	canvas.add_child(bp)
 	bp.closed.connect(func() -> void:
 		if bench3d == bp:
-			bench3d = null)
+			bench3d = null
+		_sync_bench_button())
+	_sync_bench_button()
 	if persist:
 		_cmd_log("3D preview: drag to orbit, Shift or right drag to pan, wheel zoom, double-click fits. BENCH3D hides it.")
 	return bench3d

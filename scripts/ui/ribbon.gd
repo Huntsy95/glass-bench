@@ -442,6 +442,9 @@ func _build_item(it: Dictionary) -> Control:
 		"action":
 			if id == "layer_manager":
 				b.pressed.connect(open_layer_manager)
+			elif id == "bench3d":  # lit while the 3D preview is open (main calls sync_view)
+				b.toggle_mode = true
+				b.toggled.connect(func(_on: bool) -> void: host.ribbon_action(id))
 			else:
 				b.pressed.connect(func() -> void: host.ribbon_action(id))
 		"overflow":
@@ -809,8 +812,11 @@ func sync_view() -> void:
 	if canvas == null:
 		return
 	var st := {"grid": canvas.grid_mode != "off", "axes": canvas.show_axes, "fill": canvas.show_pieces}
+	if host and "bench3d" in host:
+		st["bench3d"] = is_instance_valid(host.get("bench3d"))
 	for k in st:
-		(item_buttons[k] as Button).set_pressed_no_signal(st[k])
+		if item_buttons.has(k):
+			(item_buttons[k] as Button).set_pressed_no_signal(st[k])
 
 
 # ---------- layer manager ----------
