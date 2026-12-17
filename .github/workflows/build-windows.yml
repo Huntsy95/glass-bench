@@ -55,11 +55,29 @@ jobs:
           done
           exit $fail
 
+      - name: Set up rcedit (exe icon)
+        # Godot runs rcedit through wine while exporting, before it embeds the game data, so the
+        # exe gets assets/icon.ico (export_presets: application/icon, modify_resources).
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends wine64 icoutils python3-pil >/dev/null
+          curl -fsSL -o ~/rcedit-x64.exe https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
+          WINEDEBUG=-all /usr/lib/wine/wine64 wineboot --init >/dev/null 2>&1 || true
+          mkdir -p ~/.config/godot
+          for f in editor_settings-4.3.tres editor_settings-4.tres; do
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/windows/rcedit = "%s"\nexport/windows/wine = "/usr/lib/wine/wine64"\n' "$HOME/rcedit-x64.exe" > ~/.config/godot/$f
+          done
+
       - name: Export Windows
+        env:
+          WINEDEBUG: -all
         run: |
           mkdir -p export
           ~/godot-bin/godot --headless --path . --export-release "Windows Desktop" export/GlassBench.exe
           ls -l export
+          # the exe's icons should now be assets/icon.ico, not Godot's
+          mkdir -p /tmp/ico && wrestool -x -t 14 -o /tmp/ico export/GlassBench.exe && ls -l /tmp/ico
+          python3 .github/check_icon.py assets/icon.ico /tmp/ico
           cd export && zip -9 GlassBench-windows.zip GlassBench.exe
 
       - uses: actions/upload-artifact@v4
