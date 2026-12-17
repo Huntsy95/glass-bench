@@ -322,6 +322,33 @@ func _init() -> void:
 	check(m.bench3d is BenchPreview and not (m.bench3d as BenchPreview).collapsed and (m.bench3d as BenchPreview).size_mode == "small", "Reset settings shows the preview again, small and open")
 	check(ResourceLoader.exists("res://assets/icons/bench3d.svg"), "bench3d icon exists")
 	check(load("res://scripts/commands.gd").resolve("bench3d").cmd == "bench3d", "command vocabulary")
+	# Textured glass: a faceted low-poly top that dips and rises; smooth glass stays flat.
+	var sq := PackedVector2Array([Vector2(0, 0), Vector2(3, 0), Vector2(3, 2), Vector2(0, 2)])
+	var parts: Array = Workspace3D.relief_points(sq)
+	check((parts[1] as PackedVector2Array).size() > 60, "relief grid fills the piece (%d)" % (parts[1] as PackedVector2Array).size())
+	var hmin := INF
+	var hmax := -INF
+	for q in parts[1]:
+		var hh := Workspace3D.relief_height("ripple", q, 0.0)
+		hmin = minf(hmin, hh)
+		hmax = maxf(hmax, hh)
+	check(hmin >= -1e-4 and hmax <= Workspace3D.RELIEF_AMP["ripple"] + 1e-4 and hmax - hmin > 0.02, "ripple heights rise and dip (%.3f..%.3f)" % [hmin, hmax])
+	check(Workspace3D.relief_height("smooth", Vector2(1, 1), 0.0) == 0.0 and Workspace3D.relief_height("seedy", Vector2(1, 1), 0.0) == 0.0, "smooth and seedy stay flat")
+	var ws := Workspace3D.new()
+	var flat := ws.extrude_mesh(sq, 0.0, 0.1, StandardMaterial3D.new(), StandardMaterial3D.new())
+	var bump := ws.extrude_mesh(sq, 0.0, 0.1, StandardMaterial3D.new(), StandardMaterial3D.new(), "ripple", 0.3)
+	var nflat: int = (flat.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var nbump: int = (bump.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	check(nbump > nflat * 20, "ripple top is a real mesh (%d vs %d verts)" % [nbump, nflat])
+	var up_n := 0
+	var tilted := 0
+	for n in (bump.surface_get_arrays(0)[Mesh.ARRAY_NORMAL] as PackedVector3Array):
+		if n.y > 0.0:
+			up_n += 1
+			if n.y < 0.999:
+				tilted += 1
+	check(tilted > up_n / 3, "ripple facets tilt to catch the light (%d of %d)" % [tilted, up_n])
+	ws.free()
 	m.queue_free()
 	await process_frame
 

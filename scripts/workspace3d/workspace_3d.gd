@@ -453,16 +453,16 @@ func _glass_piece(pd: Dictionary) -> MeshInstance3D:
 	var streak := 1.0 if typ in ["streaky", "wispy"] or tex in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip", "mottle"] else 0.0
 	var op := str(g.get("opacity", "opaque"))
 	var grain := deg_to_rad(float(pd.grain))
-	var gmat := _mat("glass.gdshader", {"tint": col, "alpha": glass_alpha(op), "streak": streak, "grain": grain})
+	var gmat := _mat("glass.gdshader", {"tint": col, "alpha": glass_alpha(op), "streak": streak, "grain": grain, "relief": 1.0 if RELIEF_AMP.has(tex) else 0.0})
 	if op == "clear":  # see-through: multiply the paper by the color, then a faint highlight pass
-		gmat.set_shader_parameter("alpha", 0.08)
+		gmat.set_shader_parameter("alpha", 0.2 if RELIEF_AMP.has(tex) else 0.08)  # textured: let the facets read
 		var tint := _mat("glass_tint.gdshader", {"tint": col, "strength": 0.9, "streak": streak, "grain": grain})
 		tint.next_pass = gmat
 		gmat = tint
 	var mi := MeshInstance3D.new()
 	mi.name = "Glass_%s" % pd.number
 	mi.mesh = extrude_mesh(poly, GLASS_Y, GLASS_Y + GLASS_T, gmat,
-		_mat("glass_edge.gdshader", {"ink": INK, "tint": col, "rim_dir": RIM_DIR}))
+		_mat("glass_edge.gdshader", {"ink": INK, "tint": col, "rim_dir": RIM_DIR}), tex, grain)
 	# only the opaque ink edges cast: a thin shadow sliver along each piece lifts it off the paper
 	mi.set_meta("glass_id", str(g.get("id", "")))
 	return mi
@@ -556,17 +556,21 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3
 
 ## Extrudes a design polygon (inches) between heights y0..y1: surface 0 = top and bottom
 ## faces (glass), surface 1 = side walls plus an ink rim along the top edge.
-func extrude_mesh(poly: PackedVector2Array, y0: float, y1: float, face_mat: Material, ink_mat: Material) -> ArrayMesh:
+func extrude_mesh(poly: PackedVector2Array, y0: float, y1: float, face_mat: Material, ink_mat: Material, relief := "", grain := 0.0) -> ArrayMesh:
 	var am := ArrayMesh.new()
 	var tris := Geometry2D.triangulate_polygon(poly)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bumpy := RELIEF_AMP.has(relief)
 	for k in range(0, tris.size(), 3):
 		var a := poly[tris[k]]
 		var b := poly[tris[k + 1]]
 		var c := poly[tris[k + 2]]
-		_tri(st, to_world(a, y1), to_world(b, y1), to_world(c, y1), Vector3.UP)
+		if not bumpy:
+			_tri(st, to_world(a, y1), to_world(b, y1), to_world(c, y1), Vector3.UP)
 		_tri(st, to_world(a, y0), to_world(b, y0), to_world(c, y0), Vector3.DOWN)
+	if bumpy:
+		_relief_top(st, poly, y1, relief, grain)
 	st.set_material(face_mat)
 	st.commit(am)
 	var sk := SurfaceTool.new()
@@ -599,6 +603,91 @@ func extrude_mesh(poly: PackedVector2Array, y0: float, y1: float, face_mat: Mate
 	sk.set_material(ink_mat)
 	sk.commit(am)
 	return am
+
+
+## Textured glass: how tall its low-poly surface relief is (in). Textures not listed stay flat
+## (smooth, satin, seedy bubbles and mottle color are drawn by the shader instead).
+const RELIEF_AMP := {"ripple": 0.03, "flemish": 0.035, "krinkle": 0.022, "muffle": 0.026, "granite": 0.012, "glue chip": 0.016}
+const RELIEF_STEP := 0.2  ## grid spacing of the relief mesh (in): low poly, faceted
+
+
+## Surface height of textured glass at design point `p` (in, 0 at the rim). `grain` in radians:
+## ripples run along the grain.
+static func relief_height(tex: String, p: Vector2, grain: float) -> float:
+	var amp: float = RELIEF_AMP.get(tex, 0.0)
+	if amp == 0.0:
+		return 0.0
+	var u := p.rotated(-grain)  # x along the grain, y across it
+	var h := 0.0
+	match tex:
+		"ripple":
+			h = sin(u.y * TAU / 0.38 + 0.6 * sin(u.x * 1.3))
+		"flemish":
+			h = sin(u.x * TAU / 1.3) * sin(u.y * TAU / 1.1)
+		"krinkle":
+			var t := fposmod(u.y / 0.3 + 0.5 * absf(fposmod(u.x / 0.5, 2.0) - 1.0), 1.0)
+			h = absf(t * 2.0 - 1.0) * 2.0 - 1.0
+		"muffle":
+			h = 0.6 * sin(u.x * 3.1 + 1.7 * sin(u.y * 2.3)) + 0.4 * sin(u.y * 4.7 + u.x * 1.9)
+		_:  # granite, glue chip: fine pebbles, a stable hash per spot
+			h = fposmod(sin(p.dot(Vector2(12.9898, 78.233))) * 43758.5453, 1.0) * 2.0 - 1.0
+	return h * amp * 0.5 + amp * 0.5
+
+
+## Points for the relief top face: the outline (densified) plus a grid inside it.
+static func relief_points(poly: PackedVector2Array, step := RELIEF_STEP) -> Array:
+	var rim := PackedVector2Array()
+	for i in poly.size():
+		var a := poly[i]
+		var b := poly[(i + 1) % poly.size()]
+		var n := maxi(1, ceili(a.distance_to(b) / step))
+		for k in n:
+			rim.append(a.lerp(b, float(k) / n))
+	var inner := PackedVector2Array()
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for q in poly:
+		lo = lo.min(q)
+		hi = hi.max(q)
+	var y := lo.y + step * 0.5
+	var row := 0
+	while y < hi.y:
+		var x := lo.x + step * (0.5 if row % 2 == 0 else 1.0)  # staggered rows: even triangles
+		while x < hi.x:
+			var q := Vector2(x, y)
+			if Geometry2D.is_point_in_polygon(q, poly) and _closest_on(poly, q).distance_to(q) > step * 0.45:
+				inner.append(q)
+			x += step
+		y += step * 0.87
+		row += 1
+	return [rim, inner]
+
+
+## Faceted top face for textured glass: Delaunay over the rim + grid points, each triangle
+## flat shaded so the low-poly dips catch the light. The rim stays at y1 to meet the walls.
+func _relief_top(st: SurfaceTool, poly: PackedVector2Array, y1: float, tex: String, grain: float) -> void:
+	var parts := relief_points(poly)
+	var rim: PackedVector2Array = parts[0]
+	var pts := rim.duplicate()
+	pts.append_array(parts[1])
+	var hs := PackedFloat32Array()
+	hs.resize(pts.size())
+	for i in pts.size():
+		hs[i] = 0.0 if i < rim.size() else relief_height(tex, pts[i], grain)
+	var tris := Geometry2D.triangulate_delaunay(pts)
+	for k in range(0, tris.size(), 3):
+		var ia := tris[k]
+		var ib := tris[k + 1]
+		var ic := tris[k + 2]
+		if not Geometry2D.is_point_in_polygon((pts[ia] + pts[ib] + pts[ic]) / 3.0, poly):
+			continue
+		var a := to_world(pts[ia], y1 + hs[ia])
+		var b := to_world(pts[ib], y1 + hs[ib])
+		var c := to_world(pts[ic], y1 + hs[ic])
+		var n := (b - a).cross(c - a).normalized()
+		if n.y < 0.0:
+			n = -n
+		_tri(st, a, b, c, n)
 
 
 func _build_axes() -> void:
