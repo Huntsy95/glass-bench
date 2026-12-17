@@ -175,7 +175,7 @@ func _help_text(m: Node) -> void:
 # ---------- 4. ribbon buttons ----------
 
 func _ribbon_size(m: Node) -> void:
-	check(Ribbon.BTN == 32, "ribbon tool buttons are 32 px (2 px up from 30)")
+	check(Ribbon.BTN == 34, "ribbon tool buttons are 34 px")
 	var r = m.ribbon
 	var ref := Vector2.ZERO
 	var same := true

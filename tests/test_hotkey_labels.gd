@@ -12,6 +12,14 @@ func _init() -> void:
 	for i in 10:
 		await process_frame
 	await _run(m)
+	# the group letter stays on every variant (Rectangle: B, Circle: C, Line: L)
+	var r = m.ribbon
+	for pair in [["box", "box_center", "B"], ["box", "box_3p", "B"], ["circle", "circle_2p", "C"], ["line", "polyline", "L"]]:
+		r._remember_variant(pair[0], pair[1])
+		check(r.hotkey_of(pair[0]) == pair[2], "%s keeps its %s letter on %s (%s)" % [pair[0], pair[2], pair[1], r.hotkey_of(pair[0])])
+		r._remember_variant(pair[0], pair[0])
+	var hl: Label = r.hotkey_badges["box"]
+	check(hl.position == Vector2(4, 1), "letter sits 1 px off the corner")
 	m.apply_theme("workshop")
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)

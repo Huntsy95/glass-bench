@@ -127,7 +127,7 @@ func _run(m: Node) -> void:
 		check(ok, "%s shows hotkey badge %s" % [pair[0], pair[1]])
 	check(r.hotkey_of("photo_insert") == "" and r.item_buttons["photo_insert"].find_child("Hotkey", false, false) == null, "no badge without a hotkey")
 	r.choose_variant("arc", "arc_sce")
-	check(r.hotkey_of("arc") == "", "variant without a hotkey hides the badge")
+	check(r.hotkey_of("arc") == "A", "a variant without its own key keeps the group letter (A)")
 	r.choose_variant("arc", "arc")
 	check(r.hotkey_of("arc") == "A", "badge follows the variant")
 

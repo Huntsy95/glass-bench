@@ -10,7 +10,7 @@ extends PanelContainer
 ## as "ribbon_order"; ids missing from a saved order (new buttons) go to their default slot.
 
 const ICON_DIR := "res://assets/icons/"
-const BTN := 32         # tool button size (square; 2 px roomier than the first cut)
+const BTN := 34         # tool button size (square; roomier again on request)
 const POSITIONS := ["top", "bottom", "left", "right"]
 const POSITION_NAMES := ["Top", "Bottom", "Left", "Right"]
 const COLUMNS := 2      # icon columns in the Left / Right strip
@@ -378,10 +378,7 @@ func _build_panel(p: Dictionary, tid: String) -> Control:
 		g.add_child(c)
 		if c is Button and not c is OptionButton:  # the layer picker opens on press: not draggable
 			_hook_drag(c, "item", c)
-			var k0: String = it.get("key", "")
-			if it.has("variants"):
-				k0 = String(it["variants"][0].get("key", ""))
-			_set_hotkey(c as Button, String(it["id"]), k0)
+			_set_hotkey(c as Button, String(it["id"]), group_key(it))
 	return grp
 
 
@@ -483,9 +480,20 @@ func _set_hotkey(b: Button, iid: String, key: String) -> void:
 		hotkey_badges[iid] = l
 	l.text = key
 	l.add_theme_font_size_override("font_size", 9 if key.length() <= 2 else 8)
-	l.position = Vector2(3, 0)
+	l.position = Vector2(4, 1)  # tucked in the corner, a pixel off each edge
 	l.size = Vector2.ZERO
 	l.visible = true
+
+
+## The letter a tile shows: the item's key, or for a tool with variants the first variant key
+## (B on Rectangle stays put when you switch to From center).
+static func group_key(it: Dictionary) -> String:
+	var k: String = it.get("key", "")
+	if k == "" and it.has("variants"):
+		for vd in it["variants"]:
+			if String(vd.get("key", "")) != "":
+				return String(vd["key"])
+	return k
 
 
 ## The hotkey letter shown on an item's button ("" when it has none).
@@ -657,7 +665,7 @@ func _show_variant(gid: String) -> void:
 	if b == null or vd.is_empty():
 		return
 	_set_face(b, vd["icon"], vd.get("glyph", "?"))
-	_set_hotkey(b, gid, String(vd.get("key", "")))
+	_set_hotkey(b, gid, group_key(items.get(gid, {})))  # the group's letter stays on every variant
 	var t: String = vd["name"]
 	if vd.get("key", "") != "":
 		t += " (%s)" % vd["key"]
