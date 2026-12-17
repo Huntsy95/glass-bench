@@ -1,4 +1,6 @@
 name: Build Windows
+# Every push runs the tests. The Windows exe and its GitHub Release are only made on request:
+# Actions > Build Windows > Run workflow (or: gh api -X POST .../actions/workflows/build-windows.yml/dispatches -f ref=main).
 
 on:
   push:
@@ -56,6 +58,7 @@ jobs:
           exit $fail
 
       - name: Set up rcedit (exe icon)
+        if: github.event_name == 'workflow_dispatch'
         # Godot runs rcedit through wine while exporting, before it embeds the game data, so the
         # exe gets assets/icon.ico (export_presets: application/icon, modify_resources).
         run: |
@@ -73,6 +76,7 @@ jobs:
           done
 
       - name: Export Windows
+        if: github.event_name == 'workflow_dispatch'
         env:
           WINEDEBUG: -all
         run: |
@@ -85,12 +89,13 @@ jobs:
           cd export && zip -9 GlassBench-windows.zip GlassBench.exe
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: GlassBench-windows
           path: export/GlassBench.exe  # GitHub zips artifacts itself; uploading the .exe avoids a zip inside a zip
 
       - name: Publish GitHub Release
-        if: github.event_name == 'push'
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
