@@ -262,3 +262,28 @@ static func from_dict(d: Dictionary) -> ShopState:
 	for k in s.stats:
 		s.stats[k] = int(st.get(k, 0))
 	return s
+
+
+## --- Save file ------------------------------------------------------------------------------
+const SAVE_PATH := "user://shop.json"
+
+
+static func load_saved(path := SAVE_PATH) -> ShopState:
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f != null:
+			var d: Variant = JSON.parse_string(f.get_as_text())
+			if d is Dictionary:
+				return from_dict(d)
+	return ShopState.new()
+
+
+func save(path := SAVE_PATH) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(to_dict()))
+
+
+## True when the shop holds any stock (a sheet or an offcut) of `glass_id`.
+func owns_glass(glass_id: String) -> bool:
+	return not stock_for(glass_id).is_empty() or not (sheets.get(glass_id, {}) as Dictionary).is_empty()

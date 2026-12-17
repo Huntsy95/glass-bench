@@ -28,6 +28,15 @@ var _tex_btns := {}  ## texture key -> Button
 var _opa_btns := {}  ## opacity key -> Button
 var _col_btns := {}  ## color family -> Button (in color_popup)
 var _order: Array = []  ## glass ids in current sort order
+## glass id -> owned? Set by the host (the shop's stock); with none, nothing is owned.
+var owned: Callable = func(_id: String) -> bool: return false
+var own_opt: OptionButton
+const OWN_FILTERS := ["", "owned", "unowned"]
+const OWN_NAMES := ["All glass", "Owned", "Not owned"]
+## One stock sheet is 12 x 12 in; price_from_usd is that sheet's price.
+const SHEET_IN2 := 144.0
+const C_UNOWNED := Color("f0a43a")
+const C_OWNED := Color("7cc47f")
 
 
 ## Glass-like tile swatch: base color, diagonal sheen and a texture hint chosen the same
@@ -180,6 +189,7 @@ func _make_tile(g: Dictionary) -> Control:
 	n.mouse_filter = Control.MOUSE_FILTER_PASS
 	box.add_child(n)
 	var sub := Label.new()
+	sub.name = "Sub"
 	sub.text = "%s  $%.2f" % [Brands.display(str(g.maker)), float(g.price_from_usd)]
 	sub.theme_type_variation = "DimLabel"
 	sub.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -191,6 +201,35 @@ func _make_tile(g: Dictionary) -> Control:
 	return tile
 
 
+## Re-read ownership (after stock changes): tile tags, the list filter and the usage costs.
+func refresh_owned() -> void:
+	for g in library:
+		var tile: Control = _tiles.get(str(g.id))
+		if tile == null:
+			continue
+		var sub := tile.find_child("Sub", true, false) as Label
+		if sub == null:
+			continue
+		var own := bool(owned.call(str(g.id)))
+		sub.text = "%s  %s" % [Brands.display(str(g.maker)), "Owned" if own else "$%.2f" % float(g.price_from_usd)]
+		if own:
+			sub.add_theme_color_override("font_color", C_OWNED)
+		else:
+			sub.remove_theme_color_override("font_color")
+	_apply_filter()
+	refresh_usage()
+	_on_current(canvas.current_glass)
+
+
+## Price of one 12 x 12 stock sheet, and of `area_in2` of it (no waste).
+static func sheet_price(g: Dictionary) -> float:
+	return float(g.get("price_from_usd", 0.0))
+
+
+static func area_price(g: Dictionary, area_in2: float) -> float:
+	return area_in2 / SHEET_IN2 * sheet_price(g)
+
+
 func select_glass(id: String) -> void:
 	canvas.current_glass = id
 	canvas.set_tool("glass")
@@ -199,7 +238,11 @@ func select_glass(id: String) -> void:
 
 func _on_current(id: String) -> void:
 	var g: Dictionary = canvas.glass_info(id)
-	current_label.text = "Click a piece to assign" if g.is_empty() else "Glass: %s (Shift+click picks, right-click clears)" % Brands.display(str(g.name))
+	if g.is_empty():
+		current_label.text = "Click a piece to assign"
+	else:
+		current_label.text = "Glass: %s%s\nClick a piece to assign. Q / E turn the grain. Shift+click picks, right-click clears." % [
+			Brands.display(str(g.name)), "" if bool(owned.call(id)) else "  (not owned: $%.2f a 12 x 12 sheet)" % sheet_price(g)]
 	current_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for tid in _tiles:
 		(_tiles[tid] as Control).modulate = Color.WHITE if (id == "" or tid == id) else Color(1, 1, 1, 0.7)
@@ -295,6 +338,14 @@ func _build_filter_bar() -> Control:
 	clear_btn.toggle_mode = false
 	clear_btn.pressed.connect(clear_filters)
 	row.add_child(clear_btn)
+	own_opt = OptionButton.new()
+	own_opt.name = "OwnedFilter"
+	own_opt.focus_mode = Control.FOCUS_NONE
+	own_opt.tooltip_text = "Show all glass, only glass you own (sheets or offcuts in stock), or only glass you would have to buy"
+	for n in OWN_NAMES:
+		own_opt.add_item(n)
+	own_opt.item_selected.connect(func(_i: int) -> void: _apply_filter())
+	row.add_child(own_opt)
 	sort_opt = OptionButton.new()
 	sort_opt.name = "Sort"
 	sort_opt.focus_mode = Control.FOCUS_NONE
@@ -416,6 +467,9 @@ func _apply_filter() -> void:
 			show = false
 		if f.begins_with("maker:") and str(g.maker) != f.substr(6):
 			show = false
+		var own_f: String = OWN_FILTERS[own_opt.selected] if own_opt != null and own_opt.selected >= 0 else ""
+		if own_f != "" and bool(owned.call(str(g.id))) != (own_f == "owned"):
+			show = false
 		(_tiles[str(g.id)] as Control).visible = show
 		shown += int(show)
 	count_label.text = "%d of %d" % [shown, library.size()]
@@ -434,6 +488,7 @@ func refresh_usage() -> void:
 		used_box.add_child(none)
 		return
 	var total := 0.0
+	var to_buy := 0.0
 	for id in use:
 		var u: Dictionary = use[id]
 		var g: Dictionary = canvas.glass_info(id)
@@ -445,7 +500,16 @@ func refresh_usage() -> void:
 		chip.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		row.add_child(chip)
 		var l := Label.new()
-		l.text = "%s\n%d pc, %.1f sq in, ~$%.2f" % [Brands.display(str(g.get("name", id))), u.pieces, u.area_in2, u.est_sheet_cost]
+		l.name = "Use_" + id
+		var own := bool(owned.call(id))
+		if own:
+			l.text = "%s  (owned)\n%d pc, %.1f sq in, from your stock" % [Brands.display(str(g.get("name", id))), u.pieces, u.area_in2]
+			l.add_theme_color_override("font_color", C_OWNED)
+		else:
+			l.text = "%s  NOT OWNED\n%d pc, %.1f sq in\nStock sheet (12 x 12 in): $%.2f\nJust this area: ~$%.2f" % [
+				Brands.display(str(g.get("name", id))), u.pieces, u.area_in2, sheet_price(g), area_price(g, u.area_in2)]
+			l.add_theme_color_override("font_color", C_UNOWNED)
+			to_buy += sheet_price(g) * maxf(1.0, ceilf(u.area_in2 * GlassAssign.WASTE / SHEET_IN2))
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(l)
@@ -453,5 +517,7 @@ func refresh_usage() -> void:
 		total += u.est_sheet_cost
 	var t := Label.new()
 	t.text = "Rough total ~$%.2f (1.3 waste)" % total
+	if to_buy > 0.0:
+		t.text += "\nTo buy: ~$%.2f in new sheets" % to_buy
 	t.theme_type_variation = "DimLabel"
 	used_box.add_child(t)

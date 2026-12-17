@@ -255,15 +255,12 @@ static func _tracks(c: float, half: float) -> Array:
 	return t
 
 
-## Keys drawn tinted in a view (base key names; Ctrl itself is lit in the Ctrl view) -> category.
+## Keys drawn tinted in a view (base key names) -> category.
 static func mapped_keys(view_name: String) -> Dictionary:
 	var d := {}
 	for b in bindings(view_name):
 		var k: String = b["key"]
 		d[k.get_slice("+", k.get_slice_count("+") - 1)] = b["cat"]
-	if view_name == "ctrl":
-		d["LCtrl"] = "files"
-		d["RCtrl"] = "files"
 	return d
 
 
@@ -1298,10 +1295,7 @@ func _draw() -> void:
 			var r: Rect2 = keys[k]
 			var face: Color = pal["face"]
 			var txt: Color = pal["dim"]
-			if view == "ctrl" and (k == "LCtrl" or k == "RCtrl"):
-				face = cats["files"]
-				txt = _on(face, pal)
-			elif bound.has(k):
+			if bound.has(k):
 				face = cats[bound[k]]
 				txt = _on(face, pal)
 			else:
@@ -1347,8 +1341,6 @@ func _draw() -> void:
 	for cat in CAT_ORDER:
 		if view == "keys" or view == "mouse" or cat == "files":
 			items.append([CAT_NAMES[cat], cats[cat]])
-	if view == "ctrl":
-		items.append(["Hold Ctrl, then the key", cats["files"]])
 	var lfs := maxi(11, base_fs - 2)
 	var widths := []
 	var total := 0.0

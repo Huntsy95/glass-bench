@@ -565,21 +565,48 @@ func _rebuild_glass_fx() -> void:
 		var g := glass_info(str(a.glass_id))
 		if g.is_empty():
 			continue
-		var col := Color.from_string(str(g.get("color", "#888888")), Color.GRAY)
-		var op := str(g.get("opacity", "opaque"))
-		var fx := {"color": col, "alpha": 0.5 if op == "clear" else (0.58 if op == "semi" else 0.65),
-			"lines": [], "dots": PackedVector2Array()}
-		var tex := str(g.get("texture", "smooth"))
-		var typ := str(g.get("type", ""))
-		var poly: PackedVector2Array = pieces[i].poly
-		var grain := float(a.get("grain_deg", 0.0))
-		if tex == "seedy":
-			fx.dots = _glass_dots(poly, i)
-		elif tex in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip"]:
-			fx.lines = _glass_lines(poly, grain, 0.3, 0.05)
-		elif typ in ["streaky", "wispy"]:
-			fx.lines = _glass_lines(poly, grain, 0.45 if typ == "streaky" else 0.7, 0.0)
-		_glass_fx[i] = fx
+		_glass_fx[i] = _fx_for(i, g, float(a.get("grain_deg", 0.0)))
+
+
+## Fill, texture lines and dots for glass `g` on piece `i` with its grain at `grain` degrees.
+func _fx_for(i: int, g: Dictionary, grain: float) -> Dictionary:
+	var col := Color.from_string(str(g.get("color", "#888888")), Color.GRAY)
+	var op := str(g.get("opacity", "opaque"))
+	var fx := {"color": col, "alpha": 0.5 if op == "clear" else (0.58 if op == "semi" else 0.65),
+		"lines": [], "dots": PackedVector2Array()}
+	var tex := str(g.get("texture", "smooth"))
+	var typ := str(g.get("type", ""))
+	var poly: PackedVector2Array = pieces[i].poly
+	if tex == "seedy":
+		fx.dots = _glass_dots(poly, i)
+	elif tex in ["ripple", "flemish", "krinkle", "muffle", "granite", "glue chip", "mottle"]:
+		fx.lines = _glass_lines(poly, grain, 0.3, 0.05)
+	elif typ in ["streaky", "wispy"]:
+		fx.lines = _glass_lines(poly, grain, 0.45 if typ == "streaky" else 0.7, 0.0)
+	return fx
+
+
+## Glass tool: the piece under the cursor previews current_glass (before the click).
+func glass_preview_piece() -> int:
+	if tool != "glass" or current_glass == "" or not _mouse_in or glass_info(current_glass).is_empty():
+		return -1
+	return _hover_piece if _hover_piece >= 0 and _hover_piece < pieces.size() else -1
+
+
+const GRAIN_STEP := 15.0  ## Q / E or Ctrl+wheel turn of the glass grain (degrees)
+const GRAIN_FINE := 5.0   ## with Shift (Shift+wheel)
+
+
+## Turn the glass tool's grain. A hovered piece that already has this glass turns with it.
+func turn_grain(dir: int, fine := false) -> void:
+	current_grain = fposmod(current_grain + dir * (GRAIN_FINE if fine else GRAIN_STEP), 360.0)
+	var i := glass_preview_piece()
+	if i >= 0:
+		var a: Dictionary = GlassAssign.resolve(pieces, project.glass_assignments).get(i, {})
+		if str(a.get("glass_id", "")) == current_glass:
+			assign_glass(GlassAssign.interior_point(pieces[i].poly), current_glass, current_grain)
+	status_changed.emit("Grain %d°  (Q / E or Ctrl+wheel turn it, Shift = %d°)" % [roundi(current_grain), roundi(GRAIN_FINE)])
+	queue_redraw()
 
 
 func _glass_lines(poly: PackedVector2Array, grain_deg: float, spacing: float, wave: float) -> Array:
@@ -1852,12 +1879,11 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		match mb.button_index:
-			MOUSE_BUTTON_WHEEL_UP:
-				if mb.pressed:
-					_zoom_at(mb.position, 1.12)
-			MOUSE_BUTTON_WHEEL_DOWN:
-				if mb.pressed:
-					_zoom_at(mb.position, 1.0 / 1.12)
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+				if mb.pressed and tool == "glass" and (mb.shift_pressed or mb.ctrl_pressed):
+					turn_grain(1 if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1, mb.shift_pressed)  # turns the glass, not the view
+				elif mb.pressed:
+					_zoom_at(mb.position, 1.12 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.12)
 			MOUSE_BUTTON_MIDDLE:
 				_panning = mb.pressed
 				if mb.pressed and mb.double_click:
@@ -1925,7 +1951,7 @@ func hover_at(p_in: Vector2) -> void:
 			_select_drag(to_screen(p_in))
 		if tool in DRAW_TOOLS or tool in ["mirror", "rotate", "array", "scale", "dist"]:
 			_hover = _ortho_point(_hover)
-	_hover_piece = Pieces.piece_at(pieces, _hover_raw) if (tool == "select" or tool == "area") and _hover_shape < 0 else -1
+	_hover_piece = Pieces.piece_at(pieces, _hover_raw) if (tool == "glass" or ((tool == "select" or tool == "area") and _hover_shape < 0)) else -1
 	cursor_moved.emit(_hover, _last_point())
 	queue_redraw()
 
@@ -1988,6 +2014,7 @@ func _draw() -> void:
 			else:
 				var col: Color = PIECE_PALETTE[i % PIECE_PALETTE.size()]
 				_fill_tris(sp, _piece_tris[i], Color(col, piece_alpha))
+	_draw_glass_preview()
 
 	if _hover_shape >= 0 and _hover_shape < project.shapes.size() and (tool == "select" or selecting_objects or tool in PICK_HOVER_TOOLS):
 		_draw_shape(project.shapes[_hover_shape], C_HOVER, maxf(9.0 * line_width, _layer_px(project.shapes[_hover_shape]) + 6.0), true)
@@ -2034,6 +2061,7 @@ func _draw() -> void:
 		_draw_safety()
 	_draw_snap_marker()
 	_draw_hud()
+	_draw_glass_preview_top()
 	_draw_glass_swatch()
 
 
@@ -2057,6 +2085,50 @@ func _fill_tris(sp: PackedVector2Array, tris: PackedInt32Array, col: Color) -> v
 	while k + 2 < tris.size():
 		draw_polygon(PackedVector2Array([sp[tris[k]], sp[tris[k + 1]], sp[tris[k + 2]]]), cols)
 		k += 3
+
+
+## Hover preview of the glass tool: the piece shows current_glass at current_grain, a bit
+## brighter, with a white outline and a grain arrow, before you click.
+func _draw_glass_preview() -> void:
+	var i := glass_preview_piece()
+	if i < 0 or i >= _piece_tris.size() or _piece_tris[i].is_empty():
+		return
+	var poly: PackedVector2Array = pieces[i].poly
+	var sp := PackedVector2Array()
+	for q in poly:
+		sp.append(to_screen(q))
+	var fx := _fx_for(i, glass_info(current_glass), current_grain)
+	_fill_tris(sp, _piece_tris[i], Color(0.08, 0.09, 0.11, 0.55))  # hide what is there now
+	fx.alpha = minf(float(fx.alpha) + 0.25, 0.92)
+	fx.color = (fx.color as Color).lightened(0.12)
+	_draw_glass_piece(sp, fx, _piece_tris[i])
+
+
+## Outline and grain arrow of the hover preview, drawn over the pattern lines.
+func _draw_glass_preview_top() -> void:
+	var i := glass_preview_piece()
+	if i < 0:
+		return
+	var poly: PackedVector2Array = pieces[i].poly
+	var sp := PackedVector2Array()
+	for q in poly:
+		sp.append(to_screen(q))
+	var ring := sp.duplicate()
+	ring.append(sp[0])
+	draw_polyline(ring, C_INK, 6.0, true)
+	draw_polyline(ring, Color(1, 1, 1, 0.95), 3.0, true)
+	# grain arrow through the piece's inside point
+	var ci := GlassAssign.interior_point(poly)
+	var c := to_screen(ci)
+	var d := (to_screen(ci + Vector2.from_angle(deg_to_rad(current_grain))) - c).normalized()  # inch space, as the streaks
+	var half := 22.0
+	draw_line(c - d * half, c + d * half, C_INK, 5.0, true)
+	draw_line(c - d * half, c + d * half, Color.WHITE, 2.5, true)
+	for s in [-1.0, 1.0]:
+		var tip := c + d * half
+		var wing := tip - d.rotated(s * 0.5) * 9.0
+		draw_line(tip, wing, C_INK, 5.0, true)
+		draw_line(tip, wing, Color.WHITE, 2.5, true)
 
 
 func _draw_glass_piece(sp: PackedVector2Array, fx: Dictionary, tris: PackedInt32Array) -> void:

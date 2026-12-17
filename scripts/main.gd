@@ -205,6 +205,7 @@ var side_title: Label
 var design_nodes: Array[Control] = []
 var glass_card: Control
 var picker: GlassPicker
+var shop: ShopState  ## owned stock (user://shop.json): what the Glass list marks as owned
 var pattern_card: Control
 var pat := {}
 var photo_card: Control
@@ -1050,6 +1051,12 @@ func _step_bar() -> Control:
 		b.pressed.connect(show_step.bind(i))
 		step_buttons.append(b)
 		bar.add_child(b)
+	# Every step tab is as wide as the widest one, so the bar reads as one even row.
+	var w := 0.0
+	for sb in step_buttons:
+		w = maxf(w, sb.get_minimum_size().x)
+	for sb in step_buttons:
+		sb.custom_minimum_size.x = ceilf(w)
 	return bar
 
 
@@ -1151,6 +1158,9 @@ func _side_panel() -> Control:
 	picker = GlassPicker.new()
 	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	picker.setup(canvas, library)
+	shop = ShopState.load_saved()
+	picker.owned = func(id: String) -> bool: return shop.owns_glass(id)
+	picker.refresh_owned()
 	glass_card = PanelContainer.new()
 	glass_card.theme_type_variation = "Card"
 	glass_card.add_child(picker)
@@ -1864,6 +1874,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if overlay_active:  # the cut minigame reads Space / 1 / 2 / R / S / K / Enter / Esc itself
 		return
 	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	if step == 1 and canvas.tool == "glass" and k.keycode in [KEY_Q, KEY_E] and not (k.ctrl_pressed or k.alt_pressed or k.meta_pressed):
+		canvas.turn_grain(-1 if k.keycode == KEY_Q else 1, k.shift_pressed)  # Glass step: Q / E turn the grain
+		get_viewport().set_input_as_handled()
 		return
 	if step != 0:
 		_global_key(k)  # drawing/editing keys would act on the hidden design
