@@ -104,10 +104,7 @@ func _run(m: Node) -> void:
 		m.cut_game.finished.emit(_fake())
 		m.cut_close()
 		await process_frame
-	check(m.cut_done_box.get_child_count() == 0, "scored is not done: the pieces still have to come out")
-	_break_all_out(lv)
-	await process_frame
-	check(lv.finished.size() == q.size(), "break lines along each piece free all of them (%d)" % lv.finished.size())
+	check(lv.finished.size() == q.size(), "each clean shape cut pops its piece out (%d)" % lv.finished.size())
 	check(m.cut_done_box.get_child_count() > 0, "Job complete card appears")
 	check(not m.cut_summary.is_empty() and m.cut_summary.eval.earned.size() > 0, "card carries earned ribbons")
 	var fin: Button = null

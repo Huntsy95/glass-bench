@@ -188,11 +188,20 @@ func _run(m: Node) -> void:
 	check(m.step == 3 and m.cut_card.is_visible_in_tree(), "cut step opens the Layout & cut bench")
 	var row0: Control = m.cut_list.get_child(0)
 	var sp: Button = row0.get_node_or_null("StartPrompt")
-	check(row0.has_meta("start_prompt") and sp != null and sp.is_visible_in_tree() and sp.text == "Click to start", "first row prompts Click to start")
+	check(row0.has_meta("start_prompt") and sp != null and sp.is_visible_in_tree() and sp.text == "Start rough cut", "first row prompts Start rough cut (%s)" % (sp.text if sp else "none"))
 	check(not (m.cut_list.get_child(1) as Control).has_meta("start_prompt"), "only the first row prompts")
 	var first_num := int(m.cut_queue()[0].number)
-	check(m.cut_hint.text.contains("Cut piece #%d" % first_num), "cut hint names the first piece (%s)" % m.cut_hint.text)
+	check(m.cut_hint.text.contains("piece #%d" % first_num), "cut hint names the first piece (%s)" % m.cut_hint.text)
 	check(tut.resolve("cut_start") == row0, "tour points at the prompted row")
+	sp.pressed.emit()
+	await _frames()
+	check(m.cut_game == null and m.layout_view.tool_mode == "break", "the prompt starts the rough cut")
+	_rough_cut(m.layout_view, int(m.cut_queue()[0].index))
+	m.cut_refresh()
+	await _frames()
+	row0 = m.cut_list.get_child(0)
+	sp = row0.get_node_or_null("StartPrompt")
+	check(sp != null and sp.text == "Click to start", "a free blank: Click to start")
 	sp.pressed.emit()
 	await create_timer(0.6).timeout  # the bench zooms in first
 	check(m.cut_game != null and tut.paused and not tut.card.visible, "tour steps aside for the minigame")
@@ -200,8 +209,9 @@ func _run(m: Node) -> void:
 	m.cut_close()
 	await _frames(3)
 	check(not tut.paused and tut.card.visible, "tour returns after the minigame")
+	await create_timer(0.5).timeout  # the piece pops out once the bench has zoomed back out
 	var row0b: Control = m.cut_list.get_child(0)
-	check(not row0b.has_meta("start_prompt") and (m.cut_list.get_child(1) as Control).has_meta("start_prompt"), "prompt moves to the next piece")
+	check(row0b.has_meta("start_prompt") and int(row0b.get_meta("piece")) != int(m.cut_queue()[0].index) and m.cut_list.get_node_or_null("FinishedHead") != null, "the cut piece moved to Finished and the prompt moved to the next piece")
 
 	# Esc never ends the tour; Skip tutorial asks first, then skips.
 	var esc := _key(KEY_ESCAPE)
@@ -342,3 +352,20 @@ func _index_of(tut: Tutorial, id: String) -> int:
 		if String(tut.steps[i].id) == id:
 			return i
 	return -1
+
+
+## Straight rough cuts hugging piece `idx`'s box, tight where a neighbour sits close.
+func _rough_cut(lv: LayoutView, idx: int) -> void:
+	lv.gid = lv._glass_of[idx]
+	var b := SheetLayout.bounds_of(lv._placement(idx).poly_world)
+	var c0 := b.get_center()
+	var sz: Vector2 = lv._sheet_of(idx).size
+	for sd in [1.0, -1.0]:
+		for off in [0.3, 0.1, 0.02, 0.0]:
+			var x: float = (b.end.x if sd > 0 else b.position.x) + off * sd
+			if x > 0.1 and x < sz.x - 0.1 and lv.apply_break(Vector2(x, c0.y), Vector2(x, c0.y + 1)) == "ok":
+				break
+		for off in [0.3, 0.1, 0.02, 0.0]:
+			var y: float = (b.end.y if sd > 0 else b.position.y) + off * sd
+			if y > 0.1 and y < sz.y - 0.1 and lv.apply_break(Vector2(c0.x, y), Vector2(c0.x + 1, y)) == "ok":
+				break

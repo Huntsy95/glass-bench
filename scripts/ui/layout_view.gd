@@ -62,7 +62,8 @@ var tool_mode := "place"  ## "place" (drag pieces) or "break" (drag break lines)
 var finished: Array = []  ## piece indices cut out and freed, in the order they came out
 var waste_area := 0.0  ## sq in thrown away while breaking pieces out
 var done_sheets := {}  ## glass_id -> completed sheets (kept for stats and the cut list)
-const KEEP_CHUNK := 1.0  ## sq in: a chunk that snapped off a freed piece and is at least this big stays glass
+const BLANK_MARGIN := 1.0  ## default inches a rough-cut blank may reach past its piece (cut.blank_margin)
+var _ready_seen := {}  ## piece index -> true once its blank was announced ready
 var _stock_provided := false  ## true once set_stock() was called; the offcut controls stay hidden until then
 # Auto-place options. Changing one while auto-place is on re-packs live (debounced).
 const GAP_MAX := 0.5  ## spacing slider top, inches
@@ -95,6 +96,24 @@ class Board extends Control:
 
 	func pop_out(poly: PackedVector2Array) -> void:
 		anims.append({"kind": "pop", "poly": poly, "t0": Time.get_ticks_msec(), "size": sheet_rect().size, "rect": sheet_rect(), "sc": scale_px()})
+		set_process(true)
+
+	## The rest of a blank falls away round a piece that snapped out (piece empty: the whole blank).
+	func crumble(blank: PackedVector2Array, piece: PackedVector2Array) -> void:
+		if blank.size() < 3:
+			return
+		var bits: Array = [blank] if piece.size() < 3 else Geometry2D.clip_polygons(blank, Geometry2D.offset_polygon(piece, 0.01, Geometry2D.JOIN_MITER)[0])
+		bits = bits.filter(func(q): return Geometry2D.is_polygon_clockwise(q) == Geometry2D.is_polygon_clockwise(blank))
+		if bits.is_empty():
+			return
+		anims.append({"kind": "crumble", "frags": bits, "t0": Time.get_ticks_msec(), "rect": sheet_rect(), "sc": scale_px(), "c": SheetLayout.bounds_of(blank).get_center()})
+		set_process(true)
+
+	## A rough cut just snapped: flash the line it ran along.
+	func snap_line(chord: Array) -> void:
+		if chord.is_empty():
+			return
+		anims.append({"kind": "snap", "lines": chord, "t0": Time.get_ticks_msec(), "rect": sheet_rect(), "sc": scale_px()})
 		set_process(true)
 
 	func slide_away(frags: Array) -> void:
@@ -234,6 +253,16 @@ class Board extends Control:
 			_bad[pr[1]] = true
 		for i in v.out_of_bounds:
 			_bad[i] = true
+		if view.bench_mode and sh.has("frags"):  # rough cut sheet: a piece must sit on one fragment
+			for pl in tmp.placements:
+				if String(pl.get("cut", "")) == "free":
+					continue
+				var inner := Geometry2D.offset_polygon(pl.poly_world, -BreakOut.PIECE_TOL)
+				if inner.is_empty():
+					continue
+				var k := BreakOut.fragment_at(sh.frags, GlassAssign.interior_point(pl.poly_world))
+				if k < 0 or not Geometry2D.clip_polygons(inner[0], sh.frags[k]).is_empty():
+					_bad[pl.index] = true
 		queue_redraw()
 
 	func drag_placement() -> Dictionary:
@@ -325,6 +354,18 @@ class Board extends Control:
 				queue_redraw()
 
 	func _break_input(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT and ev.pressed and ev.double_click:
+			var k := _hit_sheet(ev.position)
+			if k >= 0 and view.blank_state(int(sheet().placements[k].index)) == "ready":
+				brk = {}
+				view.cut_requested.emit(int(sheet().placements[k].index))
+				return
+		if ev is InputEventMouseMotion:
+			var k2 := _hit_sheet(ev.position)
+			var h := int(sheet().placements[k2].index) if k2 >= 0 else -1
+			if h != hover:
+				hover = h
+				queue_redraw()
 		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
 			if ev.pressed:
 				grab_focus()
@@ -334,7 +375,7 @@ class Board extends Control:
 				brk = {}
 				if res == "piece":
 					Sfx.play("error")
-					view.flash("That break would run through a piece. Break around it.")
+					view.flash("That line would run through a piece. Glass breaks edge to edge, so line it up beside the piece.")
 				elif res == "miss":
 					view.flash("Start the break on the glass and drag across it.")
 				else:
@@ -561,12 +602,21 @@ class Board extends Control:
 					var ppx := _poly_px(pl.poly_world)
 					_draw_piece(ppx, pl.index, _bad.has(pl.index), false)
 					_draw_grain(pl, ppx, false)
-					if cs == "scored":  # score line: bright dashes along the pattern line
-						var ring := ppx.duplicate()
-						ring.append(ppx[0])
-						draw_polyline(ring, ink, 5.0, true)
-						for e in ring.size() - 1:
-							draw_dashed_line(ring[e], ring[e + 1], Color("f4f1e6"), 2.0, 6.0)
+					if view.bench_mode and drag.is_empty():
+						var bs: String = view.blank_state(int(pl.index))
+						if bs == "ready":  # free in its blank: accent ring, double-click to shape cut
+							var ring := ppx.duplicate()
+							ring.append(ppx[0])
+							draw_polyline(ring, view.accent(), 3.0, true)
+						elif bs == "big" or bs == "shared":  # the box the blank has to fit in
+							var bx: Rect2 = view.blank_box(int(pl.index)).intersection(Rect2(Vector2.ZERO, sh.size))
+							var p0 := to_px(bx.position)
+							var p1 := to_px(bx.end)
+							var hot := hover == int(pl.index)
+							var cs4 := [p0, Vector2(p1.x, p0.y), p1, Vector2(p0.x, p1.y), p0]
+							for e in 4:  # pale under dark so it reads on any glass
+								draw_line(cs4[e], cs4[e + 1], Color(1, 1, 1, 0.35 if hot else 0.2), 3.5)
+								draw_dashed_line(cs4[e], cs4[e + 1], Color(ink, 0.95 if hot else 0.6), 2.0 if hot else 1.5, 6.0)
 			if not brk.is_empty() and sh != null:
 				var fr: Array = view.frags(sh)
 				var fk := BreakOut.fragment_at(fr, brk.a)
@@ -636,6 +686,26 @@ class Board extends Control:
 				var ring := pts.duplicate()
 				ring.append(pts[0])
 				draw_polyline(ring, Color(ink, 1.0 - slide), 3.0, true)
+			elif a.kind == "crumble":
+				# waste chips drop and spin a little, then fade
+				var ci := 0
+				for f in a.frags:
+					var fc := SheetLayout.bounds_of(f).get_center()
+					var away: Vector2 = (fc - a.c).normalized() if fc != a.c else Vector2(0.3, 0)
+					var drift := away * 0.6 * t + Vector2(0, 2.4 * t * t)
+					var rot := (0.6 if ci % 2 == 0 else -0.6) * t
+					var fp := PackedVector2Array()
+					for q in f:
+						fp.append(rr.position + (fc + (q - fc).rotated(rot) + drift) * sc)
+					draw_colored_polygon(fp, Color(view.glass_color(view.gid).darkened(0.15), 0.9 * (1.0 - t)))
+					var fr2 := fp.duplicate()
+					fr2.append(fp[0])
+					draw_polyline(fr2, Color(ink, 1.0 - t), 1.5, true)
+					ci += 1
+			elif a.kind == "snap":
+				for c in a.lines:
+					if (c as PackedVector2Array).size() >= 2:
+						draw_line(rr.position + c[0] * sc, rr.position + c[c.size() - 1] * sc, Color(1, 1, 1, 1.0 - t), 2.0 + 4.0 * (1.0 - t), true)
 			else:
 				var off2 := Vector2(-t * t * (rr.end.x + 40.0), 0.0)
 				for f in a.frags:
@@ -682,6 +752,7 @@ func reset_state() -> void:
 	_glass_of.clear()
 	gid = ""
 	sheet_i = 0
+	_ready_seen.clear()
 	if _off_btn != null:
 		_off_btn.visible = false
 	if _cut_btn != null:
@@ -756,6 +827,13 @@ func ink() -> Color:
 	return canvas.C_INK if canvas != null and "C_INK" in canvas else Color("0e1117")
 
 
+var accent_color := Color("f2b84b")  ## set by main from the theme
+
+
+func accent() -> Color:
+	return accent_color
+
+
 func dim_color() -> Color:
 	return get_theme_color("font_color", "DimLabel") if has_theme_color("font_color", "DimLabel") else Color(0.7, 0.7, 0.7)
 
@@ -823,7 +901,7 @@ func cutting_started() -> bool:
 					return true
 	return false
 
-## "" placed, "scored" cut along the pattern but still locked in the glass, "free" out.
+## "" placed (not cut yet) or "free" (cut and out of the glass).
 func cut_state(index: int) -> String:
 	for g in _state:
 		for sh in _state[g].sheets:
@@ -851,33 +929,147 @@ func _sheet_of(index: int) -> Dictionary:
 	return {}
 
 
-## The sheet as fragments: its outline at first, then whatever the break lines left.
+## The sheet as fragments: its outline at first, then whatever the rough cuts left. An old offcut
+## with a hole in it is opened up first: a straight break runs through each hole to the edge (real
+## glass can't hold a closed hole), so every fragment is one simple outline.
 func frags(sh: Dictionary) -> Array:
 	if not sh.has("frags"):
-		sh["frags"] = [sh.outline if sh.has("outline") else GlassStock.rect_poly(sh.size)]
+		var fr: Array = [sh.outline if sh.has("outline") else GlassStock.rect_poly(sh.size)]
 		sh["breaks"] = []
+		for h in sh.get("holes", []):
+			var hp: PackedVector2Array = h
+			if hp.size() < 3:
+				continue
+			var c := SheetLayout.bounds_of(hp).get_center()
+			var k := BreakOut.fragment_at(fr, c)
+			if k < 0:
+				k = BreakOut.fragment_at(fr, hp[0])
+			if k < 0:
+				continue
+			var parts := BreakOut.split(fr[k], c, c + Vector2(0, 1))
+			fr.remove_at(k)
+			for q in parts:
+				for r in Geometry2D.clip_polygons(q, hp):
+					if not Geometry2D.is_polygon_clockwise(r) == Geometry2D.is_polygon_clockwise(q):
+						continue
+					if absf(BreakOut.area(r)) > 0.05:
+						fr.append(r)
+			(sh.breaks as Array).append([c, c + Vector2(0, 1)])
+		sh["frags"] = fr
 	return sh.frags
 
 
-## The cut minigame finished cleanly on piece `index`: it is scored, waiting to be broken out.
-func set_scored(index: int) -> void:
+## How far a blank may reach past the piece's bounding box on any side before the shape cut is
+## allowed (inches). Real rough cuts leave about an inch.
+func blank_margin() -> float:
+	return Tuning.get_f("cut.blank_margin", BLANK_MARGIN)
+
+
+## The fragment of glass piece `index` sits in (empty when it is not wholly inside one).
+func blank_of(index: int) -> PackedVector2Array:
+	var sh := _sheet_of(index)
+	var pl := _placement(index)
+	if sh.is_empty() or pl.is_empty():
+		return PackedVector2Array()
+	var fr := frags(sh)
+	var k := BreakOut.fragment_at(fr, GlassAssign.interior_point(pl.poly_world))
+	if k < 0:
+		return PackedVector2Array()
+	var inner := Geometry2D.offset_polygon(pl.poly_world, -BreakOut.PIECE_TOL)
+	if not inner.is_empty() and not Geometry2D.clip_polygons(inner[0], fr[k]).is_empty():
+		return PackedVector2Array()  # it hangs over a break or off the glass
+	return fr[k]
+
+
+## The most glass the shape cut may start from: the piece's box grown by blank_margin().
+func blank_box(index: int) -> Rect2:
+	var pl := _placement(index)
+	return SheetLayout.bounds_of(pl.poly_world).grow(blank_margin()) if not pl.is_empty() else Rect2()
+
+
+## Can piece `index` be shape cut yet? "ready", "big" (rough cut more glass away first),
+## "shared" (another piece is in the same fragment), "off" (it crosses a break or the edge),
+## "done" (already cut) or "" (not placed).
+func blank_state(index: int) -> String:
 	var pl := _placement(index)
 	if pl.is_empty():
+		return ""
+	if String(pl.get("cut", "")) != "":
+		return "done"
+	var b := blank_of(index)
+	if b.is_empty():
+		return "off"
+	var sh := _sheet_of(index)
+	for o in sh.placements:
+		if o != pl and String(o.get("cut", "")) != "free" and Geometry2D.is_point_in_polygon(GlassAssign.interior_point(o.poly_world), b):
+			return "shared"
+	if not blank_box(index).grow(0.01).encloses(SheetLayout.bounds_of(b)):
+		return "big"
+	return "ready"
+
+
+## Plain words for a blank_state that is not ready.
+func blank_hint(index: int) -> String:
+	var n := int(numbers[index]) if index < numbers.size() else index + 1
+	match blank_state(index):
+		"big":
+			return "Rough cut first: break straight lines across the glass until piece #%d sits in a blank no more than %s in past it on every side." % [n, _num(blank_margin())]
+		"shared":
+			return "Rough cut first: piece #%d shares its glass with another piece. Break a line between them." % n
+		"off":
+			return "Piece #%d hangs over a break or the edge. Move it onto one piece of glass." % n
+	return ""
+
+
+static func _num(v: float) -> String:
+	return str(int(v)) if is_equal_approx(v, roundf(v)) else "%.2f" % v
+
+
+## The shape cut on piece `index` is over. Clean: the piece snaps out of its blank and slides to
+## Finished. Cracked: the blank is ruined and the piece goes back to the tray to be laid out again.
+## Either way the blank leaves the stock; whatever is left of it is waste.
+func break_out(index: int, cracked := false) -> void:
+	var pl := _placement(index)
+	var sh := _sheet_of(index)
+	if pl.is_empty() or String(pl.get("cut", "")) == "free":
 		return
-	pl["cut"] = "scored"
-	_check_free(_sheet_of(index))
-	if tool_mode == "place" and _has_scored():
-		set_tool_mode("break")
-	_board.queue_redraw()
+	var own := blank_state(index) == "ready"
+	var fr := frags(sh)
+	var k := BreakOut.fragment_at(fr, GlassAssign.interior_point(pl.poly_world))
+	var blank: PackedVector2Array = fr[k] if k >= 0 else PackedVector2Array()
+	if k >= 0 and own:
+		fr.remove_at(k)
+	elif k >= 0:
+		# no blank of its own (cut started some other way): take just the piece out of the glass
+		var rest := Geometry2D.clip_polygons(fr[k], pl.poly_world)
+		fr.remove_at(k)
+		for q in rest:
+			if Geometry2D.is_polygon_clockwise(q) == Geometry2D.is_polygon_clockwise(blank) and absf(BreakOut.area(q)) > 0.05:
+				fr.append(q)
+		blank = pl.poly_world if not cracked else PackedVector2Array()
+	var piece_area := absf(BreakOut.area(pl.poly_world))
+	waste_area += maxf(0.0, absf(BreakOut.area(blank)) - (0.0 if cracked else piece_area))
+	if cracked:
+		_board.crumble(blank, PackedVector2Array())
+		sh.placements = sh.placements.filter(func(p): return p != pl)
+		Sfx.play("crunch")
+		flash("The blank cracked. Piece #%d went back to the tray: place it on fresh glass and cut it again." % (int(numbers[index]) if index < numbers.size() else index + 1))
+	else:
+		pl["cut"] = "free"
+		if not finished.has(index):
+			finished.append(index)
+		_board.crumble(blank, pl.poly_world)
+		_board.pop_out(pl.poly_world)
+		Sfx.play("snap")
+		piece_finished.emit(index)
+	_sync_bench_ui()
+	_board.refresh_bad()
 	layout_changed.emit()
 
 
-func _has_scored() -> bool:
-	for sh in sheets():
-		for pl in sh.placements:
-			if String(pl.get("cut", "")) == "scored":
-				return true
-	return false
+## Old name: a clean cut. Kept for callers that only know "scored".
+func set_scored(index: int) -> void:
+	break_out(index)
 
 
 func set_tool_mode(m: String) -> void:
@@ -888,7 +1080,7 @@ func set_tool_mode(m: String) -> void:
 	_board.queue_redraw()
 
 
-## Break the glass on the current sheet along the line through a and b (inches). The break runs
+## Rough cut the glass on the current sheet along the line through a and b (inches). The break runs
 ## across the whole fragment you started in. Returns "ok", "miss" (not on the glass) or "piece"
 ## (it would run through a piece that is still wanted).
 func apply_break(a: Vector2, b: Vector2) -> String:
@@ -905,61 +1097,26 @@ func apply_break(a: Vector2, b: Vector2) -> String:
 	for pl in sh.placements:
 		if String(pl.get("cut", "")) != "free" and BreakOut.hits_piece(fr[k], a, b, pl.poly_world):
 			return "piece"
+	var chord := BreakOut.chords(fr[k], a, b)
 	var parts := BreakOut.split(fr[k], a, b)
 	if parts.size() < 2:
 		return "miss"
 	fr.remove_at(k)
 	fr.append_array(parts)
 	(sh.breaks as Array).append([a, b])
-	_check_free(sh)
-	_board.queue_redraw()
+	_board.snap_line(chord)
+	var ready: Array = []
+	for pl in sh.placements:
+		if blank_state(int(pl.index)) == "ready" and not _ready_seen.has(int(pl.index)):
+			_ready_seen[int(pl.index)] = true
+			ready.append(int(numbers[int(pl.index)]) if int(pl.index) < numbers.size() else int(pl.index) + 1)
+	if not ready.is_empty():
+		flash("Blank ready for #%s. Double-click it to shape cut." % ", #".join(ready.map(func(x): return str(x))))
+		Sfx.play("success")
+	_sync_bench_ui()
+	_board.refresh_bad()
 	layout_changed.emit()
 	return "ok"
-
-
-## Scored pieces whose fragment is now no more than the piece: pop them out.
-func _check_free(sh: Dictionary) -> void:
-	if sh.is_empty():
-		return
-	var fr := frags(sh)
-	for pl in sh.placements:
-		if String(pl.get("cut", "")) != "scored":
-			continue
-		var k := BreakOut.fragment_at(fr, GlassAssign.interior_point(pl.poly_world))
-		if k < 0 or not BreakOut.is_free(fr[k], pl.poly_world):
-			continue
-		var shared := false  # another wanted piece in the same glass: break between them first
-		for o in sh.placements:
-			if o != pl and String(o.get("cut", "")) != "free" and Geometry2D.is_point_in_polygon(GlassAssign.interior_point(o.poly_world), fr[k]):
-				shared = true
-		if shared:
-			continue
-		# the piece comes out; chunks that snapped off cleanly stay as glass, crumbs are waste
-		var before := absf(BreakOut.area(fr[k])) - absf(BreakOut.area(pl.poly_world))
-		var hole := Geometry2D.offset_polygon(pl.poly_world, 0.02, Geometry2D.JOIN_MITER)
-		var keep: Array = []
-		var kept_area := 0.0
-		if not hole.is_empty():
-			var parts := Geometry2D.clip_polygons(fr[k], hole[0])
-			var big := 0
-			for i in parts.size():
-				if absf(BreakOut.area(parts[i])) > absf(BreakOut.area(parts[big])):
-					big = i
-			for q in parts:
-				if signf(BreakOut.area(q)) == signf(BreakOut.area(parts[big])) and absf(BreakOut.area(q)) >= KEEP_CHUNK:
-					keep.append(q)
-					kept_area += absf(BreakOut.area(q))
-		waste_area += maxf(0.0, before - kept_area)
-		fr.remove_at(k)
-		fr.append_array(keep)
-		pl["cut"] = "free"
-		if not finished.has(int(pl.index)):
-			finished.append(int(pl.index))
-		_board.pop_out(pl.poly_world)
-		piece_finished.emit(int(pl.index))
-	if tool_mode == "break" and not _has_scored():
-		set_tool_mode("place")
-	_sync_bench_ui()
 
 
 ## Done with this sheet: what is left becomes stock (offcut tier applies) and the sheet leaves
@@ -1006,17 +1163,15 @@ func _sync_bench_ui() -> void:
 	var s := sheets()
 	var sh: Dictionary = s[sheet_i] if sheet_i < s.size() else {}
 	var any_free := false
-	var scored := false
 	for pl in sh.get("placements", []):
 		any_free = any_free or String(pl.get("cut", "")) == "free"
-		scored = scored or String(pl.get("cut", "")) == "scored"
-	_complete_btn.disabled = not any_free or scored
+	_complete_btn.disabled = not any_free and (sh.get("breaks", []) as Array).is_empty()
 	if _cut_btn != null and bench_mode:
 		_cut_btn.visible = false
 	if _hint != null and bench_mode:
-		_hint.text = ("Break out: drag a straight line across the glass. It breaks edge to edge through the piece of glass you start in. Free the scored piece and it pops out."
+		_hint.text = ("Rough cut: drag a straight line across the glass. It breaks edge to edge through the piece of glass you start in. Free a blank around a piece (dashed box), then double-click it to shape cut.  |  B or right-click: back to placing"
 			if tool_mode == "break" else
-			"Drag pieces onto the sheet  |  double-click a placed piece to cut it  |  Q/E or wheel rotate (Shift = 1°)  |  right-click returns a piece to the tray  |  B: break-out lines")
+			"Drag pieces onto the sheet  |  B: rough cut a blank around a piece  |  double-click a piece in its blank to shape cut  |  Q/E or wheel rotate (Shift = 1°)  |  right-click returns a piece to the tray")
 
 
 func stats() -> Dictionary:
@@ -1330,7 +1485,7 @@ func _build_ui() -> void:
 	_cut_btn.pressed.connect(cut_pieces)
 	_cut_btn.visible = _stock_provided
 	head.add_child(_cut_btn)
-	_break_btn = _btn("Break out", "Drag straight break lines across the glass to free a scored piece (B)")
+	_break_btn = _btn("Rough cut", "Score and snap straight lines across the glass to free a blank around a piece (B)")
 	_break_btn.name = "BreakOut"
 	_break_btn.toggle_mode = true
 	_break_btn.toggled.connect(func(on: bool) -> void: set_tool_mode("break" if on else "place"))
@@ -1479,6 +1634,7 @@ func _swatch(c: Color) -> ImageTexture:
 
 func _rebuild_tabs() -> void:
 	for c in _tab_box.get_children():
+		_tab_box.remove_child(c)  # gone this frame: no doubled tabs while the old ones wait to free
 		c.queue_free()
 	_tabs.clear()
 	var st := stats()

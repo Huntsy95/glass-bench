@@ -2956,6 +2956,7 @@ func _ensure_layout_view() -> void:
 	if layout_view != null:
 		return
 	layout_view = LayoutView.new()
+	layout_view.accent_color = ACCENT
 	layout_view.name = "LayoutView"
 	# Plain clipping holder: the view's minimum width (glass tabs) must not widen the canvas frame
 	# and push the side panel off screen.
@@ -3036,7 +3037,7 @@ func _layout_info_refresh() -> void:
 			n_pl += (sh.placements as Array).size()
 	var t := ("Designer: an automatic layout to plan what to buy. Sheets %d, pieces placed %d."
 		% [n_sheets, n_pl]) if mode == "designer" else ("Artisan: drag pieces from the tray onto the sheets (Q/E rotates). "
-		+ "Sheets %d, pieces placed %d. Then cut each piece and break it out here." % [n_sheets, n_pl])
+		+ "Sheets %d, pieces placed %d. Then rough cut a blank around each piece and shape cut it here." % [n_sheets, n_pl])
 	var st: Dictionary = layout_view.stats()
 	var cost := 0.0
 	var used := 0.0
@@ -3117,6 +3118,16 @@ func cut_queue() -> Array:
 	return out
 
 
+func _open_hint(number: int) -> String:
+	var idx := -1
+	for i in layout_view.numbers.size():
+		if int(layout_view.numbers[i]) == number:
+			idx = i
+	if idx >= 0 and layout_view.blank_state(idx) == "ready":
+		return "Piece #%d is free in its blank: double-click it or press its button to shape cut." % number
+	return "Rough cut piece #%d out of the stock: press B and drag straight lines across the glass until it sits in its own blank (dashed box). Then shape cut it." % number
+
+
 func cut_refresh() -> void:
 	if cut_list == null:
 		return
@@ -3143,6 +3154,18 @@ func cut_refresh() -> void:
 		if prompt:
 			first_open = int(it.number)
 		cut_list.add_child(_cut_row(it, res, prompt, state))
+	var placed := {}
+	for it in q:
+		placed[int(it.index)] = true
+	for idx in cut_results:
+		if bool(cut_results[idx].get("cracked", false)) and not placed.has(int(idx)) and not fin.has(int(idx)):
+			var cl := Label.new()
+			cl.name = "Cracked%d" % int(idx)
+			cl.theme_type_variation = "DimLabel"
+			cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			var num := int(layout_view.numbers[int(idx)]) if int(idx) < layout_view.numbers.size() else int(idx) + 1
+			cl.text = "✗ #%d cracked: it's back in the tray. Place it on fresh glass and cut it again." % num
+			cut_list.add_child(cl)
 	if not finished_rows.is_empty():
 		var fh := Label.new()
 		fh.name = "FinishedHead"
@@ -3153,9 +3176,8 @@ func cut_refresh() -> void:
 		for it in finished_rows:
 			cut_list.add_child(_cut_row(it, cut_results.get(it.index, {}), false, "free"))
 	if cut_hint:
-		cut_hint.text = ("Place pieces on a sheet, then double-click one (or press its button) to cut it." if q.is_empty() else
-			"Cut piece #%d: double-click it on the sheet or press its button. Then break it out with straight lines (B)." % first_open if first_open >= 0 else
-			"Break the scored pieces out (B), then Complete sheet." if layout_view._has_scored() else
+		cut_hint.text = ("Place pieces on a sheet. Then rough cut a blank around one (B) and double-click it to shape cut." if q.is_empty() else
+			_open_hint(first_open) if first_open >= 0 else
 			"Every piece is out. Complete sheet to put the leftover glass back in your library." if total > 0 and fin.size() >= total and layout_view.cutting_started() else
 			"Every piece is out. On to Grind." if total > 0 and fin.size() >= total else
 			"Every placed piece is cut. Place more from the tray, or Complete sheet.")
@@ -3197,11 +3219,13 @@ func _cut_row(it: Dictionary, res: Dictionary, prompt := false, state := "") -> 
 	tag.custom_minimum_size.x = 34
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(tag)
-	if state == "scored":
-		tag.text = "B"
-		tag.tooltip_text = "Scored: break it out of the glass (B, then drag straight lines)"
+	var bs := layout_view.blank_state(int(it.index)) if state == "" else ""
+	if state == "" and bs != "ready":
+		tag.text = "R"
+		tag.tooltip_text = "Rough cut a blank around it first (B, then drag straight lines)"
 		tag.add_theme_color_override("font_color", ACCENT)
-		b.text = "#%d  break it out" % it.number
+		b.text = "#%d  rough cut first" % it.number
+		b.tooltip_text = layout_view.blank_hint(int(it.index))
 	elif res.is_empty():
 		tag.text = "-"
 		tag.theme_type_variation = "DimLabel"
@@ -3225,7 +3249,7 @@ func _cut_row(it: Dictionary, res: Dictionary, prompt := false, state := "") -> 
 	if prompt:
 		var st := Button.new()
 		st.name = "StartPrompt"
-		st.text = "Click to start"
+		st.text = "Click to start" if bs == "ready" else "Start rough cut"
 		st.theme_type_variation = "SmallButton"
 		st.focus_mode = Control.FOCUS_NONE
 		st.tooltip_text = "Start cutting piece %d" % it.number
@@ -3251,6 +3275,13 @@ func bench_cut(index: int) -> void:
 		return
 	var pl: Dictionary = layout_view._placement(index)
 	if pl.is_empty() or String(pl.get("cut", "")) != "":
+		return
+	if layout_view.bench_mode and layout_view.blank_state(index) != "ready":
+		layout_view.flash(layout_view.blank_hint(index))
+		ribbon_note(layout_view.blank_hint(index))
+		Sfx.play("error")
+		if layout_view.blank_state(index) != "off":
+			layout_view.set_tool_mode("break")
 		return
 	var tw: Tween = layout_view._board.zoom_to(SheetLayout.bounds_of(pl.poly_world), true)
 	await tw.finished
@@ -3316,6 +3347,7 @@ func cut_piece_start(index: int) -> CutMinigame:
 		"piece_label": str(it.number),
 		"sheet_rect": it.sheet_rect,
 		"factory": String(it.get("stock_id", "")) == "",  # an offcut's rect sides are not all factory edges
+		"blank_rect": SheetLayout.bounds_of(layout_view.blank_of(index)) if layout_view.bench_mode and layout_view.blank_of(index).size() >= 3 else null,
 	})
 	g.finished.connect(_on_cut_result)
 	g.blowout.connect(_on_cut_result)
@@ -3385,6 +3417,9 @@ func _store_cut_instance(index: int, r: Dictionary) -> void:
 				"stock_id": String(_cut_ctx.sheet_id) if parts.size() != 2 else "", "crack": c})
 
 
+var _pending_out := {}  ## {index, cracked}: the cut that just ended, applied when the minigame closes
+
+
 func _on_cut_result(r: Dictionary) -> void:
 	if cut_piece < 0:
 		return
@@ -3396,8 +3431,8 @@ func _on_cut_result(r: Dictionary) -> void:
 		"cracked": bool(r.get("cracked", false)), "time": float(r.get("time", 0.0)),
 		"relief_missed": 1 if bool(r.get("relief_needed", false)) and not bool(r.get("relief_ok", true)) else 0,
 		"recuts": recuts, "repaired": bool(r.get("repaired", false)), "repair_quality": String(r.get("repair_quality", ""))}
-	if layout_view != null and (not bool(r.get("cracked", false)) or bool(r.get("repaired", false))):
-		layout_view.set_scored(cut_piece)  # now break it out of the glass
+	if layout_view != null:  # the blank comes apart once the minigame closes and the view zooms out
+		_pending_out = {"index": cut_piece, "cracked": bool(r.get("cracked", false)) and not bool(r.get("repaired", false))}
 	cut_refresh()
 
 
@@ -3446,8 +3481,24 @@ func cut_close() -> void:
 	overlay_active = false
 	if layout_view != null:
 		layout_view.set_process_unhandled_key_input(true)
+	var out := _pending_out
+	_pending_out = {}
 	if layout_view != null and layout_view._board.focus_t > 0.0:
-		layout_view._board.zoom_to(Rect2(), false)
+		var tw: Tween = layout_view._board.zoom_to(Rect2(), false)
+		if not out.is_empty():
+			tw.finished.connect(_finish_out.bind(out))
+			out = {}
+	if not out.is_empty():
+		_finish_out(out)
+	if step == STEP_LAYOUT:
+		cut_refresh()
+
+
+## After a shape cut: the piece pops out of its blank (or the cracked blank crumbles).
+func _finish_out(out: Dictionary) -> void:
+	if layout_view == null:
+		return
+	layout_view.break_out(int(out.index), bool(out.cracked))
 	if step == STEP_LAYOUT:
 		cut_refresh()
 

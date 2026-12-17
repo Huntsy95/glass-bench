@@ -349,6 +349,8 @@ func start(piece_poly: PackedVector2Array, glass_info: Dictionary = {}, difficul
 			sheet = clip
 		if bool(glass.get("factory", true)):
 			factory_rect = glass["sheet_rect"]
+	if glass.get("blank_rect") is Rect2 and (glass["blank_rect"] as Rect2).has_area():
+		sheet = glass["blank_rect"]  # rough cut on the bench: the cut starts from this blank
 	prior_cracks = []
 	for c in glass.get("prior_stock_cracks", []):
 		if c is PackedVector2Array and (c as PackedVector2Array).size() >= 2:

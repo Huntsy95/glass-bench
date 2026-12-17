@@ -71,27 +71,80 @@ func _init() -> void:
 	var sh: Dictionary = lv.sheets()[0]
 	var pl: Dictionary = sh.placements[0]
 	var idx := int(pl.index)
-	lv.set_scored(idx)
-	check(lv.cut_state(idx) == "scored" and lv.tool_mode == "break", "scored piece: break mode")
+	var other := int(sh.placements[1].index) if sh.placements.size() > 1 else -1
+	var b := SheetLayout.bounds_of(pl.poly_world)
+	check(lv.blank_state(idx) in ["shared", "big"], "a piece in the whole sheet needs a rough cut first (%s)" % lv.blank_state(idx))
+	check(lv.blank_hint(idx).begins_with("Rough cut first"), "and says so")
 	var got := []
 	lv.piece_finished.connect(func(i: int) -> void: got.append(i))
-	var b := SheetLayout.bounds_of(pl.poly_world)
-	check(lv.apply_break(Vector2(b.get_center().x, -1), Vector2(b.get_center().x, 13)) == "piece", "breaking through the piece is refused")
-	var res1 := lv.apply_break(Vector2(b.end.x + 0.02, -1), Vector2(b.end.x + 0.02, 13))
-	var res2 := lv.apply_break(Vector2(-1, b.end.y + 0.02), Vector2(13, b.end.y + 0.02))
-	check(res1 == "ok" and res2 == "ok", "two breaks along the piece")
-	check(lv.cut_state(idx) == "free" and got == [idx] and lv.finished == [idx], "the piece pops out and is finished")
+	check(lv.apply_break(Vector2(b.get_center().x, -1), Vector2(b.get_center().x, 13)) == "piece", "a rough cut through the piece is refused")
+	# rough cut: lines just outside the piece's box on each open side
+	var c0 := b.get_center()
+	for sd in [1.0, -1.0]:  # tight along the piece first if a neighbour sits close
+		for off in [0.3, 0.1, 0.02, 0.0]:
+			var x: float = (b.end.x if sd > 0 else b.position.x) + off * sd
+			if x > 0.1 and x < 11.9 and lv.apply_break(Vector2(x, c0.y), Vector2(x, c0.y + 1)) == "ok":
+				break
+		for off in [0.3, 0.1, 0.02, 0.0]:
+			var y: float = (b.end.y if sd > 0 else b.position.y) + off * sd
+			if y > 0.1 and y < 11.9 and lv.apply_break(Vector2(c0.x, y), Vector2(c0.x + 1, y)) == "ok":
+				break
+	check(lv.blank_state(idx) == "ready", "after the rough cuts the piece sits in its own blank (%s)" % lv.blank_state(idx))
+	var blank := lv.blank_of(idx)
+	check(SheetLayout.bounds_of(blank).size.x <= b.size.x + 0.7 and SheetLayout.bounds_of(blank).size.y <= b.size.y + 0.7, "the blank is the rough-cut box")
+	check(lv.cutting_started(), "rough cuts count as cutting started")
+	var stock_before := 0.0
+	for f in lv.frags(sh):
+		stock_before += absf(BreakOut.area(f))
+	lv.break_out(idx)
+	check(lv.cut_state(idx) == "free" and got == [idx] and lv.finished == [idx], "the shape cut pops the piece out and it is finished")
 	check(not lv.tray_all().has(idx), "a finished piece does not go back to the tray")
+	check(lv._board.anims.any(func(a): return a.kind == "pop") and lv._board.anims.any(func(a): return a.kind == "crumble"), "pop-out and crumble animations run")
+	var stock_after := 0.0
+	for f in lv.frags(sh):
+		stock_after += absf(BreakOut.area(f))
+	check(is_equal_approx(stock_before - stock_after, absf(BreakOut.area(blank))), "only the blank left the stock")
+	check(lv.waste_area > 0.0 and lv.waste_area < absf(BreakOut.area(blank)), "blank minus piece is waste (%.2f)" % lv.waste_area)
+	# a cracked cut: the blank is lost and the piece goes back to the tray
+	if other >= 0:
+		var ob := SheetLayout.bounds_of(lv._placement(other).poly_world)
+		check(lv.blank_state(other) != "", "the other piece is still placed")
+		lv.break_out(other, true)
+		check(lv.cut_state(other) == "" and lv.tray_all().has(other), "a cracked blank sends the piece back to the tray")
+		check(BreakOut.fragment_at(lv.frags(sh), ob.get_center()) < 0, "and its glass is gone")
 	var kept := []
 	lv.sheet_completed.connect(func(items: Array, _sid: String) -> void: kept.append_array(items))
-	var left_frags: int = (lv.frags(sh) as Array).size()
+	var left: Array = lv.frags(sh).duplicate()
 	lv.complete_sheet()
-	check(kept.size() >= 1 and kept.size() <= left_frags, "leftover glass goes to stock (%d of %d)" % [kept.size(), left_frags])
+	check(kept.size() >= 1 and kept.size() <= left.size(), "leftover glass goes to stock (%d of %d)" % [kept.size(), left.size()])
 	var total := 0.0
 	for it in kept:
 		total += GlassStock.area_of(it.outline)
-	check(total < 144.0 - absf(BreakOut.area(pl.poly_world)) + 0.5 and total > 50.0, "stock keeps the leftover shape, minus the piece (%.1f sq in)" % total)
+	check(total <= stock_after + 0.01 and total > 10.0, "stock keeps the rough-cut shapes (%.1f sq in)" % total)
 	check(lv.layout_all()["wm-candy-apple"].size() >= 1, "the completed sheet stays in the job record")
+	# reuse: the leftover goes back on the bench with its rough-cut outline and factory edges
+	var big: Dictionary = kept[0]
+	for it in kept:
+		if GlassStock.area_of(it.outline) > GlassStock.area_of(big.outline):
+			big = it
+	var osh := SheetLayout.offcut_sheet(big)
+	var ofr: Array = lv.frags(osh)
+	check(ofr.size() == 1 and is_equal_approx(absf(BreakOut.area(ofr[0])), GlassStock.area_of(big.outline)), "a reused offcut starts as exactly its saved outline")
+	check(not (big.factory_edges as Array).is_empty(), "surviving factory edges come along (%d)" % (big.factory_edges as Array).size())
+	var fe_len := 0.0
+	for f in big.factory_edges:
+		fe_len += (f[1] - f[0]).length()
+	var bb := GlassStock.bounds(big)
+	check(fe_len < bb.size.x * 2 + bb.size.y * 2 - 0.5, "rough-cut sides are not factory edges (%.1f of %.1f)" % [fe_len, bb.size.x * 2 + bb.size.y * 2])
+
+	# an old offcut with a closed hole opens up along a break so each fragment is one outline
+	var holed := {"size": Vector2(6, 6), "outline": GlassStock.rect_poly(Vector2(6, 6)), "holes": [PackedVector2Array([Vector2(2, 2), Vector2(4, 2), Vector2(4, 4), Vector2(2, 4)])], "placements": []}
+	var hf: Array = lv.frags(holed)
+	var ha := 0.0
+	for f in hf:
+		ha += absf(BreakOut.area(f))
+	check(hf.size() == 2 and is_equal_approx(ha, 32.0), "a holed offcut becomes two notched fragments (%d, %.1f)" % [hf.size(), ha])
+	check(BreakOut.fragment_at(hf, Vector2(3, 3)) < 0, "the hole stays empty")
 	c.queue_free()
 	lv.queue_free()
 	if failures == 0:

@@ -118,9 +118,18 @@ func _run(m: Node) -> void:
 	var nums := q.map(func(it): return it.number)
 	check(nums == [1, 2, 3, 4], "numbered 1..4 (%s)" % [nums])
 	var first: Dictionary = q[0]
-	# Launch from the queue row button.
+	# The row asks for a rough cut first; its button switches the board to rough cut lines.
 	var row: Control = m.cut_list.get_child(0)
 	var btn: Button = row.get_child(1)
+	check(btn.text.contains("rough cut first") and (row.get_child(2) as Label).text == "R", "row asks for a rough cut first (%s)" % btn.text)
+	btn.pressed.emit()
+	await process_frame
+	check(m.cut_game == null and lv.tool_mode == "break", "no minigame yet: the board is in rough cut mode")
+	_rough_cut(lv, int(first.index))
+	check(lv.blank_state(int(first.index)) == "ready", "rough cuts free a blank (%s)" % lv.blank_state(int(first.index)))
+	m.cut_refresh()
+	row = m.cut_list.get_child(0)
+	btn = row.get_child(1)
 	btn.pressed.emit()
 	await create_timer(0.6).timeout  # the board zooms in on the piece first
 	check(lv._board.focus_t > 0.9, "the board zoomed in on the piece")
@@ -138,10 +147,8 @@ func _run(m: Node) -> void:
 	# Fake a finished cut.
 	g.finished.emit({"grade": "A", "total": 91.0, "cracked": false})
 	check(m.cut_results.get(first.index, {}).get("grade", "") == "A", "result stored per piece")
-	check(lv.cut_state(int(first.index)) == "scored", "a clean cut leaves the piece scored, still in the glass")
-	check(m.cut_progress.text == "0 / 4 out", "scored is not out yet")
-	var tag: Label = (m.cut_list.get_child(0) as Control).get_child(2)
-	check(tag.text == "B" and lv.tool_mode == "break", "row says break it out; the board switched to break lines")
+	check(lv.cut_state(int(first.index)) == "", "the piece comes out only once the minigame closes")
+	check(g.glass.get("blank_rect") is Rect2, "the minigame cuts from the blank")
 	# Esc closes and returns to the queue.
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
@@ -149,7 +156,8 @@ func _run(m: Node) -> void:
 	check(m.cut_game == null and not m.overlay_active and m.step == 3, "Esc closes the minigame back to the bench")
 	await create_timer(0.5).timeout
 	check(lv._board.focus_t < 0.1, "and the board zooms back out")
-	# A cracked piece shows Recut and Kintsugi.
+	check(lv.cut_state(int(first.index)) == "free" and m.cut_progress.text == "1 / 4 out", "then the piece pops out (%s)" % m.cut_progress.text)
+	# A cracked piece goes back to the tray and its row says so.
 	var second: Dictionary = q[1]
 	var g2: CutMinigame = m.cut_piece_start(int(second.index))
 	check(g2 != null and m.cut_piece == int(second.index), "second piece opens")
@@ -157,14 +165,13 @@ func _run(m: Node) -> void:
 	g2.dismissed.emit({})
 	await process_frame
 	check(m.cut_game == null, "Done closes the minigame")
-	var row2: Control = m.cut_list.get_child(1)
-	check((row2.get_child(1) as Button).text.contains("Recut"), "cracked piece shows Recut")
-	check(row2.get_child_count() >= 4 and (row2.get_child(3) as Button).text == "Kintsugi", "cracked piece shows Kintsugi")
-	check(m.cut_progress.text == "0 / 4 out", "cracked does not count")
+	check(lv._placement(int(second.index)).is_empty() and lv.cut_state(int(second.index)) == "", "a cracked blank sends the piece back to the tray")
+	check(m.cut_progress.text == "1 / 4 out", "cracked does not count")
+	check(m.cut_list.get_node_or_null("Cracked%d" % int(second.index)) != null, "the list notes the cracked piece")
 	# Placeholder steps.
 	m.step_buttons[5].pressed.emit()
 	check(m.step == 5 and m.edge_card.visible and not m.soon_card.visible, "Grind shows the Edge Run queue")
-	check(m.edge_progress.text == "0 / 4 ground" and m.edge_list.get_child_count() == 4, "grind queue lists 4 pieces (%s)" % m.edge_progress.text)
+	check(m.edge_progress.text == "0 / 3 ground" and m.edge_list.get_child_count() == 3, "grind queue lists the 3 placed pieces (%s)" % m.edge_progress.text)
 	(m.edge_list.get_child(0) as Control).get_child(1).pressed.emit()
 	await process_frame
 	var eg: EdgeRun = m.edge_game
@@ -174,14 +181,14 @@ func _run(m: Node) -> void:
 		m._unhandled_key_input(_key(KEY_R))
 		check(c.tool == "select", "keys do not reach the canvas during Edge Run")
 		eg.finished.emit({"mode": "grind", "grade": "A", "score": 88.0, "slips": 1, "notches": 0})
-		check(m.edge_progress.text == "1 / 4 ground", "edge result stored (%s)" % m.edge_progress.text)
+		check(m.edge_progress.text == "1 / 3 ground", "edge result stored (%s)" % m.edge_progress.text)
 		check(((m.edge_list.get_child(0) as Control).get_child(2) as Label).text == "A", "edge queue shows the grade")
 		root.push_input(_key(KEY_ESCAPE))
 		await process_frame
 		await process_frame
 		check(m.edge_game == null and not m.overlay_active and m.step == 5, "Esc closes Edge Run back to the queue")
 	m.step_buttons[6].pressed.emit()
-	check(m.edge_card.visible and m.edge_progress.text == "0 / 4 foiled", "Foil uses the same queue, own results")
+	check(m.edge_card.visible and m.edge_progress.text == "0 / 3 foiled", "Foil uses the same queue, own results")
 	var fg: EdgeRun = m.edge_piece_start(int(first.index))
 	check(fg != null and fg.mode == "foil", "Foil opens the foil skin")
 	fg.dismissed.emit({})
@@ -217,3 +224,20 @@ func _run(m: Node) -> void:
 	m2.queue_free()
 	m.set_mode("designer")
 	m.show_step(0)
+
+
+## Straight rough cuts hugging piece `idx`'s box, tight where a neighbour sits close.
+func _rough_cut(lv: LayoutView, idx: int) -> void:
+	lv.gid = lv._glass_of[idx]
+	var b := SheetLayout.bounds_of(lv._placement(idx).poly_world)
+	var c0 := b.get_center()
+	var sz: Vector2 = lv._sheet_of(idx).size
+	for sd in [1.0, -1.0]:
+		for off in [0.3, 0.1, 0.02, 0.0]:
+			var x: float = (b.end.x if sd > 0 else b.position.x) + off * sd
+			if x > 0.1 and x < sz.x - 0.1 and lv.apply_break(Vector2(x, c0.y), Vector2(x, c0.y + 1)) == "ok":
+				break
+		for off in [0.3, 0.1, 0.02, 0.0]:
+			var y: float = (b.end.y if sd > 0 else b.position.y) + off * sd
+			if y > 0.1 and y < sz.y - 0.1 and lv.apply_break(Vector2(c0.x, y), Vector2(c0.x + 1, y)) == "ok":
+				break
