@@ -13,6 +13,7 @@ var TEXT_DIM := Color("a9b3c4")
 const UI_FONT_PATH := "res://assets/fonts/SpaceGrotesk.ttf"
 
 const STEPS := ["Design", "Glass", "Pattern", "Layout", "Cut", "Grind", "Foil", "Solder", "Finish"]
+const STEP_PATTERN := 2  ## no tab of its own any more: Print pattern is a pop-out window on Glass
 const STEP_LAYOUT := 3
 const STEP_CUT := 4  ## Cut and every step after it are Artisan-only (bench work)...
 const STEP_FINISH := 8  ## ...except Finish, which Designer mode opens for hardware design only.
@@ -164,6 +165,7 @@ var props_collapse: Button
 var float_layer: Control  ## full-window layer for floating side panels (PanelMover)
 var props_mover: PanelMover  ## Properties dock: move / dock / resize / hide
 var guide_mover: PanelMover  ## Trace guides pop-out window
+var pattern_mover: PanelMover  ## Print pattern pop-out window (Glass step)
 var side_mover: PanelMover  ## step panel (Glass, Pattern, Layout...): one saved state per step
 var side_scroll: ScrollContainer  ## right panel: step cards (hidden on the Design step)
 var dock_content: VBoxContainer
@@ -211,6 +213,7 @@ var _photo_syncing := false
 var guide_card: Control
 var guide_ui := {}
 var guide_card_open := false
+var _pattern_placed := false
 var _guide_placed := false  ## first open put the guide window at the canvas's top-left
 var _guide_syncing := false
 var new_dialog: ConfirmationDialog
@@ -281,6 +284,7 @@ func _ready() -> void:
 	library = GlassLibrary.load_all()
 	_build_ui()
 	# grid step: saved user value wins; new installs get the 1/2 in default
+	_default_size(canvas.project)
 	canvas.grid_step_in = clampf(float(_load_setting("grid_step", str(DesignCanvas.DEFAULT_GRID_STEP_IN))), 0.0625, 2.0)
 	canvas.status_changed.connect(_on_status)
 	canvas.shapes_changed.connect(_refresh_counts)
@@ -834,6 +838,12 @@ func _build_ui() -> void:
 	guide_mover.setup(self, guide_card, guide_card.find_child("GuideHead", true, false), float_layer, body, left_holder, right_holder)
 	guide_mover.active = false
 	guide_mover.use_key("panel_guides", "float", 300.0)
+	pattern_mover = PanelMover.new()
+	pattern_mover.name = "PatternMover"
+	add_child(pattern_mover)
+	pattern_mover.setup(self, pattern_card, pattern_card.find_child("PatternHead", true, false), float_layer, body, left_holder, right_holder)
+	pattern_mover.active = false
+	pattern_mover.use_key("panel_pattern", "float", 320.0)
 	side_mover = PanelMover.new()
 	side_mover.name = "SideMover"
 	add_child(side_mover)
@@ -1017,20 +1027,26 @@ func icon_button(icon_id: String, fallback: String, tip: String) -> Button:
 	return b
 
 
+## The number a step shows on the step bar (Pattern has no tab, so later steps move up one).
+static func step_number(i: int) -> int:
+	return i + 1 if i < STEP_PATTERN else i
+
+
 func _step_bar() -> Control:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 3)
 	var group := ButtonGroup.new()
 	for i in STEPS.size():
 		var b := Button.new()
-		b.text = "%d %s" % [i + 1, STEPS[i]]
+		b.text = "%d %s" % [step_number(i), STEPS[i]]
+		b.visible = i != STEP_PATTERN
 		b.toggle_mode = true
 		b.button_group = group
 		b.theme_type_variation = "StepButton"
 		b.focus_mode = Control.FOCUS_NONE
 		if i == 0:
 			b.button_pressed = true
-		b.tooltip_text = "Step %d: %s" % [i + 1, STEPS[i]]
+		b.tooltip_text = "Step %d: %s" % [step_number(i), STEPS[i]]
 		b.pressed.connect(show_step.bind(i))
 		step_buttons.append(b)
 		bar.add_child(b)
@@ -1088,11 +1104,23 @@ func _side_panel() -> Control:
 	name_edit.text_changed.connect(func(t: String) -> void: canvas.project.name = t)
 	panel_body.add_child(name_edit)
 	panel_body.add_child(_small_label("Panel size (in)"))
+	size_preset = OptionButton.new()
+	size_preset.name = "PanelSizePreset"
+	size_preset.focus_mode = Control.FOCUS_NONE
+	for sp in PANEL_SIZES:
+		size_preset.add_item(String(sp[0]))
+	size_preset.tooltip_text = "Quick panel sizes; Custom keeps whatever you type below"
+	size_preset.item_selected.connect(func(i: int) -> void:
+		var sp: Array = PANEL_SIZES[i]
+		if float(sp[1]) > 0.0:
+			width_spin.value = float(sp[1])
+			height_spin.value = float(sp[2]))
+	panel_body.add_child(size_preset)
 	var size_row := HBoxContainer.new()
-	width_spin = _spin(8.0)
-	height_spin = _spin(8.0)
-	width_spin.value_changed.connect(func(x: float) -> void: canvas.project.width_in = x; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh())
-	height_spin.value_changed.connect(func(y: float) -> void: canvas.project.height_in = y; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh())
+	width_spin = _spin(8.5)
+	height_spin = _spin(11.0)
+	width_spin.value_changed.connect(func(x: float) -> void: canvas.project.width_in = x; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh(); _sync_size_preset())
+	height_spin.value_changed.connect(func(y: float) -> void: canvas.project.height_in = y; canvas.refresh_pieces(); canvas.queue_redraw(); _pat_refresh(); _sync_size_preset())
 	size_row.add_child(width_spin)
 	var times := Label.new()
 	times.text = "×"
@@ -1129,10 +1157,7 @@ func _side_panel() -> Control:
 	glass_card.visible = false
 	v.add_child(glass_card)
 	v.move_child(glass_card, 1)
-	pattern_card = _pattern_card()
-	pattern_card.visible = false
-	v.add_child(pattern_card)
-	v.move_child(pattern_card, 1)
+	pattern_card = _pattern_card()  # its own pop-out window on the Glass step (pattern_mover)
 	layout_card = _layout_card()
 	cut_card = _cut_card()
 	soon_card = _soon_card()
@@ -1344,11 +1369,41 @@ func _no_focus(n: Node) -> void:
 		_no_focus(c)
 
 
+## New panels start at Letter (8.5 x 11 in). Headless test runs keep ProjectData's 8 x 8 so
+## the suites' geometry stays put.
+func _default_size(p: ProjectData) -> void:
+	if OS.get_cmdline_args().has("--script") or OS.get_cmdline_args().has("-s"):
+		return
+	p.width_in = 8.5
+	p.height_in = 11.0
+
+
+## Panel size quick picks: name, width, height (0 = Custom).
+const PANEL_SIZES := [["Letter (8.5 x 11 in)", 8.5, 11.0], ["Ledger (11 x 17 in)", 11.0, 17.0], ["Custom", 0.0, 0.0]]
+var size_preset: OptionButton
+
+
+## Shows Letter / Ledger when the panel matches one (either way round), else Custom.
+func _sync_size_preset() -> void:
+	if size_preset == null:
+		return
+	var w := canvas.project.width_in
+	var h := canvas.project.height_in
+	var pick := PANEL_SIZES.size() - 1
+	for i in PANEL_SIZES.size() - 1:
+		var a := float(PANEL_SIZES[i][1])
+		var b := float(PANEL_SIZES[i][2])
+		if (is_equal_approx(w, a) and is_equal_approx(h, b)) or (is_equal_approx(w, b) and is_equal_approx(h, a)):
+			pick = i
+	size_preset.select(pick)
+
+
 func _sync_fields() -> void:
 	if name_edit.text != canvas.project.name:
 		name_edit.text = canvas.project.name
 	width_spin.set_value_no_signal(canvas.project.width_in)
 	height_spin.set_value_no_signal(canvas.project.height_in)
+	_sync_size_preset()
 	if panel_shape_opt != null:
 		panel_shape_opt.select(maxi(0, PiecesLib.PANEL_SHAPES.find(canvas.project.panel_shape)))
 
@@ -1687,6 +1742,12 @@ func ribbon_action(id: String) -> void:
 		"layout": show_step(STEP_LAYOUT)
 		"cut": show_step(STEP_CUT)
 		"export": show_step(2)
+		"print_pattern":
+			if step != 1:
+				show_step(1)
+				set_pattern_window(true)
+			else:
+				set_pattern_window(pattern_mover.hidden)
 		"erase": canvas.delete_selected()
 		"zoom_fit": canvas.reset_view()
 		"photo_insert": _on_photo_insert()
@@ -2321,6 +2382,7 @@ func _on_new() -> void:
 func _do_new() -> void:
 	current_path = ""
 	var np := ProjectData.new()
+	_default_size(np)
 	np.foil = _load_setting("foil_width", "7/32")
 	canvas.load_project(np)
 	_reset_session()
@@ -2698,8 +2760,27 @@ func _fix_mode_button_width() -> void:
 	mode_pill.custom_minimum_size.x = maxf(74.0, ceilf(w))
 
 
+## Print pattern window: open (shows on the Glass step) or closed. Saved.
+func set_pattern_window(on: bool) -> void:
+	if pattern_mover == null:
+		return
+	if on and not _pattern_placed and _load_setting("panel_pattern_rect", "") == "":
+		_pattern_placed = true  # first open: the canvas's top-right, under the 3D preview spot
+		var cr := canvas_frame.get_global_rect()
+		pattern_mover.float_rect = Rect2(Vector2(cr.end.x - 336, cr.position.y + 270), Vector2(320, minf(460.0, cr.size.y - 290.0)))
+		pattern_mover.apply()
+	pattern_mover.set_hidden(not on)
+	if on:
+		_pat_refresh()
+	_sync_panel_button()
+
+
 func show_step(i: int) -> void:
 	i = clampi(i, 0, STEPS.size() - 1)
+	if i == STEP_PATTERN:  # no Pattern tab: Glass with the Print pattern window open
+		i = 1
+		if pattern_mover and pattern_mover.hidden:
+			set_pattern_window(true)
 	if i >= STEP_CUT and i != STEP_FINISH and mode != "artisan":
 		ribbon_note("%s is a bench step: switch to Artisan mode (Settings or the mode pill)." % STEPS[i])
 		i = STEP_LAYOUT
@@ -2720,7 +2801,8 @@ func show_step(i: int) -> void:
 	else:
 		opt_box.visible = false
 	glass_card.visible = step == 1
-	pattern_card.visible = step == 2
+	if pattern_mover:
+		pattern_mover.set_active(step == 1)
 	_photo_card_sync()
 	_guide_card_sync()
 	layout_card.visible = step == STEP_LAYOUT
@@ -2750,8 +2832,8 @@ func show_step(i: int) -> void:
 		finish_view.hide()
 	if step == 1:
 		picker.refresh_usage()
-	elif step == 2:
-		_pat_refresh()
+		if pattern_mover and pattern_mover.is_shown():
+			_pat_refresh()
 	elif step == STEP_CUT:
 		cut_refresh()
 	elif EDGE_STEPS.has(step):
@@ -2776,7 +2858,7 @@ func set_mode(m: String, persist := true) -> void:
 		var open := art or i == STEP_FINISH
 		b.disabled = not open
 		b.modulate.a = 1.0 if open else 0.55
-		b.tooltip_text = "Step %d: %s" % [i + 1, STEPS[i]] if art else (
+		b.tooltip_text = "Step %d: %s" % [step_number(i), STEPS[i]] if art else (
 			"Finish: design the hanging hardware (the rest is Artisan mode)" if i == STEP_FINISH else "%s: Artisan mode" % STEPS[i])
 	if mode_pill:
 		mode_pill.text = "Artisan" if art else "Designer"
@@ -3402,10 +3484,26 @@ func _soon_card() -> Control:
 
 func _pattern_card() -> Control:
 	var card := PanelContainer.new()
+	card.name = "PatternWindow"
 	card.theme_type_variation = "Card"
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	card.add_child(box)
+	var head := HBoxContainer.new()
+	head.name = "PatternHead"
+	var ttl := Label.new()
+	ttl.text = "Print pattern"
+	ttl.add_theme_font_size_override("font_size", 16)
+	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(ttl)
+	var close := Button.new()
+	close.text = "×"
+	close.flat = true
+	close.focus_mode = Control.FOCUS_NONE
+	close.tooltip_text = "Close (the Print pattern button on the ribbon brings it back)"
+	close.pressed.connect(func() -> void: set_pattern_window(false))
+	head.add_child(close)
+	box.add_child(head)
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 8)
@@ -3675,7 +3773,7 @@ func open_gallery() -> GalleryView:
 func snap_targets(exclude: Node) -> Array:
 	var out := []
 	var cands: Array = [bench3d]
-	for pm in [props_mover, side_mover, guide_mover]:
+	for pm in [props_mover, side_mover, guide_mover, pattern_mover]:
 		if pm != null and (pm as PanelMover).side == "float":
 			cands.append((pm as PanelMover).panel)
 	for c in cands:

@@ -82,7 +82,7 @@ func _run(m: Node) -> void:
 	c.project.shapes.clear()
 	c.refresh_pieces()
 	m.run_command("PLOT")
-	check(m.step == 2, "PLOT command opens the pattern step")
+	check(m.step == 1 and m.pattern_card.is_visible_in_tree(), "PLOT command opens Glass with the Print pattern window")
 	m.step_buttons[0].pressed.emit()
 	# Fillet (reset variants so the Fillet button shows fillet)
 	m.ribbon.reset_layout()
@@ -103,10 +103,10 @@ func _run(m: Node) -> void:
 	check(m.new_dialog != null and m.new_dialog.visible, "Ctrl+N opens the new-panel prompt")
 	m.new_dialog.hide()
 	m._unhandled_key_input(_key(KEY_P, true))
-	check(m.step == 2, "Ctrl+P opens the print pattern step")
+	check(m.step == 1 and m.pattern_card.is_visible_in_tree(), "Ctrl+P opens the Print pattern window")
 	m.show_step(0)
 	(m.file_buttons["export"] as Button).pressed.emit()
-	check(m.step == 2, "Export icon opens the print pattern step")
+	check(m.step == 1 and m.pattern_card.is_visible_in_tree(), "Export icon opens the Print pattern window")
 	m.show_step(0)
 	# Shift+F10 no longer cycles fonts; the FONT command just names the font
 	var th: String = m.theme_id

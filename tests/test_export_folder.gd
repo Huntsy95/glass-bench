@@ -33,6 +33,18 @@ func _init() -> void:
 	m._save_setting("export_dir", "/nonexistent/xyz")
 	check(m.export_dir().ends_with("Glass Bench"), "missing folder falls back to Documents/Glass Bench (%s)" % m.export_dir())
 	m._save_setting("export_dir", "")
+	# panel size quick picks
+	var sp: OptionButton = m.size_preset
+	sp.select(1)
+	sp.item_selected.emit(1)
+	check(is_equal_approx(c.project.width_in, 11.0) and is_equal_approx(c.project.height_in, 17.0), "Ledger pick sets 11 x 17")
+	sp.select(0)
+	sp.item_selected.emit(0)
+	check(is_equal_approx(c.project.width_in, 8.5) and is_equal_approx(c.project.height_in, 11.0), "Letter pick sets 8.5 x 11")
+	m.width_spin.value = 9.0
+	check(sp.selected == 2, "typing another size shows Custom")
+	var np := ProjectData.new()
+	check(is_equal_approx(np.width_in, 8.0), "data default unchanged (Letter default is applied by main for real runs)")
 	root.remove_child(m)
 	m.free()
 	print("FAILED: %d" % failures if failures else "All tests passed.")

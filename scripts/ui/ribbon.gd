@@ -115,6 +115,7 @@ const TABS := [
 			{"id": "glass_library", "name": "Library", "tip": "Open the glass library", "kind": "action", "icon": "bench", "glyph": "▤"},
 			{"id": "layout", "name": "Layout", "tip": "Lay the pieces out on glass sheets (step 4)", "kind": "action", "icon": "grid", "glyph": "▦"},
 			{"id": "cut", "name": "Cut", "tip": "Cut queue: score and break each piece (Artisan mode)", "kind": "action", "icon": "trim", "glyph": "✂"},
+			{"id": "print_pattern", "name": "Print pattern", "tip": "Print pattern window: paper, glass key, PDF / SVG export and piece templates", "kind": "action", "icon": "export", "glyph": "⎙"},
 			{"id": "panel_toggle_g", "name": "Panel", "tip": "Show or hide this step's panel. Drag its title to move it; drop it at the left or right edge to dock it", "kind": "action", "icon": "dock", "glyph": "▯"},
 		]},
 	]},
@@ -440,7 +441,7 @@ func _build_item(it: Dictionary) -> Control:
 		"action":
 			if id == "layer_manager":
 				b.pressed.connect(open_layer_manager)
-			elif id in ["bench3d", "panel_toggle", "panel_toggle_g", "trace_guides"]:  # lit while open (main calls sync_view)
+			elif id in ["bench3d", "panel_toggle", "panel_toggle_g", "trace_guides", "print_pattern"]:  # lit while open (main calls sync_view)
 				b.toggle_mode = true
 				b.toggled.connect(func(_on: bool) -> void: host.ribbon_action(id))
 			else:
@@ -829,6 +830,8 @@ func sync_view() -> void:
 		st["layer_panel"] = lm is Window and is_instance_valid(lm) and (lm as Window).visible
 	if host and "guide_card_open" in host:
 		st["trace_guides"] = bool(host.get("guide_card_open")) and int(host.get("step")) == 0
+	if host and "pattern_mover" in host and host.get("pattern_mover") != null:
+		st["print_pattern"] = int(host.get("step")) == 1 and (host.get("pattern_mover") as PanelMover).is_shown()
 	if host and host.has_method("current_panel_mover"):
 		var pm = host.call("current_panel_mover")
 		if pm != null:

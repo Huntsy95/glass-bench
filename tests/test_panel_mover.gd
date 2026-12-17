@@ -15,7 +15,7 @@ func _init() -> void:
 	root.size = Vector2i(1440, 900)  # headless resets it while the scene starts
 	for i in 4:
 		await process_frame
-	for k in ["panel_props", "panel_step2", "panel_step3"]:
+	for k in ["panel_props", "panel_step2", "panel_step3", "panel_step4", "panel_pattern", "panel_guides"]:
 		for f in ["side", "w", "rect", "hidden"]:
 			m._save_setting("%s_%s" % [k, f], "")
 	m.set_bench_preview(false, false)
@@ -89,19 +89,37 @@ func _init() -> void:
 	check(rg != null and rg.button_pressed, "the Glass set has a lit Panel button too")
 	await _drag(m.side_title.get_global_rect().get_center(), Vector2(10, 300) - m.side_title.get_global_rect().get_center())
 	check(sm.side == "left" and side.get_index() < canvas_frame.get_index(), "Glass panel docks left")
-	m.show_step(2)
+	m.show_step(3)
 	await _frames(3)
-	check(sm.side == "right" and side.get_index() > canvas_frame.get_index(), "Pattern panel keeps its own spot (right)")
-	m.ribbon_action("panel_toggle")
+	check(sm.side == "right" and side.get_index() > canvas_frame.get_index(), "Layout panel keeps its own spot (right)")
+	m.ribbon_action("panel_toggle_g")
 	await _frames(2)
-	check(not side.visible, "Pattern panel hides from the ribbon")
+	check(not side.visible, "Layout panel hides from the ribbon")
 	m.show_step(1)
 	await _frames(2)
 	check(side.visible and sm.side == "left", "back on Glass: shown, docked left")
+	m.show_step(3)
+	await _frames(2)
+	check(not side.visible, "Layout remembers it is hidden")
+	m.ribbon_action("panel_toggle_g")
+	# Print pattern: a pop-out window on Glass, toggled from the ribbon
+	m.show_step(1)
+	await _frames(2)
+	var pw: Control = m.pattern_card
+	var pb: Button = m.ribbon.item_buttons.get("print_pattern")
+	m.set_pattern_window(true)
+	await _frames(2)
+	check(pw.is_visible_in_tree() and pw.get_parent() == m.float_layer and pb.button_pressed, "Print pattern is a floating window on Glass, button lit")
+	m.ribbon_action("print_pattern")
+	await _frames(2)
+	check(not pw.visible and not pb.button_pressed, "the ribbon button closes it")
 	m.show_step(2)
 	await _frames(2)
-	check(not side.visible, "Pattern remembers it is hidden")
-	m.ribbon_action("panel_toggle")
+	check(m.step == 1 and pw.is_visible_in_tree(), "asking for the old Pattern step opens Glass with the window")
+	check(not m.step_buttons[2].visible and m.step_buttons[3].text.begins_with("3 "), "no Pattern tab; Layout is now 3")
+	m.show_step(3)
+	await _frames(2)
+	check(not pw.visible, "the window only shows on Glass")
 	# floating Properties sticks under the 3D preview
 	m.show_step(0)
 	var bp: BenchPreview = m.set_bench_preview(true, false)
