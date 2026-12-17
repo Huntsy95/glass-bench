@@ -2165,7 +2165,7 @@ func _cmd_submit() -> void:
 func run_command(text: String) -> bool:
 	if text.strip_edges().split(" ")[0].to_lower() in ["plot", "print", "export"]:
 		show_step(2)
-		_cmd_log("Print pattern: choose paper and Export PDF or SVG in the side panel.")
+		_cmd_log("Print pattern: choose paper, then Pattern PDF or Pattern SVG in the side panel (saved to your Glass Bench folder).")
 		return true
 	var r := Commands.resolve(text)
 	var args: Array = r["args"]
@@ -2665,7 +2665,7 @@ func _on_save_as() -> void:
 
 func _on_export() -> void:
 	show_step(2)
-	_set_status("Print pattern: choose paper, then Export PDF or SVG in the side panel.")
+	_set_status("Print pattern: choose paper, then Pattern PDF or Pattern SVG in the side panel.")
 
 
 func _write(path: String) -> void:
@@ -3434,24 +3434,93 @@ func _pattern_card() -> Control:
 	pages.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(pages)
 	pat["pages"] = pages
+	# Saves straight into the export folder (no file picker), then says where.
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
-	for k in [["Export PDF", "pdf"], ["Export SVG", "svg"]]:
+	for k in [["Pattern PDF", "pdf", false, "The full-size pattern, tiled over pages, with the glass key"],
+			["Pattern SVG", "svg", false, "The pattern as SVG files, one per page"],
+			["Templates PDF", "pdf", true, "Each piece's target shape at 1:1 with its number, glass letter and grain arrow, packed on Letter label sheets"]]:
 		var b := Button.new()
 		b.text = k[0]
+		b.tooltip_text = k[3]
 		b.focus_mode = Control.FOCUS_NONE
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var fmt: String = k[1]
-		b.pressed.connect(func() -> void: _pat_export_dialog(fmt))
+		var tpl: bool = k[2]
+		b.pressed.connect(func() -> void: export_to_folder(fmt, tpl))
 		row.add_child(b)
 	box.add_child(row)
-	var tb := Button.new()
-	tb.text = "Piece templates PDF"
-	tb.tooltip_text = "Each piece's target shape at 1:1 with its number, glass letter and grain arrow, packed on Letter label sheets (print at 100%)"
-	tb.focus_mode = Control.FOCUS_NONE
-	tb.pressed.connect(func() -> void: _pat_export_dialog("pdf", true))
-	box.add_child(tb)
+	var res := Label.new()
+	res.name = "ExportResult"
+	res.theme_type_variation = "DimLabel"
+	res.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	res.text = "Saves to %s" % export_dir()
+	box.add_child(res)
+	pat["result"] = res
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 6)
+	var ob := Button.new()
+	ob.text = "Open folder"
+	ob.focus_mode = Control.FOCUS_NONE
+	ob.pressed.connect(func() -> void:
+		DirAccess.make_dir_recursive_absolute(export_dir())
+		OS.shell_open(export_dir()))
+	row2.add_child(ob)
+	var cb := Button.new()
+	cb.text = "Change folder..."
+	cb.focus_mode = Control.FOCUS_NONE
+	cb.pressed.connect(func() -> void:
+		var d := _dialog(FileDialog.FILE_MODE_OPEN_DIR)
+		d.current_dir = export_dir()
+		d.dir_selected.connect(func(dir: String) -> void:
+			_save_setting("export_dir", dir)
+			res.text = "Saves to %s" % dir
+			d.queue_free()))
+	row2.add_child(cb)
+	box.add_child(row2)
 	return card
+
+
+## Where pattern exports go: the chosen folder, else Documents/Glass Bench.
+func export_dir() -> String:
+	var d := _load_setting("export_dir", "")
+	if d != "" and DirAccess.dir_exists_absolute(d):
+		return d
+	var docs := OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	if docs == "":
+		docs = OS.get_user_data_dir()
+	return docs.path_join("Glass Bench")
+
+
+## Pattern / template export without a file picker: writes into export_dir() and reports the
+## full path, or the exact error, under the buttons and in the command line. Returns pages saved.
+func export_to_folder(fmt: String, templates := false) -> int:
+	var res: Label = pat.get("result")
+	var dir := export_dir()
+	var err := DirAccess.make_dir_recursive_absolute(dir)
+	if err != OK and not DirAccess.dir_exists_absolute(dir):
+		_export_report("Export failed: could not make the folder %s (%s)." % [dir, error_string(err)])
+		return 0
+	var base := canvas.project.name.strip_edges().validate_filename().replace(" ", "_")
+	if base == "":
+		base = "pattern"
+	var path := dir.path_join(base + ("_templates" if templates else "") + "." + fmt)
+	if res:
+		res.text = "Exporting..."  # if this stays, the exporter itself failed
+	var n := export_pattern(path, fmt, templates)
+	if n > 0:
+		_export_report("Saved %d page%s to %s" % [n, "" if n == 1 else "s", path if fmt == "pdf" or n == 1 else dir])
+	else:
+		_export_report("Export failed: could not write %s (%s)." % [path, error_string(FileAccess.get_open_error())])
+	return n
+
+
+func _export_report(msg: String) -> void:
+	var res: Label = pat.get("result")
+	if res:
+		res.text = msg
+	_set_status(msg)
+	_cmd_log(msg)
 
 
 func _pat_option(g: GridContainer, label: String, names: Array) -> OptionButton:

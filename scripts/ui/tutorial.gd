@@ -636,7 +636,7 @@ func _lookup(id: String) -> Control:
 		"tour_button":
 			return host.get("tour_button")
 		"pattern_export":
-			return _find_button(host.get("pattern_card"), "Export PDF", true)
+			return _find_button(host.get("pattern_card"), "Pattern PDF", true)
 		"cut_start":
 			var cl: Node = host.get("cut_list")
 			if cl != null:
