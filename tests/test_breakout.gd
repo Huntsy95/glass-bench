@@ -81,8 +81,8 @@ func _init() -> void:
 	# rough cut: lines just outside the piece's box on each open side
 	# aim: a near-parallel line close to the blank box snaps onto it; Shift straightens; Alt is free
 	var bx := lv.blank_box(idx)
-	var aimed: Array = lv._board.aim(Vector2(bx.end.x + 0.05, 2.0), Vector2(bx.end.x + 0.08, 6.0), false, false)
-	check(String(aimed[2]) != "" and is_equal_approx(aimed[0].x, aimed[1].x), "a rough cut snaps onto a nearby box side or piece edge (%s)" % aimed[2])
+	var aimed: Array = lv._board.aim(Vector2(1.0, bx.end.y + 0.05), Vector2(6.0, bx.end.y + 0.08), false, false)
+	check(String(aimed[2]) != "" and is_equal_approx(aimed[0].y, aimed[1].y), "a rough cut snaps onto a nearby box side or piece edge (%s)" % aimed[2])
 	var st: Array = lv._board.aim(Vector2(9.0, 2.0), Vector2(9.4, 7.0), true, true)
 	check(is_equal_approx(st[1].x, 9.0) and String(st[2]) == "", "Shift keeps it straight, Alt skips snapping")
 	check(lv.next_ready() == -1, "nothing ready yet")
