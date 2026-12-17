@@ -14,8 +14,10 @@ const UI_FONT_PATH := "res://assets/fonts/SpaceGrotesk.ttf"
 
 const STEPS := ["Design", "Glass", "Pattern", "Layout", "Cut", "Grind", "Foil", "Solder", "Finish"]
 const STEP_PATTERN := 2  ## no tab of its own any more: Print pattern is a pop-out window on Glass
+## Steps with no tab: Pattern lives on Glass, Cut happens on the Layout bench (Layout & cut).
 const STEP_LAYOUT := 3
 const STEP_CUT := 4  ## Cut and every step after it are Artisan-only (bench work)...
+const HIDDEN_STEPS := [2, 4]  ## STEP_PATTERN, STEP_CUT
 const STEP_FINISH := 8  ## ...except Finish, which Designer mode opens for hardware design only.
 const MODES := ["designer", "artisan"]
 const CUT_SCENE := "res://scenes/game/cut_minigame.tscn"
@@ -1032,7 +1034,11 @@ func icon_button(icon_id: String, fallback: String, tip: String) -> Button:
 
 ## The number a step shows on the step bar (Pattern has no tab, so later steps move up one).
 static func step_number(i: int) -> int:
-	return i + 1 if i < STEP_PATTERN else i
+	var n := i + 1
+	for h in HIDDEN_STEPS:
+		if i > h:
+			n -= 1
+	return n
 
 
 func _step_bar() -> Control:
@@ -1042,7 +1048,7 @@ func _step_bar() -> Control:
 	for i in STEPS.size():
 		var b := Button.new()
 		b.text = "%d %s" % [step_number(i), STEPS[i]]
-		b.visible = i != STEP_PATTERN
+		b.visible = not HIDDEN_STEPS.has(i)
 		b.toggle_mode = true
 		b.button_group = group
 		b.theme_type_variation = "StepButton"
@@ -2758,7 +2764,7 @@ func _write(path: String) -> void:
 
 # ---------- steps: glass and pattern ----------
 
-const STEP_TITLES := ["Design", "Glass", "Print pattern", "Layout", "Cut", "Grind", "Foil", "Solder", "Finish"]
+const STEP_TITLES := ["Design", "Glass", "Print pattern", "Layout & cut", "Cut", "Grind", "Foil", "Solder", "Finish"]
 
 
 ## The mode button keeps one width (the wider of Designer / Artisan) so the header never shifts.
@@ -2797,7 +2803,9 @@ func show_step(i: int) -> void:
 		i = 1
 		if pattern_mover and pattern_mover.hidden:
 			set_pattern_window(true)
-	if i >= STEP_CUT and i != STEP_FINISH and mode != "artisan":
+	if i == STEP_CUT:  # no Cut tab: cutting happens on the Layout bench
+		i = STEP_LAYOUT
+	if i > STEP_CUT and i != STEP_FINISH and mode != "artisan":
 		ribbon_note("%s is a bench step: switch to Artisan mode (Settings or the mode pill)." % STEPS[i])
 		i = STEP_LAYOUT
 	step = i
@@ -2822,7 +2830,7 @@ func show_step(i: int) -> void:
 	_photo_card_sync()
 	_guide_card_sync()
 	layout_card.visible = step == STEP_LAYOUT
-	cut_card.visible = step == STEP_CUT
+	cut_card.visible = step == STEP_LAYOUT and mode == "artisan"
 	edge_card.visible = EDGE_STEPS.has(step)
 	soon_card.visible = STEP_SOON.has(step) and not EDGE_STEPS.has(step)
 	finish_card.visible = step == STEP_FINISH
@@ -2834,9 +2842,13 @@ func show_step(i: int) -> void:
 		ribbon.show_for_step(step)  # no tab row: the step picks the tool set
 	if step == STEP_LAYOUT:
 		_ensure_layout_view()
+		layout_view.bench_mode = mode == "artisan"
 		layout_view.refresh(mode == "designer")  # designer: auto layout for buying; artisan: manual
 		layout_view.show()
+		layout_view._sync_bench_ui()
 		_layout_info_refresh()
+		if mode == "artisan":
+			cut_refresh()
 	elif layout_view != null:
 		layout_view.hide()
 	if step == STEP_FINISH:
@@ -2850,8 +2862,6 @@ func show_step(i: int) -> void:
 		picker.refresh_usage()
 		if pattern_mover and pattern_mover.is_shown():
 			_pat_refresh()
-	elif step == STEP_CUT:
-		cut_refresh()
 	elif EDGE_STEPS.has(step):
 		edge_refresh()
 	elif STEP_SOON.has(step):
@@ -2911,6 +2921,11 @@ func _ensure_layout_view() -> void:
 	layout_view.setup(canvas, library)
 	layout_view.close_requested.connect(func() -> void: show_step(0))
 	layout_view.layout_changed.connect(_layout_info_refresh)
+	layout_view.layout_changed.connect(func() -> void:
+		if step == STEP_LAYOUT and mode == "artisan":
+			cut_refresh())
+	layout_view.cut_requested.connect(bench_cut)
+	layout_view.sheet_completed.connect(_on_sheet_completed)
 
 
 func _ensure_finish_view() -> void:
@@ -2971,8 +2986,8 @@ func _layout_info_refresh() -> void:
 		for sh in lay[g]:
 			n_pl += (sh.placements as Array).size()
 	var t := ("Designer: an automatic layout to plan what to buy. Sheets %d, pieces placed %d."
-		% [n_sheets, n_pl]) if mode == "designer" else ("Artisan: drag pieces from the tray onto the sheets (R rotates). "
-		+ "Sheets %d, pieces placed %d. Then go to Cut." % [n_sheets, n_pl])
+		% [n_sheets, n_pl]) if mode == "designer" else ("Artisan: drag pieces from the tray onto the sheets (Q/E rotates). "
+		+ "Sheets %d, pieces placed %d. Then cut each piece and break it out here." % [n_sheets, n_pl])
 	var st: Dictionary = layout_view.stats()
 	var cost := 0.0
 	var used := 0.0
@@ -3035,7 +3050,7 @@ func cut_queue() -> Array:
 	var out: Array = []
 	_ensure_layout_view()
 	layout_view.refresh(false)
-	var lay := layout_view.layout()
+	var lay := layout_view.layout_all()
 	for g in lay:
 		var sheets: Array = lay[g]
 		for si in sheets.size():
@@ -3060,48 +3075,52 @@ func cut_refresh() -> void:
 		cut_list.remove_child(c)
 		c.queue_free()
 	var q := cut_queue()
-	var done := 0
+	var fin: Array = layout_view.finished if layout_view != null else []
+	var total := 0
+	for g in layout_view._by_glass:
+		total += (layout_view._by_glass[g] as Array).size()
 	var first_open := -1
+	var waiting: Array = []
+	var finished_rows: Array = []
 	for it in q:
+		if fin.has(int(it.index)):
+			finished_rows.append(it)
+		else:
+			waiting.append(it)
+	for it in waiting:
 		var res: Dictionary = cut_results.get(it.index, {})
-		if not res.is_empty() and not bool(res.get("cracked", false)):
-			done += 1
-		var prompt := first_open < 0 and res.is_empty()
+		var state := layout_view.cut_state(int(it.index))
+		var prompt := first_open < 0 and state == ""
 		if prompt:
 			first_open = int(it.number)
-		cut_list.add_child(_cut_row(it, res, prompt))
+		cut_list.add_child(_cut_row(it, res, prompt, state))
+	if not finished_rows.is_empty():
+		var fh := Label.new()
+		fh.name = "FinishedHead"
+		fh.text = "Finished"
+		fh.theme_type_variation = "DimLabel"
+		cut_list.add_child(fh)
+		finished_rows.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return fin.find(int(x.index)) < fin.find(int(y.index)))
+		for it in finished_rows:
+			cut_list.add_child(_cut_row(it, cut_results.get(it.index, {}), false, "free"))
 	if cut_hint:
-		cut_hint.text = ("Nothing to cut yet." if q.is_empty() else
-			"Click to start piece #%d: score it, then break it out of its sheet." % first_open if first_open >= 0 else
-			"Click a piece to cut it again.")
-	_cut_done_refresh(q, done)
-	var unplaced := 0
-	for g in layout_view._by_glass:
-		unplaced += (layout_view._by_glass[g] as Array).size()
-	unplaced -= q.size()
-	cut_progress.text = "%d / %d cut" % [done, q.size()]
-	if q.is_empty():
-		var l := Label.new()
-		l.theme_type_variation = "DimLabel"
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.text = "Draw a design, give each piece a glass, then place the pieces on sheets in Layout. They line up here in number order."
-		cut_list.add_child(l)
-		var go := Button.new()
-		go.text = "Go to Layout"
-		go.theme_type_variation = "SmallButton"
-		go.focus_mode = Control.FOCUS_NONE
-		go.pressed.connect(show_step.bind(STEP_LAYOUT))
-		cut_list.add_child(go)
-	elif unplaced > 0:
+		cut_hint.text = ("Place pieces on a sheet, then double-click one (or press its button) to cut it." if q.is_empty() else
+			"Cut piece #%d: double-click it on the sheet or press its button. Then break it out with straight lines (B)." % first_open if first_open >= 0 else
+			"Break the scored pieces out (B), then Complete sheet." if layout_view._has_scored() else
+			"Every placed piece is cut. Place more from the tray, or Complete sheet.")
+	_cut_done_refresh(q, fin.size() if total > 0 and fin.size() >= total else -1)
+	cut_progress.text = "%d / %d out" % [fin.size(), total]
+	var unplaced := total - q.size()
+	if unplaced > 0 and not q.is_empty():
 		var l2 := Label.new()
 		l2.theme_type_variation = "DimLabel"
 		l2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l2.text = "%d more piece(s) are still in the Layout tray." % unplaced
+		l2.text = "%d more piece(s) are still in the tray." % unplaced
 		cut_list.add_child(l2)
 
 
 ## prompt: the first piece not cut yet gets a pulsing "Click to start" button.
-func _cut_row(it: Dictionary, res: Dictionary, prompt := false) -> Control:
+func _cut_row(it: Dictionary, res: Dictionary, prompt := false, state := "") -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	var sw := ColorRect.new()
@@ -3120,13 +3139,19 @@ func _cut_row(it: Dictionary, res: Dictionary, prompt := false) -> Control:
 	var gname := layout_view.glass_name(it.glass_id)
 	b.text = "#%d  %s" % [it.number, gname]
 	b.tooltip_text = "Cut piece %d from %s (sheet %d)" % [it.number, gname, int(it.sheet) + 1]
-	b.pressed.connect(cut_piece_start.bind(int(it.index)))
+	b.pressed.connect(bench_cut.bind(int(it.index)))
+	b.disabled = state != ""
 	row.add_child(b)
 	var tag := Label.new()
 	tag.custom_minimum_size.x = 34
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(tag)
-	if res.is_empty():
+	if state == "scored":
+		tag.text = "B"
+		tag.tooltip_text = "Scored: break it out of the glass (B, then drag straight lines)"
+		tag.add_theme_color_override("font_color", ACCENT)
+		b.text = "#%d  break it out" % it.number
+	elif res.is_empty():
 		tag.text = "-"
 		tag.theme_type_variation = "DimLabel"
 	elif bool(res.get("cracked", false)):
@@ -3157,7 +3182,7 @@ func _cut_row(it: Dictionary, res: Dictionary, prompt := false) -> Control:
 		st.add_theme_stylebox_override("hover", _box(ACCENT.lightened(0.15), INK, 2, 2))
 		st.add_theme_color_override("font_color", TEXT_ON_ACCENT)
 		st.add_theme_color_override("font_hover_color", TEXT_ON_ACCENT)
-		st.pressed.connect(cut_piece_start.bind(int(it.index)))
+		st.pressed.connect(bench_cut.bind(int(it.index)))
 		row.add_child(st)
 		row.set_meta("start_prompt", true)
 		if not Juice.reduce_motion:
@@ -3167,6 +3192,39 @@ func _cut_row(it: Dictionary, res: Dictionary, prompt := false) -> Control:
 				tw.tween_property(st, "modulate", Color.WHITE, 0.6).set_trans(Tween.TRANS_SINE), CONNECT_ONE_SHOT)
 	row.set_meta("piece", int(it.index))
 	return row
+
+
+## Bench: zoom in on the piece, then cut it (the view zooms back out when the cut closes).
+func bench_cut(index: int) -> void:
+	if cut_game != null or layout_view == null:
+		return
+	var pl: Dictionary = layout_view._placement(index)
+	if pl.is_empty() or String(pl.get("cut", "")) != "":
+		return
+	var tw: Tween = layout_view._board.zoom_to(SheetLayout.bounds_of(pl.poly_world), true)
+	await tw.finished
+	cut_piece_start(index)
+
+
+## "Complete sheet": the leftovers go to stock (the shop save), the used stock item goes away.
+func _on_sheet_completed(remaining: Array, from_stock_id: String) -> void:
+	if shop == null:
+		return
+	if from_stock_id != "":
+		shop.remove_stock(from_stock_id)
+	for it in remaining:
+		shop.add_stock(it)
+	if not _under_test():
+		shop.save()
+	if picker != null:
+		picker.refresh_owned()
+	layout_view.set_stock(shop.stock)
+	ribbon_note("Sheet done: %d leftover piece%s went to your stock." % [remaining.size(), "" if remaining.size() == 1 else "s"])
+	cut_refresh()
+
+
+static func _under_test() -> bool:
+	return OS.get_cmdline_args().has("--script") or OS.get_cmdline_user_args().has("--script")
 
 
 ## Opens the score-and-break minigame for one placed piece.
@@ -3190,6 +3248,8 @@ func cut_piece_start(index: int) -> CutMinigame:
 	if mode == "artisan":
 		risk = CutSafety.risk(canvas.safety_issues, index)
 	_cut_ctx = _cut_context(it)
+	if layout_view != null:
+		layout_view.set_process_unhandled_key_input(false)  # Esc / R belong to the minigame now
 	g.simple_mode = mode != "artisan"  # Designer: trace-only Cut
 	var prior: Array = []
 	for d in stock_damage:
@@ -3285,6 +3345,8 @@ func _on_cut_result(r: Dictionary) -> void:
 		"cracked": bool(r.get("cracked", false)), "time": float(r.get("time", 0.0)),
 		"relief_missed": 1 if bool(r.get("relief_needed", false)) and not bool(r.get("relief_ok", true)) else 0,
 		"recuts": recuts, "repaired": bool(r.get("repaired", false)), "repair_quality": String(r.get("repair_quality", ""))}
+	if layout_view != null and (not bool(r.get("cracked", false)) or bool(r.get("repaired", false))):
+		layout_view.set_scored(cut_piece)  # now break it out of the glass
 	cut_refresh()
 
 
@@ -3296,7 +3358,7 @@ func _cut_done_refresh(q: Array, done: int) -> void:
 	cut_summary = {}
 	if q.is_empty() or done < q.size():
 		return
-	var js := JobSummary.build(layout_view.layout(), layout_view.stats(), cut_results, canvas.safety_issues)
+	var js := JobSummary.build(layout_view.layout_all(), layout_view.stats(), cut_results, canvas.safety_issues)
 	js.merge(EdgeRun.summary(edge_results), true)  # edge_* metrics for the bench ribbons
 	var ev := Accolades.evaluate(js)
 	cut_summary = {"summary": js, "eval": ev}
@@ -3331,7 +3393,11 @@ func cut_close() -> void:
 	cut_game = null
 	cut_piece = -1
 	overlay_active = false
-	if step == STEP_CUT:
+	if layout_view != null:
+		layout_view.set_process_unhandled_key_input(true)
+	if layout_view != null and layout_view._board.focus_t > 0.0:
+		layout_view._board.zoom_to(Rect2(), false)
+	if step == STEP_LAYOUT:
 		cut_refresh()
 
 

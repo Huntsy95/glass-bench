@@ -116,7 +116,7 @@
 		},
 		{
 			"id": "layout",
-			"title": "Step 3: lay out the sheets",
+			"title": "Step 3: lay out and cut",
 			"body": "Drag pieces from the tray onto a glass sheet. While you hold one, Q and E turn it (add Shift for fine steps). Designer mode packs them for you, so you know what to buy.",
 			"target": [
 				"layout_view"
@@ -141,16 +141,16 @@
 		},
 		{
 			"id": "cut",
-			"title": "Step 4: cut piece #1",
-			"body": "Your pieces wait here in number order. Click the first one to open the cutting table: score it in one steady stroke, then run and break it out.",
-			"body_designer": "In Artisan mode this tab lists your pieces in order. Click piece #1 to start cutting: score it in one steady stroke, then run and break it.",
+			"title": "Cut piece #1",
+			"body": "Your placed pieces wait here in number order. Double-click one on the sheet, or press Click to start: the bench zooms in, you score it in one steady stroke and snap it. Then drag straight break lines (B) across the glass until it pops free.",
+			"body_designer": "In Artisan mode you cut right on this sheet: double-click a placed piece to zoom in and score it, then drag straight break lines to free it.",
 			"target": [
 				"cut_start",
 				"cut_card",
-				"step:4"
+				"step:3"
 			],
 			"enter": [
-				"step:4"
+				"step:3"
 			],
 			"artisan": true,
 			"wait": "cut_any",
@@ -168,7 +168,7 @@
 		},
 		{
 			"id": "finish",
-			"title": "Step 8: finish it",
+			"title": "Step 7: finish it",
 			"body": "Pick a frame, hooks and chain, then see your panel in the Gallery with real light shining through.",
 			"target": [
 				"step:8"

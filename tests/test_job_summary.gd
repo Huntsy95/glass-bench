@@ -29,6 +29,26 @@ func _init() -> void:
 	quit(1 if failures else 0)
 
 
+## Break along each scored piece's hull edges, a few passes, until every piece is out.
+func _break_all_out(lv: LayoutView) -> void:
+	for _pass in 4:
+		for g in lv.layout():
+			lv.gid = g
+			for si in lv.sheets().size():
+				lv.sheet_i = si
+				var sh: Dictionary = lv.sheets()[si]
+				for pl in sh.placements.duplicate():
+					if String(pl.get("cut", "")) != "scored":
+						continue
+					var hull := Geometry2D.convex_hull(pl.poly_world)
+					for e in hull.size() - 1:
+						var nrm := (hull[e + 1] - hull[e]).orthogonal().normalized() * 0.01
+						var mid := hull[e].lerp(hull[e + 1], 0.5)
+						if nrm.dot(SheetLayout.bounds_of(pl.poly_world).get_center() - mid) < 0.0:
+							nrm = -nrm  # just inside the piece edge: the start lands in its fragment
+						lv.apply_break(hull[e].lerp(hull[e + 1], 0.5) + nrm, hull[e + 1] + nrm)
+
+
 func _fake(grade := "S", perfect := true, cracked := false) -> Dictionary:
 	return {"grade": grade, "total": 96.0, "accuracy": 98.0, "perfect": perfect, "cracked": cracked,
 		"time": 10.0, "relief_needed": false, "relief_ok": true}
@@ -84,6 +104,10 @@ func _run(m: Node) -> void:
 		m.cut_game.finished.emit(_fake())
 		m.cut_close()
 		await process_frame
+	check(m.cut_done_box.get_child_count() == 0, "scored is not done: the pieces still have to come out")
+	_break_all_out(lv)
+	await process_frame
+	check(lv.finished.size() == q.size(), "break lines along each piece free all of them (%d)" % lv.finished.size())
 	check(m.cut_done_box.get_child_count() > 0, "Job complete card appears")
 	check(not m.cut_summary.is_empty() and m.cut_summary.eval.earned.size() > 0, "card carries earned ribbons")
 	var fin: Button = null

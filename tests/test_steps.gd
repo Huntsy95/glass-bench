@@ -109,11 +109,12 @@ func _run(m: Node) -> void:
 	check(lv.visible and m.layout_info.text.begins_with("Artisan"), "Layout is manual in Artisan")
 	m.ribbon_action("cut")
 	await process_frame
-	check(m.step == 4 and m.cut_card.is_visible_in_tree(), "Cut step shows the cut queue")
-	check(not lv.visible, "layout view hidden in Cut")
+	check(m.step == 3 and m.cut_card.is_visible_in_tree(), "Cut opens the Layout & cut bench with the cut list")
+	check(lv.visible and lv.bench_mode, "the layout board stays up: cutting happens on it")
+	check(not m.step_buttons[4].visible and m.step_number(5) == 4, "no Cut tab; Grind is now step 4")
 	var q: Array = m.cut_queue()
 	check(q.size() == 4, "queue lists 4 pieces (got %d)" % q.size())
-	check(m.cut_progress.text == "0 / 4 cut", "progress 0 / 4 (%s)" % m.cut_progress.text)
+	check(m.cut_progress.text == "0 / 4 out", "progress 0 / 4 (%s)" % m.cut_progress.text)
 	var nums := q.map(func(it): return it.number)
 	check(nums == [1, 2, 3, 4], "numbered 1..4 (%s)" % [nums])
 	var first: Dictionary = q[0]
@@ -121,7 +122,8 @@ func _run(m: Node) -> void:
 	var row: Control = m.cut_list.get_child(0)
 	var btn: Button = row.get_child(1)
 	btn.pressed.emit()
-	await process_frame
+	await create_timer(0.6).timeout  # the board zooms in on the piece first
+	check(lv._board.focus_t > 0.9, "the board zoomed in on the piece")
 	var g: CutMinigame = m.cut_game
 	check(g != null and g.is_inside_tree() and m.overlay_active, "clicking a row opens the minigame")
 	if g == null:
@@ -136,14 +138,17 @@ func _run(m: Node) -> void:
 	# Fake a finished cut.
 	g.finished.emit({"grade": "A", "total": 91.0, "cracked": false})
 	check(m.cut_results.get(first.index, {}).get("grade", "") == "A", "result stored per piece")
-	check(m.cut_progress.text == "1 / 4 cut", "progress 1 / 4")
+	check(lv.cut_state(int(first.index)) == "scored", "a clean cut leaves the piece scored, still in the glass")
+	check(m.cut_progress.text == "0 / 4 out", "scored is not out yet")
 	var tag: Label = (m.cut_list.get_child(0) as Control).get_child(2)
-	check(tag.text == "A", "queue shows the grade")
+	check(tag.text == "B" and lv.tool_mode == "break", "row says break it out; the board switched to break lines")
 	# Esc closes and returns to the queue.
 	root.push_input(_key(KEY_ESCAPE))
 	await process_frame
 	await process_frame
-	check(m.cut_game == null and not m.overlay_active and m.step == 4, "Esc closes the minigame back to the queue")
+	check(m.cut_game == null and not m.overlay_active and m.step == 3, "Esc closes the minigame back to the bench")
+	await create_timer(0.5).timeout
+	check(lv._board.focus_t < 0.1, "and the board zooms back out")
 	# A cracked piece shows Recut and Kintsugi.
 	var second: Dictionary = q[1]
 	var g2: CutMinigame = m.cut_piece_start(int(second.index))
@@ -154,8 +159,8 @@ func _run(m: Node) -> void:
 	check(m.cut_game == null, "Done closes the minigame")
 	var row2: Control = m.cut_list.get_child(1)
 	check((row2.get_child(1) as Button).text.contains("Recut"), "cracked piece shows Recut")
-	check(row2.get_child_count() == 4 and (row2.get_child(3) as Button).text == "Kintsugi", "cracked piece shows Kintsugi")
-	check(m.cut_progress.text == "1 / 4 cut", "cracked does not count as cut")
+	check(row2.get_child_count() >= 4 and (row2.get_child(3) as Button).text == "Kintsugi", "cracked piece shows Kintsugi")
+	check(m.cut_progress.text == "0 / 4 out", "cracked does not count")
 	# Placeholder steps.
 	m.step_buttons[5].pressed.emit()
 	check(m.step == 5 and m.edge_card.visible and not m.soon_card.visible, "Grind shows the Edge Run queue")
