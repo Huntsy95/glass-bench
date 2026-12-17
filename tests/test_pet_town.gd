@@ -140,6 +140,14 @@ func _init() -> void:
 	check(not v._card_btn.disabled, "unlock enabled when affordable")
 	v._card_btn.pressed.emit()
 	check(m.pet_town.has_building("bank"), "unlock buys the bank")
+	var crow := v.walkers.get_child(0) as ScreenPet
+	check(crow.quirks.has("checkbook"), "bank gives the crow a checkbook act: %s" % [crow.quirks])
+	check(not crow.quirks.has("stick"), "no stick before the Nest Tower")
+	crow.play_quirk("coin")
+	check(not crow.walking and crow.quirk.get("prop", "") == "coin", "a quirk stops the walk")
+	for i in 40:
+		crow.step(0.1)
+	check(crow.quirk.is_empty(), "the quirk ends after a few seconds")
 	# left click on a pet: its own buildings plus the bank row, no strip
 	(v.walkers.get_child(0) as ScreenPet).clicked.emit()
 	await create_timer(0.4).timeout

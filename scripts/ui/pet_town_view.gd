@@ -27,6 +27,7 @@ var _floaters: Array = []  ## [text, position, age]
 var _upg_box: VBoxContainer
 var focus_pet := ""  ## "" = the whole town strip; a pet id = that pet's own buildings on the floor
 var hover := ""
+var pinned := ""  ## building whose card was clicked: it stays open until a click elsewhere or Esc
 var scroll := 0.0
 var _tween: Tween
 var _card: PanelContainer
@@ -87,7 +88,7 @@ func _ready() -> void:
 	_upg_box.add_theme_constant_override("separation", 2)
 	vb.add_child(_upg_box)
 	_card.mouse_exited.connect(func() -> void:
-		if not _card.get_global_rect().has_point(get_global_mouse_position()):
+		if pinned == "" and not _card.get_global_rect().has_point(get_global_mouse_position()) and not _in_corridor(get_local_mouse_position()):
 			_set_hover(""))
 	add_child(_card)
 	_show_check = CheckBox.new()
@@ -151,6 +152,32 @@ func sync_walkers() -> void:
 	for k in have:
 		have[k].queue_free()
 	_place_walkers()
+	sync_quirks()
+
+
+## Idle acts per pet: [house prop, work prop]; any pet does the Bank checkbook and Vault gold bar.
+const QUIRK_PROPS := {"crow": ["stick", "coin"], "spider": ["thread", "thread"], "bench_bot": ["battery", "bolt"],
+	"songbird": ["stick", "note"], "gecko": ["leaf", "leaf"], "shop_dog": ["bone", "bone"], "cat": ["fish", "yarn"],
+	"goblin": ["gear", "gear"]}
+
+
+## What each walker can do now, from the buildings that are owned.
+func sync_quirks() -> void:
+	if walkers == null:
+		return
+	for w in walkers.get_children():
+		var pid := String(w.name)
+		var props: Array = QUIRK_PROPS.get(pid, ["coin", "coin"])
+		var list: Array = []
+		var bs := PetTown.pet_buildings(pid)
+		for i in bs.size():
+			if town.has_building(bs[i]) and i < props.size():
+				list.append(props[i])
+		if town.has_building("bank"):
+			list.append("checkbook")
+		if town.has_building("vault"):
+			list.append("goldbar")
+		(w as ScreenPet).set_quirks(list)
 
 
 func _place_walkers() -> void:
@@ -237,6 +264,7 @@ func open() -> void:
 func close() -> void:
 	if not visible:
 		return
+	pinned = ""
 	_set_hover("")
 	_unfocus_walker()
 	town.save()
@@ -378,7 +406,38 @@ func _layout_controls() -> void:
 		_place_card()
 
 
+## The gap between a building and its card: crossing it on the way to Buy must not close the card.
+func _in_corridor(p: Vector2) -> bool:
+	if _card_id == "" or not _card.visible:
+		return false
+	var i := lots().find(_card_id)
+	if i < 0:
+		return false
+	var r := lot_rect(i)
+	var c := _card.get_rect()
+	var top := minf(c.end.y, r.position.y)
+	var bot := maxf(c.end.y, r.position.y)
+	var x0 := maxf(r.position.x, c.position.x) - 12.0
+	var x1 := minf(r.end.x, c.end.x) + 12.0
+	return Rect2(Vector2(minf(x0, x1), top - 4.0), Vector2(absf(x1 - x0), bot - top + 8.0)).has_point(p)
+
+
+func pin(id: String) -> void:
+	pinned = id
+	if id != "":
+		hover = id
+		_show_card(id)
+	else:
+		_set_hover("")
+	_layout_controls()
+	queue_redraw()
+
+
 func _set_hover(id: String) -> void:
+	if pinned != "" and id != "":
+		return  # a pinned card stays put while you look round
+	if pinned != "" and id == "":
+		return
 	if id == hover:
 		return
 	hover = id
@@ -487,7 +546,7 @@ func _place_card() -> void:
 func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
 		var id := lot_at(e.position)
-		if id == "" and _card.visible and _card.get_rect().grow(6).has_point(e.position):
+		if id == "" and _card.visible and (_card.get_rect().grow(6).has_point(e.position) or _in_corridor(e.position)):
 			return
 		_set_hover(id)
 	elif e is InputEventMouseButton and e.pressed:
@@ -500,8 +559,13 @@ func _gui_input(e: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if focus_pet != "":
 				var pid := lot_at(mb.position)
-				if pid == "":
+				if pid == "" and pinned != "":
+					pin("")  # first click off a pinned card just unpins it
+				elif pid == "":
 					close()  # a click on the blurred app puts the buildings away
+				elif pinned != pid:
+					pin(pid)  # click a building: its card stays open
+					Sfx.play("click")
 				elif not lot_owned(pid) and town.blocker(pid) == "":
 					unlock(pid)
 				elif lot_owned(pid) and PetTown.building_def(pid).get("per_pet", false):
@@ -513,14 +577,19 @@ func _gui_input(e: InputEvent) -> void:
 				close()
 			else:
 				var id := lot_at(mb.position)
-				if id != "" and not lot_owned(id) and town.blocker(id) == "":
+				if id != "" and pinned != id:
+					pin(id)
+				elif id != "" and not lot_owned(id) and town.blocker(id) == "":
 					unlock(id)
 		accept_event()
 
 
 func _unhandled_key_input(e: InputEvent) -> void:
 	if visible and e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_ESCAPE:
-		close()
+		if pinned != "":
+			pin("")
+		else:
+			close()
 		get_viewport().set_input_as_handled()
 
 
@@ -546,6 +615,7 @@ func _process(dt: float) -> void:
 
 
 func _on_town_changed() -> void:
+	sync_quirks()
 	if visible:
 		queue_redraw()
 		if _card_id != "" and _card_sig(_card_id) != _last_sig:
@@ -634,7 +704,7 @@ func _draw_pet_mode(font: Font) -> void:
 	draw_rect(chip.grow(-2), Color(panel, a))
 	draw_circle(chip.position + Vector2(13, 12), 6, Color(PetTown.currency_color(c), a))
 	draw_string(font, chip.position + Vector2(24, 17), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(text, a))
-	var hint := "Click %s to pet it  ·  hover a building for upgrades  ·  right-click a pet for the whole town  ·  Esc closes" % title
+	var hint := "Click %s to pet it  ·  hover a building for upgrades, click it to pin the card  ·  right-click a pet for the whole town  ·  Esc closes" % title
 	var hw := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 20
 	draw_rect(Rect2(Vector2(cx - hw * 0.5, top + 38), Vector2(hw, 22)), Color(ink, 0.75 * a))
 	draw_string(font, Vector2(cx - 340, top + 53), hint, HORIZONTAL_ALIGNMENT_CENTER, 680, 12, Color(text.darkened(0.1), a))

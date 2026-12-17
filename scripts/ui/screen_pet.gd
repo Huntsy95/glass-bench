@@ -32,6 +32,16 @@ var _vel := Vector2.ZERO  ## mouse velocity while held (px/s), smoothed
 var _last_move_us := 0
 var _falling := false
 var _tilt := 0.0
+## Little idle acts the pet's buildings unlock ("coin", "stick", "checkbook"...). One plays every
+## couple of minutes: it stops, does the act, then walks on.
+var quirks: Array = []
+var quirk := {}  ## the act playing now: {prop, t}
+var _quirk_wait := 0.0
+const QUIRK_SECS := 2.8
+const QUIRK_FIRST := Vector2(25.0, 45.0)  ## seconds before the first act after unlocking one
+const QUIRK_EVERY := Vector2(90.0, 150.0)
+## Acts that are read/held up rather than picked off the floor.
+const HELD_PROPS := ["checkbook", "goldbar", "note"]
 
 
 func _init() -> void:
@@ -41,6 +51,41 @@ func _init() -> void:
 	size = custom_minimum_size
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	tooltip_text = ""
+
+
+func set_quirks(list: Array) -> void:
+	var had := not quirks.is_empty()
+	quirks = list.duplicate()
+	if not had and not quirks.is_empty():
+		_quirk_wait = _rng.randf_range(QUIRK_FIRST.x, QUIRK_FIRST.y)
+
+
+## Start an act now (also used by tests and the town view).
+func play_quirk(prop: String) -> void:
+	quirk = {"prop": prop, "t": 0.0}
+	walking = false
+	_state_left = QUIRK_SECS
+	queue_redraw()
+
+
+func _step_quirk(dt: float) -> void:
+	if not quirk.is_empty():
+		quirk.t = float(quirk.t) + dt
+		var t: float = quirk.t
+		walking = false
+		_state_left = 0.5
+		if not HELD_PROPS.has(String(quirk.prop)):  # peck: lean down twice, then straighten
+			_tilt = facing * 0.32 * maxf(0.0, sin(clampf(t / 1.0, 0.0, 1.0) * TAU)) if t < 1.0 else lerpf(_tilt, 0.0, minf(1.0, dt * 8.0))
+		if t >= QUIRK_SECS:
+			quirk = {}
+			_tilt = 0.0
+			_quirk_wait = _rng.randf_range(QUIRK_EVERY.x, QUIRK_EVERY.y)
+		return
+	if quirks.is_empty() or frozen:
+		return
+	_quirk_wait -= dt
+	if _quirk_wait <= 0.0:
+		play_quirk(String(quirks[_rng.randi() % quirks.size()]))
 
 
 func _origin() -> Vector2:
@@ -139,9 +184,11 @@ func step(dt: float) -> void:
 		walking = false
 		_state_left = 1.0
 	if _falling:
+		quirk = {}
 		_fly(dt)
 		queue_redraw()
 		return
+	_step_quirk(dt)
 	super.step(dt)
 
 
@@ -237,6 +284,137 @@ func _draw() -> void:
 					draw_colored_polygon(PackedVector2Array([tr, tr + dvec, br + dvec, br]), col.darkened(0.3))
 				draw_rect(Rect2(p, Vector2(PX, PX)), col if front else col.darkened(0.12))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if not quirk.is_empty():
+		_draw_quirk(_origin())
 	for h in _hearts:
 		var a: float = 1.0 - h[0]
 		_heart(Vector2(size.x * 0.5 + h[1], _origin().y - 10.0 - h[0] * 26.0), Color(Color("f2557a"), a))
+
+
+
+# ---------- idle acts ----------
+
+## Where the eyes are on the front face (px, untilted), for the reading glasses.
+func _eyes(o: Vector2) -> Array:
+	var out: Array = []
+	for y in H:
+		for x in W:
+			if _cell(x, y) == "e":
+				out.append(o + Vector2(x * PX + PX * 0.5, y * PX + PX * 0.5))
+	return out
+
+
+func _draw_quirk(o: Vector2) -> void:
+	var t: float = quirk.t
+	var prop := String(quirk.prop)
+	var front_x := o.x + (W * PX + 6.0 if facing > 0 else -8.0)
+	var ground := o.y + H * PX - 3.0
+	var fade := clampf((QUIRK_SECS - t) / 0.3, 0.0, 1.0)
+	if HELD_PROPS.has(prop):
+		# out it comes, a good look, then away again
+		var up := clampf(t / 0.35, 0.0, 1.0)
+		var at := Vector2(front_x, o.y + H * PX * 0.55 - 6.0 * up)
+		if prop == "checkbook":
+			var eyes := _eyes(o)
+			if t > 0.3 and t < QUIRK_SECS - 0.3:
+				for e in eyes:
+					draw_arc(e, PX * 1.1, 0, TAU, 14, ink, 2.0, true)
+					draw_circle(e, PX * 1.0, Color(0.85, 0.95, 1.0, 0.25))
+				if eyes.size() >= 2:
+					draw_line(eyes[0] + Vector2(PX * 1.1, 0), eyes[1] - Vector2(PX * 1.1, 0), ink, 2.0)
+			var open := clampf((t - 0.4) / 0.25, 0.0, 1.0) * clampf((QUIRK_SECS - 0.35 - t) / 0.25, 0.0, 1.0)
+			_prop_checkbook(at, open, fade)
+		elif prop == "goldbar":
+			_prop_goldbar(at + Vector2(0, -2.0 * sin(t * 9.0)), fade)
+		else:
+			_prop_note(at + Vector2(0, -10.0 * t), fade)
+		return
+	# peck props: on the ground, picked up at the second peck, carried, then tucked away
+	var lift := clampf((t - 0.8) / 0.4, 0.0, 1.0)
+	var mouth := Vector2(front_x - facing * 4.0, o.y + H * PX * 0.5)
+	var at2 := Vector2(front_x, ground).lerp(mouth, lift)
+	_prop(prop, at2, fade)
+
+
+func _prop(prop: String, c: Vector2, a: float) -> void:
+	var k := Color(ink, a)
+	match prop:
+		"coin":
+			draw_circle(c, 5.5, k)
+			draw_circle(c, 4.0, Color(Color("f2c14b"), a))
+			draw_line(c + Vector2(-1.5, -2), c + Vector2(-1.5, 2), Color(1, 1, 0.8, a), 1.5)
+		"stick":
+			draw_line(c + Vector2(-8, 3), c + Vector2(8, -3), k, 4.5)
+			draw_line(c + Vector2(-8, 3), c + Vector2(8, -3), Color(Color("8a5a35"), a), 2.5)
+			draw_line(c + Vector2(2, -1), c + Vector2(5, -6), Color(Color("8a5a35"), a), 2.0)
+		"bolt":
+			draw_rect(Rect2(c - Vector2(4, 4), Vector2(8, 5)), k)
+			draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 3)), Color(Color("aab3c2"), a))
+			draw_line(c + Vector2(0, 1), c + Vector2(0, 8), k, 3.0)
+		"battery":
+			draw_rect(Rect2(c - Vector2(5, 3.5), Vector2(10, 7)), k)
+			draw_rect(Rect2(c - Vector2(4, 2.5), Vector2(8, 5)), Color(Color("6bd18f"), a))
+			draw_rect(Rect2(c + Vector2(5, -1.5), Vector2(2, 3)), k)
+		"bone":
+			draw_line(c + Vector2(-6, 0), c + Vector2(6, 0), k, 5.0)
+			for e in [-6.0, 6.0]:
+				draw_circle(c + Vector2(e, -2), 3.0, k)
+				draw_circle(c + Vector2(e, 2), 3.0, k)
+				draw_circle(c + Vector2(e, -2), 2.0, Color(Color("f4efe2"), a))
+				draw_circle(c + Vector2(e, 2), 2.0, Color(Color("f4efe2"), a))
+			draw_line(c + Vector2(-6, 0), c + Vector2(6, 0), Color(Color("f4efe2"), a), 3.0)
+		"yarn":
+			draw_circle(c, 6.0, k)
+			draw_circle(c, 4.8, Color(Color("f28aa0"), a))
+			draw_arc(c, 3.0, 0.3, 2.6, 8, Color(1, 1, 1, 0.6 * a), 1.0)
+			draw_line(c + Vector2(4, 3), c + Vector2(10, 6), Color(Color("f28aa0"), a), 1.5)
+		"leaf":
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-7, 0), c + Vector2(0, -4), c + Vector2(7, 0), c + Vector2(0, 4)]), Color(Color("5cb85c"), a))
+			draw_line(c + Vector2(-7, 0), c + Vector2(7, 0), k, 1.0)
+		"fish":
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-6, 0), c + Vector2(0, -4), c + Vector2(5, 0), c + Vector2(0, 4)]), Color(Color("7fb3e0"), a))
+			draw_colored_polygon(PackedVector2Array([c + Vector2(5, 0), c + Vector2(9, -3), c + Vector2(9, 3)]), Color(Color("7fb3e0"), a))
+			draw_circle(c + Vector2(-3, -1), 1.0, k)
+		"gear":
+			for i in 8:
+				var d := Vector2.from_angle(TAU * i / 8.0)
+				draw_line(c + d * 3.0, c + d * 7.0, k, 3.0)
+			draw_circle(c, 5.0, k)
+			draw_circle(c, 3.8, Color(Color("9aa3b2"), a))
+			draw_circle(c, 1.4, k)
+		"thread":
+			draw_rect(Rect2(c - Vector2(4, 5), Vector2(8, 10)), k)
+			draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Color(Color("f4f1e6"), a))
+			draw_line(c + Vector2(3, 0), c + Vector2(9, 5), Color(Color("f4f1e6"), a), 1.0)
+		_:
+			draw_circle(c, 4.0, Color(Color("cfc6b8"), a))
+
+
+func _prop_checkbook(c: Vector2, open: float, a: float) -> void:
+	var w := 14.0 + 12.0 * open
+	var r := Rect2(c - Vector2(w * 0.5, 8), Vector2(w, 14))
+	draw_rect(r.grow(1.5), Color(ink, a))
+	draw_rect(r, Color(Color("cfe8c8"), a))
+	if open > 0.3:
+		draw_line(Vector2(r.get_center().x, r.position.y), Vector2(r.get_center().x, r.end.y), Color(ink, 0.6 * a), 1.0)
+		for i in 3:
+			var y := r.position.y + 4.0 + i * 3.5
+			draw_line(Vector2(r.position.x + 2, y), Vector2(r.get_center().x - 2, y), Color(ink, 0.5 * a), 1.0)
+			draw_line(Vector2(r.get_center().x + 2, y), Vector2(r.end.x - 3, y), Color(ink, 0.5 * a), 1.0)
+		draw_string(get_theme_default_font(), Vector2(r.end.x - 9, r.end.y - 2), "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(Color("2f8f46"), a))
+	else:
+		draw_rect(Rect2(r.position + Vector2(2, 3), Vector2(r.size.x - 4, 2)), Color(Color("2f8f46"), a))
+
+
+func _prop_goldbar(c: Vector2, a: float) -> void:
+	var pts := PackedVector2Array([c + Vector2(-8, 4), c + Vector2(8, 4), c + Vector2(5, -3), c + Vector2(-5, -3)])
+	draw_colored_polygon(pts, Color(ink, a))
+	var inner := PackedVector2Array([c + Vector2(-6.5, 3), c + Vector2(6.5, 3), c + Vector2(4, -2), c + Vector2(-4, -2)])
+	draw_colored_polygon(inner, Color(Color("f2c14b"), a))
+	draw_line(c + Vector2(-3, -1), c + Vector2(2, -1), Color(1, 1, 0.85, a), 1.0)
+
+
+func _prop_note(c: Vector2, a: float) -> void:
+	draw_circle(c + Vector2(-2, 4), 3.0, Color(ink, a))
+	draw_line(c + Vector2(1, 4), c + Vector2(1, -6), Color(ink, a), 2.0)
+	draw_line(c + Vector2(1, -6), c + Vector2(6, -3), Color(ink, a), 2.0)
