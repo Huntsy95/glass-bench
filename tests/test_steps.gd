@@ -226,18 +226,6 @@ func _run(m: Node) -> void:
 	m.show_step(0)
 
 
-## Straight rough cuts hugging piece `idx`'s box, tight where a neighbour sits close.
+## Straight rough cuts round piece `idx` (tests/rough_helper.gd).
 func _rough_cut(lv: LayoutView, idx: int) -> void:
-	lv.gid = lv._glass_of[idx]
-	var b := SheetLayout.bounds_of(lv._placement(idx).poly_world)
-	var c0 := b.get_center()
-	var sz: Vector2 = lv._sheet_of(idx).size
-	for sd in [1.0, -1.0]:
-		for off in [0.3, 0.1, 0.02, 0.0]:
-			var x: float = (b.end.x if sd > 0 else b.position.x) + off * sd
-			if x > 0.1 and x < sz.x - 0.1 and lv.apply_break(Vector2(x, c0.y), Vector2(x, c0.y + 1)) == "ok":
-				break
-		for off in [0.3, 0.1, 0.02, 0.0]:
-			var y: float = (b.end.y if sd > 0 else b.position.y) + off * sd
-			if y > 0.1 and y < sz.y - 0.1 and lv.apply_break(Vector2(c0.x, y), Vector2(c0.x + 1, y)) == "ok":
-				break
+	preload("res://tests/rough_helper.gd").rough_cut(lv, idx)

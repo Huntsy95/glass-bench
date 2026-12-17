@@ -142,7 +142,7 @@
 		{
 			"id": "cut",
 			"title": "Cut piece #1",
-			"body": "Your placed pieces wait here in number order. First rough cut: press Start rough cut (or B) and drag straight lines across the glass. Each one breaks edge to edge, like snapping a scored line. Free a blank around piece #1 inside its dashed box, then double-click it: the bench zooms in, you score the real shape and it pops out of the blank.",
+			"body": "Your placed pieces wait here in number order. First rough cut: press Start rough cut (or B) and drag straight lines across the glass. Each one breaks edge to edge, like snapping a scored line. Free a blank around piece #1 inside its dashed padding line (press T to trace curves and save glass), then double-click it: the bench zooms in, you score the real shape and it pops out of the blank.",
 			"body_designer": "In Artisan mode you cut right on this sheet: rough cut a blank around a piece with straight breaks, then double-click it to score the real shape.",
 			"target": [
 				"cut_start",

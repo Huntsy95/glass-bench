@@ -3132,7 +3132,7 @@ func _open_hint(number: int) -> String:
 			idx = i
 	if idx >= 0 and layout_view.blank_state(idx) == "ready":
 		return "Piece #%d is free in its blank: double-click it or press its button to shape cut." % number
-	return "Rough cut piece #%d out of the stock: press B and drag straight lines across the glass until it sits in its own blank (dashed box). Then shape cut it." % number
+	return "Rough cut piece #%d out of the stock: press B and break straight lines (or T for a trace) across the glass until it sits in its own blank inside the dashed padding. Then shape cut it." % number
 
 
 func cut_refresh() -> void:

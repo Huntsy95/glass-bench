@@ -141,3 +141,143 @@ static func area(p: PackedVector2Array) -> float:
 		s += p[i].x * q.y - q.x * p[i].y
 	return s * 0.5
 
+
+
+## --- Traced rough cuts --------------------------------------------------------------------------
+## A traced score is a freehand path. Glass still breaks edge to edge, so the path's ends run on
+## straight along their last direction until they leave the fragment. Bends carry break risk:
+## tight bends and long sweeps can make the break run off straight instead.
+
+const TRACE_STEP := 0.06  ## inches between kept trace points
+const TRACE_SIMPLIFY := 0.025  ## Douglas-Peucker tolerance, inches
+const TRACE_KERF := 0.004  ## half-width of the cut a trace splits along (keeps parts apart)
+const SAFE_R := 1.5  ## inches: bends gentler than this radius are free
+const RISK_MAX := 0.9
+
+
+## Raw mouse samples (inches) -> a clean path: spaced out, then simplified.
+static func clean_trace(raw: PackedVector2Array) -> PackedVector2Array:
+	var spaced := PackedVector2Array()
+	for p in raw:
+		if spaced.is_empty() or spaced[spaced.size() - 1].distance_to(p) >= TRACE_STEP:
+			spaced.append(p)
+	if raw.size() > 0 and spaced.size() > 0 and spaced[spaced.size() - 1] != raw[raw.size() - 1] and spaced[spaced.size() - 1].distance_to(raw[raw.size() - 1]) > 0.01:
+		spaced.append(raw[raw.size() - 1])
+	return _dp(spaced, TRACE_SIMPLIFY)
+
+
+static func _dp(pts: PackedVector2Array, tol: float) -> PackedVector2Array:
+	if pts.size() < 3:
+		return pts
+	var a := pts[0]
+	var b := pts[pts.size() - 1]
+	var far_i := -1
+	var far_d := 0.0
+	for i in range(1, pts.size() - 1):
+		var d := Geometry2D.get_closest_point_to_segment(pts[i], a, b).distance_to(pts[i])
+		if d > far_d:
+			far_d = d
+			far_i = i
+	if far_d <= tol:
+		return PackedVector2Array([a, b])
+	var left := _dp(pts.slice(0, far_i + 1), tol)
+	var right := _dp(pts.slice(far_i), tol)
+	left.remove_at(left.size() - 1)
+	left.append_array(right)
+	return left
+
+
+## The path with both ends carried on straight far past the glass (edge to edge).
+static func extend_path(path: PackedVector2Array) -> PackedVector2Array:
+	if path.size() < 2:
+		return path
+	var out := path.duplicate()
+	var n := out.size()
+	var d0 := (out[0] - out[1]).normalized()
+	var d1 := (out[n - 1] - out[n - 2]).normalized()
+	out.insert(0, out[0] + d0 * FAR)
+	out.append(out[out.size() - 1] + d1 * FAR)
+	return out
+
+
+## Does the path cross itself? (A score can't.)
+static func self_crosses(path: PackedVector2Array) -> bool:
+	for i in path.size() - 1:
+		for j in range(i + 2, path.size() - 1):
+			if Geometry2D.segment_intersects_segment(path[i], path[i + 1], path[j], path[j + 1]) != null:
+				return true
+	return false
+
+
+## The stretch of the (extended) path that lies on `frag`.
+static func trace_chords(frag: PackedVector2Array, ext: PackedVector2Array) -> Array:
+	return Geometry2D.intersect_polyline_with_polygon(ext, frag)
+
+
+## `frag` split along the extended path (a hair-thin cut). One part back means it missed.
+static func split_path(frag: PackedVector2Array, ext: PackedVector2Array) -> Array:
+	var thin := Geometry2D.offset_polyline(ext, TRACE_KERF, Geometry2D.JOIN_MITER, Geometry2D.END_BUTT)
+	if thin.is_empty():
+		return [frag]
+	var parts: Array = [frag]
+	for t in thin:
+		var next: Array = []
+		for q in parts:
+			for r in Geometry2D.clip_polygons(q, t):
+				if not Geometry2D.is_polygon_clockwise(r) == Geometry2D.is_polygon_clockwise(q):
+					continue  # a hole can't happen on an edge-to-edge cut; drop strays
+				if absf(area(r)) > 1e-3:
+					next.append(r)
+		parts = next
+	return parts if parts.size() >= 2 else [frag]
+
+
+## True when the extended path runs through the inside of `piece` within `frag`.
+static func trace_hits_piece(frag: PackedVector2Array, ext: PackedVector2Array, piece: PackedVector2Array) -> bool:
+	var inner := Geometry2D.offset_polygon(piece, -PIECE_TOL)
+	if inner.is_empty():
+		return false
+	for c in trace_chords(frag, ext):
+		for q in inner:
+			if not Geometry2D.intersect_polyline_with_polygon(c, q).is_empty():
+				return true
+	return false
+
+
+## Chance (0..RISK_MAX) that a traced break runs off. Each bend tighter than SAFE_R adds risk,
+## more the tighter it is; a long total sweep adds a little too. Straight traces are free.
+static func trace_risk(path: PackedVector2Array) -> float:
+	if path.size() < 3:
+		return 0.0
+	var risk := 0.0
+	var sweep := 0.0
+	for i in range(1, path.size() - 1):
+		var a := path[i - 1]
+		var b := path[i]
+		var c := path[i + 1]
+		var turn := absf((b - a).angle_to(c - b))
+		sweep += turn
+		var seg := 0.5 * (a.distance_to(b) + b.distance_to(c))
+		if turn < 1e-3 or seg < 1e-4:
+			continue
+		var r := seg / turn  # local bend radius
+		if r < SAFE_R:
+			var t := (SAFE_R - r) / SAFE_R
+			risk += t * t * turn * 0.45
+	risk += maxf(0.0, rad_to_deg(sweep) - 90.0) / 900.0
+	return clampf(risk, 0.0, RISK_MAX)
+
+
+## Where the tightest bend is (for the warning marker), or Vector2.INF on a straight path.
+static func tightest_bend(path: PackedVector2Array) -> Vector2:
+	var best := INF
+	var at := Vector2.INF
+	for i in range(1, path.size() - 1):
+		var turn := absf((path[i] - path[i - 1]).angle_to(path[i + 1] - path[i]))
+		if turn < 1e-3:
+			continue
+		var r := 0.5 * (path[i - 1].distance_to(path[i]) + path[i].distance_to(path[i + 1])) / turn
+		if r < best:
+			best = r
+			at = path[i]
+	return at if best < SAFE_R else Vector2.INF

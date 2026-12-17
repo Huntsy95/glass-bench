@@ -55,6 +55,7 @@ var _break_btn: Button
 var _place_btn: Button
 var _complete_btn: Button
 var _opts_btn: Button
+var _trace_btn: Button
 var _opts_pop: PopupPanel
 var _hint: Label
 var _off_btn: CheckButton
@@ -66,7 +67,8 @@ var tool_mode := "place"  ## "place" (drag pieces) or "break" (drag break lines)
 var finished: Array = []  ## piece indices cut out and freed, in the order they came out
 var waste_area := 0.0  ## sq in thrown away while breaking pieces out
 var done_sheets := {}  ## glass_id -> completed sheets (kept for stats and the cut list)
-const BLANK_MARGIN := 1.0  ## default inches a rough-cut blank may reach past its piece (cut.blank_margin)
+const BLANK_MARGIN := 0.25  ## default padding (inches) a rough-cut blank may keep round its piece (cut.blank_margin)
+const BLANK_SLACK := 0.15  ## sq in of glass allowed past the padding (corners of straight cuts)
 var _ready_seen := {}  ## piece index -> true once its blank was announced ready
 var _stock_provided := false  ## true once set_stock() was called; the offcut controls stay hidden until then
 # Auto-place options. Changing one while auto-place is on re-packs live (debounced).
@@ -179,10 +181,10 @@ class Board extends Control:
 			if String(pl.get("cut", "")) != "":
 				continue
 			var i := int(pl.index)
-			var bx: Rect2 = view.blank_box(i)
-			var c := [bx.position, Vector2(bx.end.x, bx.position.y), bx.end, Vector2(bx.position.x, bx.end.y)]
-			for e in 4:
-				out.append([c[e], c[(e + 1) % 4], "blank"])
+			var z: PackedVector2Array = view.blank_zone(i)
+			for e in z.size():  # straight stretches of the padding line
+				if z[e].distance_to(z[(e + 1) % z.size()]) >= 0.5:
+					out.append([z[e], z[(e + 1) % z.size()], "blank"])
 			var pb := SheetLayout.bounds_of(pl.poly_world)
 			var pc := [pb.position, Vector2(pb.end.x, pb.position.y), pb.end, Vector2(pb.position.x, pb.end.y)]
 			for e in 4:
@@ -220,7 +222,7 @@ class Board extends Control:
 				for o in sh.placements:
 					if o != pl and String(o.get("cut", "")) == "" and Geometry2D.is_point_in_polygon(GlassAssign.interior_point(o.poly_world), q):
 						alone = false
-				if alone and view.blank_box(i).grow(0.01).encloses(SheetLayout.bounds_of(q)):
+				if alone and view.fits_blank(i, q):
 					out.append(i)
 		return out
 
@@ -488,6 +490,9 @@ class Board extends Control:
 			if h != hover:
 				hover = h
 				queue_redraw()
+		if view.rough_style == "trace":
+			if _trace_input(ev):
+				return
 		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
 			if ev.pressed:
 				grab_focus()
@@ -511,6 +516,86 @@ class Board extends Control:
 			queue_redraw()
 		elif ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_RIGHT and ev.pressed:
 			view.set_tool_mode("place")
+
+	## Freehand rough cut: hold and draw, release to break. Returns true when it used the event.
+	func _trace_input(ev: InputEvent) -> bool:
+		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+			if ev.pressed:
+				grab_focus()
+				brk = {"trace": PackedVector2Array([to_in(ev.position)])}
+				_trace_preview()
+			elif brk.has("trace"):
+				var raw: PackedVector2Array = brk.trace
+				raw.append(to_in(ev.position))
+				brk = {}
+				var r: Dictionary = view.apply_trace(raw)
+				match String(r.res):
+					"piece":
+						Sfx.play("error")
+						view.flash("That trace (or its straight run-out to the edges) goes through a piece.")
+					"cross":
+						Sfx.play("error")
+						view.flash("A score can't cross itself.")
+					"miss":
+						view.flash("Start the trace on the glass and draw across it.")
+			queue_redraw()
+			return true
+		if ev is InputEventMouseMotion and brk.has("trace"):
+			var t: PackedVector2Array = brk.trace
+			var p := to_in(ev.position)
+			if t[t.size() - 1].distance_to(p) >= 0.02:
+				t.append(p)
+				brk.trace = t
+				_trace_preview()
+			queue_redraw()
+			return true
+		return false
+
+	## Live trace read-out: cleaned path, run-out, risk, pieces it would free, blocked or not.
+	func _trace_preview() -> void:
+		var path := BreakOut.clean_trace(brk.trace)
+		brk.path = path
+		brk.ext = BreakOut.extend_path(path) if path.size() >= 2 else PackedVector2Array()
+		brk.risk = BreakOut.trace_risk(path)
+		brk.bend = BreakOut.tightest_bend(path)
+		brk.bad = false
+		brk.frees = []
+		var sh: Variant = sheet()
+		if sh == null or path.size() < 2:
+			return
+		var fr: Array = view.frags(sh)
+		var k := BreakOut.fragment_at(fr, path[0])
+		if k < 0:
+			return
+		brk.frag = fr[k]
+		brk.bad = BreakOut.self_crosses(path)
+		for pl in sh.placements:
+			if String(pl.get("cut", "")) != "free" and BreakOut.trace_hits_piece(fr[k], brk.ext, pl.poly_world):
+				brk.bad = true
+		if not brk.bad:
+			brk.frees = _frees_in(BreakOut.split_path(fr[k], brk.ext))
+
+	## Pieces that would sit alone in a small enough blank among `parts`.
+	func _frees_in(parts: Array) -> Array:
+		var sh: Variant = sheet()
+		var out: Array = []
+		if parts.size() < 2:
+			return out
+		for pl in sh.placements:
+			var i := int(pl.index)
+			if String(pl.get("cut", "")) != "" or view.blank_state(i) == "ready":
+				continue
+			var ip := GlassAssign.interior_point(pl.poly_world)
+			for q in parts:
+				if not Geometry2D.is_point_in_polygon(ip, q):
+					continue
+				var alone := true
+				for o in sh.placements:
+					if o != pl and String(o.get("cut", "")) == "" and Geometry2D.is_point_in_polygon(GlassAssign.interior_point(o.poly_world), q):
+						alone = false
+				if alone and view.fits_blank(i, q):
+					out.append(i)
+		return out
 
 	func _aim_to(p: Vector2, shift: bool, alt: bool) -> void:
 		var r := aim(brk.raw_a, p, shift, alt)
@@ -722,7 +807,7 @@ class Board extends Control:
 			var size: Vector2 = sh.size if sh != null else view.cur_size()
 			var st := "%s x %s in  (%s %d of %d)" % [_n(size.x), _n(size.y), "offcut" if irregular else "sheet", view.sheet_i + 1, maxi(1, view.sheets().size())]
 			draw_string(font, Vector2(r.end.x - font.get_string_size(st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x, ay + 5), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dim)
-			if sh != null and sh.has("frags") and (not (sh.breaks as Array).is_empty() or (sh.frags as Array).size() != 1):
+			if sh != null and sh.has("frags") and (not (sh.breaks as Array).is_empty() or not (sh.get("traces", []) as Array).is_empty() or (sh.frags as Array).size() != 1):
 				_draw_frags(sh, gcol, ink, r)
 			if sh != null:
 				for pl in sh.placements:
@@ -741,15 +826,16 @@ class Board extends Control:
 							ring.append(ppx[0])
 							draw_polyline(ring, view.accent(), 3.0, true)
 						elif bs == "big" or bs == "shared":  # the box the blank has to fit in
-							var bx: Rect2 = view.blank_box(int(pl.index)).intersection(Rect2(Vector2.ZERO, sh.size))
-							var p0 := to_px(bx.position)
-							var p1 := to_px(bx.end)
+							var zp := _poly_px(view.blank_zone(int(pl.index)))
 							var hot := hover == int(pl.index)
-							var cs4 := [p0, Vector2(p1.x, p0.y), p1, Vector2(p0.x, p1.y), p0]
-							for e in 4:  # pale under dark so it reads on any glass
-								draw_line(cs4[e], cs4[e + 1], Color(1, 1, 1, 0.35 if hot else 0.2), 3.5)
-								draw_dashed_line(cs4[e], cs4[e + 1], Color(ink, 0.95 if hot else 0.6), 2.0 if hot else 1.5, 6.0)
-			if not brk.is_empty() and sh != null:
+							for e in zp.size():  # pale under dark so it reads on any glass
+								var q0 := zp[e]
+								var q1 := zp[(e + 1) % zp.size()]
+								draw_line(q0, q1, Color(1, 1, 1, 0.35 if hot else 0.12), 3.5)
+								draw_dashed_line(q0, q1, Color(ink, 0.95 if hot else 0.4), 2.0 if hot else 1.2, 6.0)
+			if brk.has("trace") and sh != null:
+				_draw_trace_preview(ink)
+			elif not brk.is_empty() and sh != null:
 				var fr: Array = view.frags(sh)
 				var fk := BreakOut.fragment_at(fr, brk.a)
 				var col := Color(1, 1, 1, 0.9)
@@ -776,7 +862,7 @@ class Board extends Control:
 					elif not (brk.get("frees", []) as Array).is_empty():
 						tag = "frees #%s" % ", #".join((brk.frees as Array).map(func(i): return str(view.numbers[i]) if i < view.numbers.size() else str(i + 1)))
 					elif String(brk.snap) != "":
-						tag = {"blank": "on the blank box", "hug": "hugs the piece", "edge": "along a piece edge"}.get(String(brk.snap), "")
+						tag = {"blank": "on the padding line", "hug": "hugs the piece", "edge": "along a piece edge"}.get(String(brk.snap), "")
 					if tag != "":
 						_tag(to_px(brk.b) + Vector2(14, -10), tag, col)
 		_draw_anims(ink)
@@ -784,7 +870,7 @@ class Board extends Control:
 			var hp: Dictionary = view._placement(hover)
 			if not hp.is_empty() and view._sheet_of(hover) == sh and String(hp.get("cut", "")) == "":
 				var st: String = view.blank_state(hover)
-				var txt: String = {"ready": "Ready: double-click or Enter to shape cut", "big": "Rough cut closer: fit the dashed box",
+				var txt: String = {"ready": "Ready: double-click or Enter to shape cut", "big": "Rough cut closer: inside the dashed padding",
 					"shared": "Rough cut between it and its neighbour", "off": "Crosses a break: move it onto one piece of glass"}.get(st, "")
 				if txt != "":
 					var hb := SheetLayout.bounds_of(_poly_px(hp.poly_world))
@@ -829,6 +915,13 @@ class Board extends Control:
 			var fc := fp.duplicate()
 			fc.append(fp[0])
 			draw_polyline(fc, ink, 2.0, true)
+		var sheet_poly: PackedVector2Array = sh.outline if sh.has("outline") else GlassStock.rect_poly(sh.size)
+		for t in sh.get("traces", []):
+			for c in Geometry2D.intersect_polyline_with_polygon(BreakOut.extend_path(t), sheet_poly):
+				var cp := PackedVector2Array()
+				for q in c:
+					cp.append(to_px(q))
+				draw_polyline(cp, Color("f4f1e6", 0.6), 1.0, true)
 		for bl in sh.breaks:
 			for f in sh.frags:
 				for c in BreakOut.chords(f, bl[0], bl[1]):
@@ -883,6 +976,36 @@ class Board extends Control:
 					for q in f:
 						fp.append(rr.position + q * sc + off2)
 					draw_colored_polygon(fp, Color(view.glass_color(view.gid), 1.0 - t))
+
+	func _draw_trace_preview(_ink: Color) -> void:
+		var path: PackedVector2Array = brk.get("path", PackedVector2Array())
+		var risk: float = brk.get("risk", 0.0)
+		var col := Color("e0443c") if bool(brk.get("bad", false)) else (Color(1, 1, 1, 0.95) if risk < 0.05 else Color("f2b84b") if risk < 0.3 else Color("ff7a3d"))
+		for i in brk.get("frees", []):
+			var fp := _poly_px(view._placement(i).poly_world)
+			_fill(fp, Color(view.accent(), 0.35))
+		var raw: PackedVector2Array = brk.trace
+		if raw.size() >= 2:
+			var rp := PackedVector2Array()
+			for q in raw:
+				rp.append(to_px(q))
+			draw_polyline(rp, Color(col, 0.35), 1.0, true)
+		if path.size() >= 2:
+			var pp := PackedVector2Array()
+			for q in path:
+				pp.append(to_px(q))
+			draw_polyline(pp, col, 2.5, true)
+			if brk.has("frag"):
+				for c in BreakOut.trace_chords(brk.frag, brk.ext):
+					for e in (c as PackedVector2Array).size() - 1:
+						draw_dashed_line(to_px(c[e]), to_px(c[e + 1]), Color(col, 0.8), 1.5, 7.0)
+			var bend: Vector2 = brk.get("bend", Vector2.INF)
+			if bend != Vector2.INF and risk >= 0.05:
+				draw_arc(to_px(bend), 9.0, 0.0, TAU, 20, Color("ff7a3d"), 2.0, true)
+			var tag := "goes through a piece" if bool(brk.bad) else ("%d%% break risk" % roundi(risk * 100.0) if risk >= 0.01 else "safe curve")
+			if not (brk.get("frees", []) as Array).is_empty() and not bool(brk.bad):
+				tag += "  ·  frees #%s" % ", #".join((brk.frees as Array).map(func(i): return str(view._num_of(i))))
+			_tag(to_px(path[path.size() - 1]) + Vector2(14, -10), tag, col)
 
 	## A small label with a dark backing (hover help, rough cut aim).
 	func _tag(at: Vector2, txt: String, col: Color) -> void:
@@ -1006,6 +1129,9 @@ func ink() -> Color:
 
 
 var last_flash := ""
+var rough_style := "line"  ## rough cut: "line" (straight, snaps) or "trace" (freehand, T toggles)
+var trace_roll := -1.0  ## tests: force the break-risk roll (0..1); -1 = random
+var _rng := RandomNumberGenerator.new()
 var accent_color := Color("f2b84b")  ## set by main from the theme
 
 
@@ -1073,7 +1199,7 @@ func layout_all() -> Dictionary:
 func cutting_started() -> bool:
 	for g in _state:
 		for sh in _state[g].sheets:
-			if not (sh.get("breaks", []) as Array).is_empty():
+			if not (sh.get("breaks", []) as Array).is_empty() or not (sh.get("traces", []) as Array).is_empty():
 				return true
 			for pl in sh.placements:
 				if String(pl.get("cut", "")) != "":
@@ -1160,10 +1286,38 @@ func blank_of(index: int) -> PackedVector2Array:
 	return fr[k]
 
 
-## The most glass the shape cut may start from: the piece's box grown by blank_margin().
+## Bounding box of the padding zone (snap targets, zoom).
 func blank_box(index: int) -> Rect2:
+	var z := blank_zone(index)
+	return SheetLayout.bounds_of(z) if z.size() >= 3 else Rect2()
+
+
+## The padding the blank must stay inside: the piece outline grown by blank_margin().
+func blank_zone(index: int) -> PackedVector2Array:
 	var pl := _placement(index)
-	return SheetLayout.bounds_of(pl.poly_world).grow(blank_margin()) if not pl.is_empty() else Rect2()
+	if pl.is_empty():
+		return PackedVector2Array()
+	var g := Geometry2D.offset_polygon(pl.poly_world, blank_margin(), Geometry2D.JOIN_MITER)
+	return g[0] if not g.is_empty() else pl.poly_world
+
+
+## Glass in `frag` sticking out past piece `index`'s padding, sq in.
+func blank_overflow(index: int, frag: PackedVector2Array) -> float:
+	var z := blank_zone(index)
+	var over := 0.0
+	for q in Geometry2D.clip_polygons(frag, z):
+		if Geometry2D.is_polygon_clockwise(q) == Geometry2D.is_polygon_clockwise(frag):
+			over += absf(BreakOut.area(q))
+	return over
+
+
+## A blank fits when almost nothing sticks out past the padding. Straight cuts round a curve leave
+## small corners, so a little slack (BLANK_SLACK sq in plus 3% of the piece) is allowed.
+func fits_blank(index: int, frag: PackedVector2Array) -> bool:
+	var pl := _placement(index)
+	if pl.is_empty():
+		return false
+	return blank_overflow(index, frag) <= BLANK_SLACK + 0.03 * absf(BreakOut.area(pl.poly_world))
 
 
 ## Can piece `index` be shape cut yet? "ready", "big" (rough cut more glass away first),
@@ -1182,9 +1336,99 @@ func blank_state(index: int) -> String:
 	for o in sh.placements:
 		if o != pl and String(o.get("cut", "")) != "free" and Geometry2D.is_point_in_polygon(GlassAssign.interior_point(o.poly_world), b):
 			return "shared"
-	if not blank_box(index).grow(0.01).encloses(SheetLayout.bounds_of(b)):
+	if not fits_blank(index, b):
 		return "big"
 	return "ready"
+
+
+## Rough cut along a traced path (inches, raw mouse samples). The path runs on straight past both
+## ends so the glass still breaks edge to edge. Bends carry break risk: if the roll fails, the break
+## runs off straight between the trace's ends, the glass between the two is lost, and a piece in the
+## way cracks and goes back to the tray. Returns {res: ok | failed | miss | piece | cross, risk}.
+func apply_trace(raw: PackedVector2Array) -> Dictionary:
+	var s := sheets()
+	var path := BreakOut.clean_trace(raw)
+	if sheet_i >= s.size() or path.size() < 2 or path[0].distance_to(path[path.size() - 1]) < 0.15:
+		return {"res": "miss", "risk": 0.0}
+	if BreakOut.self_crosses(path):
+		return {"res": "cross", "risk": 0.0}
+	var sh: Dictionary = s[sheet_i]
+	var fr := frags(sh)
+	var k := BreakOut.fragment_at(fr, path[0])
+	if k < 0:
+		k = BreakOut.fragment_at(fr, path[path.size() / 2])
+	if k < 0:
+		return {"res": "miss", "risk": 0.0}
+	var ext := BreakOut.extend_path(path)
+	for pl in sh.placements:
+		if String(pl.get("cut", "")) != "free" and BreakOut.trace_hits_piece(fr[k], ext, pl.poly_world):
+			return {"res": "piece", "risk": 0.0}
+	var parts := BreakOut.split_path(fr[k], ext)
+	if parts.size() < 2:
+		return {"res": "miss", "risk": 0.0}
+	var risk := BreakOut.trace_risk(path)
+	var roll := trace_roll if trace_roll >= 0.0 else _rng.randf()
+	var frag: PackedVector2Array = fr[k]
+	fr.remove_at(k)
+	if roll >= risk:
+		fr.append_array(parts)
+		if not sh.has("traces"):
+			sh["traces"] = []
+		(sh.traces as Array).append(path)
+		_board.snap_line(BreakOut.trace_chords(frag, ext))
+		Sfx.play("snap")
+		_after_rough(sh)
+		return {"res": "ok", "risk": risk}
+	# ran off: the break follows the straight line between the ends instead
+	var a := path[0]
+	var b := path[path.size() - 1]
+	var straight := BreakOut.split(frag, a, b)
+	var keep: Array = []
+	for q in straight:
+		for t in parts:
+			for r in Geometry2D.intersect_polygons(q, t):
+				if absf(BreakOut.area(r)) > 0.01:
+					keep.append(r)
+	var lost := absf(BreakOut.area(frag))
+	for q in keep:
+		lost -= absf(BreakOut.area(q))
+	waste_area += maxf(0.0, lost)
+	var bulge: Array = []
+	for t in parts:
+		for q in straight:
+			for r in Geometry2D.clip_polygons(t, q):
+				if absf(BreakOut.area(r)) > 0.01 and Geometry2D.is_polygon_clockwise(r) == Geometry2D.is_polygon_clockwise(t):
+					bulge.append(r)
+	fr.append_array(keep)
+	(sh.breaks as Array).append([a, b])
+	for bq in bulge:
+		_board.crumble(bq, PackedVector2Array())
+	var ruined: Array = []
+	for pl in sh.placements.duplicate():
+		if String(pl.get("cut", "")) == "free":
+			continue
+		if BreakOut.fragment_at(fr, GlassAssign.interior_point(pl.poly_world)) < 0 or BreakOut.hits_piece(frag, a, b, pl.poly_world):
+			ruined.append(_num_of(int(pl.index)))
+			sh.placements = sh.placements.filter(func(p): return p != pl)
+	Sfx.play("crunch")
+	flash(("The break ran off straight (%d%% risk). " % roundi(risk * 100.0)) + (("Piece #%s cracked and went back to the tray." % ", #".join(ruined.map(func(x): return str(x)))) if not ruined.is_empty() else "The glass between the trace and the straight line is lost."))
+	_after_rough(sh)
+	return {"res": "failed", "risk": risk}
+
+
+## After any rough cut: announce newly ready blanks, refresh.
+func _after_rough(sh: Dictionary) -> void:
+	var ready: Array = []
+	for pl in sh.placements:
+		if blank_state(int(pl.index)) == "ready" and not _ready_seen.has(int(pl.index)):
+			_ready_seen[int(pl.index)] = true
+			ready.append(_num_of(int(pl.index)))
+	if not ready.is_empty():
+		flash("Blank ready for #%s. Double-click it to shape cut." % ", #".join(ready.map(func(x): return str(x))))
+		Sfx.play("success")
+	_sync_bench_ui()
+	_board.refresh_bad()
+	layout_changed.emit()
 
 
 ## The piece Enter would shape cut: the hovered one if ready, else the lowest-numbered ready
@@ -1232,7 +1476,7 @@ func blank_hint(index: int) -> String:
 	var n := int(numbers[index]) if index < numbers.size() else index + 1
 	match blank_state(index):
 		"big":
-			return "Rough cut first: break straight lines across the glass until piece #%d sits in a blank no more than %s in past it on every side." % [n, _num(blank_margin())]
+			return "Rough cut first: break lines or traces across the glass until piece #%d sits in a blank within %s in of its outline (the dashed line)." % [n, _num(blank_margin())]
 		"shared":
 			return "Rough cut first: piece #%d shares its glass with another piece. Break a line between them." % n
 		"off":
@@ -1289,6 +1533,18 @@ func break_out(index: int, cracked := false) -> void:
 ## Old name: a clean cut. Kept for callers that only know "scored".
 func set_scored(index: int) -> void:
 	break_out(index)
+
+
+## Straight line or freehand trace for rough cuts (switches to rough cut mode too).
+func set_rough_style(st: String) -> void:
+	rough_style = st if st in ["line", "trace"] else "line"
+	if _trace_btn != null:
+		_trace_btn.set_pressed_no_signal(rough_style == "trace")
+	if tool_mode != "break":
+		set_tool_mode("break")
+	else:
+		_sync_bench_ui()
+	_board.queue_redraw()
 
 
 func set_tool_mode(m: String) -> void:
@@ -1381,17 +1637,20 @@ func _sync_bench_ui() -> void:
 		return
 	_break_btn.visible = bench_mode
 	_place_btn.visible = bench_mode
+	_trace_btn.visible = bench_mode and tool_mode == "break"
 	_complete_btn.visible = bench_mode
 	var s := sheets()
 	var sh: Dictionary = s[sheet_i] if sheet_i < s.size() else {}
 	var any_free := false
 	for pl in sh.get("placements", []):
 		any_free = any_free or String(pl.get("cut", "")) == "free"
-	_complete_btn.disabled = not any_free and (sh.get("breaks", []) as Array).is_empty()
+	_complete_btn.disabled = not any_free and (sh.get("breaks", []) as Array).is_empty() and (sh.get("traces", []) as Array).is_empty()
 	if _cut_btn != null and bench_mode:
 		_cut_btn.visible = false
 	if _hint != null and bench_mode:
-		_hint.text = ("Drag a straight line across the glass: it breaks edge to edge. It snaps to the dashed boxes and piece edges (Alt: no snap, Shift: straight). Enter shape cuts a ready piece.  Right-click: Place"
+		_hint.text = ("Trace a path across the glass: its ends run on straight to the edges. Gentle curves are safe; tight bends show a break risk. T: straight lines.  Right-click: Place"
+			if tool_mode == "break" and rough_style == "trace" else
+			"Drag a straight line across the glass: it breaks edge to edge. It snaps to the dashed padding and piece edges (Alt: no snap, Shift: straight). T: trace instead. Enter shape cuts a ready piece.  Right-click: Place"
 			if tool_mode == "break" else
 			"Drag pieces on  |  Q/E or wheel rotate (Shift = 1°)  |  right-click: back to the tray  |  B: rough cut  |  double-click or Enter on a lit piece: shape cut")
 
@@ -1769,6 +2028,12 @@ func _build_ui() -> void:
 	_break_btn.pressed.connect(func() -> void: set_tool_mode("break"))
 	_break_btn.visible = false
 	foot.add_child(_break_btn)
+	_trace_btn = _btn("Trace  T", "Rough cut along a freehand trace instead of a straight line (T). Saves glass; tight bends can make the break run off.")
+	_trace_btn.name = "TraceToggle"
+	_trace_btn.toggle_mode = true
+	_trace_btn.toggled.connect(func(on: bool) -> void: set_rough_style("trace" if on else "line"))
+	_trace_btn.visible = false
+	foot.add_child(_trace_btn)
 	var hint := Label.new()
 	hint.name = "Hint"
 	_hint = hint
@@ -1960,6 +2225,9 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 		return
 	if ev.keycode == KEY_B and bench_mode and not ev.ctrl_pressed:
 		set_tool_mode("place" if tool_mode == "break" else "break")
+		get_viewport().set_input_as_handled()
+	elif ev.keycode == KEY_T and bench_mode and not ev.ctrl_pressed:
+		set_rough_style("line" if rough_style == "trace" else "trace")
 		get_viewport().set_input_as_handled()
 	elif ev.keycode == KEY_V and bench_mode and not ev.ctrl_pressed:
 		set_tool_mode("place")
