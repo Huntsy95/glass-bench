@@ -3107,6 +3107,8 @@ func cut_refresh() -> void:
 		cut_hint.text = ("Place pieces on a sheet, then double-click one (or press its button) to cut it." if q.is_empty() else
 			"Cut piece #%d: double-click it on the sheet or press its button. Then break it out with straight lines (B)." % first_open if first_open >= 0 else
 			"Break the scored pieces out (B), then Complete sheet." if layout_view._has_scored() else
+			"Every piece is out. Complete sheet to put the leftover glass back in your library." if total > 0 and fin.size() >= total and layout_view.cutting_started() else
+			"Every piece is out. On to Grind." if total > 0 and fin.size() >= total else
 			"Every placed piece is cut. Place more from the tray, or Complete sheet.")
 	_cut_done_refresh(q, fin.size() if total > 0 and fin.size() >= total else -1)
 	cut_progress.text = "%d / %d out" % [fin.size(), total]
@@ -3218,7 +3220,7 @@ func _on_sheet_completed(remaining: Array, from_stock_id: String) -> void:
 		shop.save()
 	if picker != null:
 		picker.refresh_owned()
-	layout_view.set_stock(shop.stock)
+	layout_view.set_stock(shop.stock, false)
 	ribbon_note("Sheet done: %d leftover piece%s went to your stock." % [remaining.size(), "" if remaining.size() == 1 else "s"])
 	cut_refresh()
 

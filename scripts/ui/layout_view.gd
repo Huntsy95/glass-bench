@@ -489,99 +489,103 @@ class Board extends Control:
 		var r := sheet_rect()
 		var gcol: Color = view.glass_color(view.gid)
 		var sh: Variant = sheet()
-		# sheet: hard shadow, glass, grain streaks, sheen, ink edge
-		var irregular: bool = sh != null and sh.has("outline")
-		var outline_px := _poly_px(sh.outline) if irregular else PackedVector2Array()
-		if irregular:
-			var shadow := PackedVector2Array()
-			for p in outline_px:
-				shadow.append(p + Vector2(6, 6))
-			_fill(shadow, Color(0, 0, 0, 0.4))
-			_fill(outline_px, gcol)
-		else:
-			draw_rect(Rect2(r.position + Vector2(6, 6), r.size), Color(0, 0, 0, 0.4))
-			draw_rect(r, gcol)
-		var streak := gcol.lightened(0.18) if gcol.get_luminance() < 0.6 else gcol.darkened(0.12)
-		streak.a = 0.35
-		var y := r.position.y + 7.0
-		var k := 0
-		while y < r.end.y - 3.0:
-			var x0 := r.position.x + float((k * 53) % 40)
-			var len := 60.0 + float((k * 97) % 140)
-			if not irregular:
-				draw_line(Vector2(x0, y), Vector2(minf(x0 + len, r.end.x), y), streak, 1.0 + float(k % 2))
-			y += 9.0 + float((k * 7) % 11)
-			k += 1
-		if irregular:
-			streak.a = 0.3
-			_hatch(outline_px, 0.0, 11.0, streak, 1.0)
-			# previous cuts: bench shows through, ink edge, faint hatch
-			for h in sh.holes:
-				var hp := _poly_px(h)
-				_fill(hp, view._bench)
-				_hatch(hp, -PI / 4.0, 7.0, Color(ink, 0.35), 1.0)
-				var hc := hp.duplicate()
-				hc.append(hp[0])
-				draw_polyline(hc, ink, 2.0, true)
-			var oc := outline_px.duplicate()
-			oc.append(outline_px[0])
-			draw_polyline(oc, ink, 3.0, true)
-			for f in sh.get("factory_edges", []):  # intact factory edges: bright rim
-				draw_line(to_px(f[0]), to_px(f[1]), Color("f4f1e6", 0.85), 3.0)
-		else:
-			draw_colored_polygon(PackedVector2Array([r.position, r.position + Vector2(r.size.x * 0.35, 0), r.position + Vector2(0, r.size.y * 0.5)]), Color(1, 1, 1, 0.10))
-			var m: float = view.margin() * scale_px()
-			if m > 0.0:
-				draw_rect(Rect2(r.position + Vector2(m, m), r.size - Vector2(m, m) * 2), Color(0, 0, 0, 0.25), false, 1.0)
-			draw_rect(r, ink, false, 3.0)
-		# header line: grain arrow + size
-		var ay := r.position.y - 11.0
-		var a0 := Vector2(r.position.x, ay)
-		var a1 := a0 + Vector2(64, 0)
 		var dim: Color = view.dim_color()
-		draw_line(a0, a1, dim, 2.0)
-		draw_colored_polygon(PackedVector2Array([a1 + Vector2(7, 0), a1 + Vector2(-1, -5), a1 + Vector2(-1, 5)]), dim)
-		draw_string(font, a1 + Vector2(14, 5), "grain", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dim)
-		var size: Vector2 = sh.size if sh != null else view.cur_size()
-		var st := "%s x %s in  (%s %d of %d)" % [_n(size.x), _n(size.y), "offcut" if irregular else "sheet", view.sheet_i + 1, maxi(1, view.sheets().size())]
-		draw_string(font, Vector2(r.end.x - font.get_string_size(st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x, ay + 5), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dim)
-		if sh != null and sh.has("frags") and (not (sh.breaks as Array).is_empty() or (sh.frags as Array).size() != 1):
-			_draw_frags(sh, gcol, ink, r)
-		if sh != null:
-			for pl in sh.placements:
-				if not drag.is_empty() and drag.index == pl.index:
-					continue
-				var cs := String(pl.get("cut", ""))
-				if cs == "free":
-					continue
-				var ppx := _poly_px(pl.poly_world)
-				_draw_piece(ppx, pl.index, _bad.has(pl.index), false)
-				_draw_grain(pl, ppx, false)
-				if cs == "scored":  # score line: bright dashes along the pattern line
-					var ring := ppx.duplicate()
-					ring.append(ppx[0])
-					draw_polyline(ring, ink, 5.0, true)
-					for e in ring.size() - 1:
-						draw_dashed_line(ring[e], ring[e + 1], Color("f4f1e6"), 2.0, 6.0)
-		if not brk.is_empty() and sh != null:
-			var fr: Array = view.frags(sh)
-			var fk := BreakOut.fragment_at(fr, brk.a)
-			var col := Color(1, 1, 1, 0.9)
-			for pl in sh.placements:
-				if fk >= 0 and String(pl.get("cut", "")) != "free" and BreakOut.hits_piece(fr[fk], brk.a, brk.b, pl.poly_world):
-					col = Color("e0443c")
-			if fk >= 0:
-				for c in BreakOut.chords(fr[fk], brk.a, brk.b):
-					for e in (c as PackedVector2Array).size() - 1:
-						draw_dashed_line(to_px(c[e]), to_px(c[e + 1]), col, 2.5, 8.0)
-			draw_line(to_px(brk.a), to_px(brk.b), col, 1.5)
+		if sh == null and view.bench_mode and not view.finished.is_empty():
+			var msg := "Every piece of this glass is out of the stock."
+			draw_string(font, Vector2(r.get_center().x - font.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x * 0.5, r.get_center().y), msg, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, view.dim_color())
+		else:
+			# sheet: hard shadow, glass, grain streaks, sheen, ink edge
+			var irregular: bool = sh != null and sh.has("outline")
+			var outline_px := _poly_px(sh.outline) if irregular else PackedVector2Array()
+			if irregular:
+				var shadow := PackedVector2Array()
+				for p in outline_px:
+					shadow.append(p + Vector2(6, 6))
+				_fill(shadow, Color(0, 0, 0, 0.4))
+				_fill(outline_px, gcol)
+			else:
+				draw_rect(Rect2(r.position + Vector2(6, 6), r.size), Color(0, 0, 0, 0.4))
+				draw_rect(r, gcol)
+			var streak := gcol.lightened(0.18) if gcol.get_luminance() < 0.6 else gcol.darkened(0.12)
+			streak.a = 0.35
+			var y := r.position.y + 7.0
+			var k := 0
+			while y < r.end.y - 3.0:
+				var x0 := r.position.x + float((k * 53) % 40)
+				var len := 60.0 + float((k * 97) % 140)
+				if not irregular:
+					draw_line(Vector2(x0, y), Vector2(minf(x0 + len, r.end.x), y), streak, 1.0 + float(k % 2))
+				y += 9.0 + float((k * 7) % 11)
+				k += 1
+			if irregular:
+				streak.a = 0.3
+				_hatch(outline_px, 0.0, 11.0, streak, 1.0)
+				# previous cuts: bench shows through, ink edge, faint hatch
+				for h in sh.holes:
+					var hp := _poly_px(h)
+					_fill(hp, view._bench)
+					_hatch(hp, -PI / 4.0, 7.0, Color(ink, 0.35), 1.0)
+					var hc := hp.duplicate()
+					hc.append(hp[0])
+					draw_polyline(hc, ink, 2.0, true)
+				var oc := outline_px.duplicate()
+				oc.append(outline_px[0])
+				draw_polyline(oc, ink, 3.0, true)
+				for f in sh.get("factory_edges", []):  # intact factory edges: bright rim
+					draw_line(to_px(f[0]), to_px(f[1]), Color("f4f1e6", 0.85), 3.0)
+			else:
+				draw_colored_polygon(PackedVector2Array([r.position, r.position + Vector2(r.size.x * 0.35, 0), r.position + Vector2(0, r.size.y * 0.5)]), Color(1, 1, 1, 0.10))
+				var m: float = view.margin() * scale_px()
+				if m > 0.0:
+					draw_rect(Rect2(r.position + Vector2(m, m), r.size - Vector2(m, m) * 2), Color(0, 0, 0, 0.25), false, 1.0)
+				draw_rect(r, ink, false, 3.0)
+			# header line: grain arrow + size
+			var ay := r.position.y - 11.0
+			var a0 := Vector2(r.position.x, ay)
+			var a1 := a0 + Vector2(64, 0)
+			draw_line(a0, a1, dim, 2.0)
+			draw_colored_polygon(PackedVector2Array([a1 + Vector2(7, 0), a1 + Vector2(-1, -5), a1 + Vector2(-1, 5)]), dim)
+			draw_string(font, a1 + Vector2(14, 5), "grain", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dim)
+			var size: Vector2 = sh.size if sh != null else view.cur_size()
+			var st := "%s x %s in  (%s %d of %d)" % [_n(size.x), _n(size.y), "offcut" if irregular else "sheet", view.sheet_i + 1, maxi(1, view.sheets().size())]
+			draw_string(font, Vector2(r.end.x - font.get_string_size(st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x, ay + 5), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dim)
+			if sh != null and sh.has("frags") and (not (sh.breaks as Array).is_empty() or (sh.frags as Array).size() != 1):
+				_draw_frags(sh, gcol, ink, r)
+			if sh != null:
+				for pl in sh.placements:
+					if not drag.is_empty() and drag.index == pl.index:
+						continue
+					var cs := String(pl.get("cut", ""))
+					if cs == "free":
+						continue
+					var ppx := _poly_px(pl.poly_world)
+					_draw_piece(ppx, pl.index, _bad.has(pl.index), false)
+					_draw_grain(pl, ppx, false)
+					if cs == "scored":  # score line: bright dashes along the pattern line
+						var ring := ppx.duplicate()
+						ring.append(ppx[0])
+						draw_polyline(ring, ink, 5.0, true)
+						for e in ring.size() - 1:
+							draw_dashed_line(ring[e], ring[e + 1], Color("f4f1e6"), 2.0, 6.0)
+			if not brk.is_empty() and sh != null:
+				var fr: Array = view.frags(sh)
+				var fk := BreakOut.fragment_at(fr, brk.a)
+				var col := Color(1, 1, 1, 0.9)
+				for pl in sh.placements:
+					if fk >= 0 and String(pl.get("cut", "")) != "free" and BreakOut.hits_piece(fr[fk], brk.a, brk.b, pl.poly_world):
+						col = Color("e0443c")
+				if fk >= 0:
+					for c in BreakOut.chords(fr[fk], brk.a, brk.b):
+						for e in (c as PackedVector2Array).size() - 1:
+							draw_dashed_line(to_px(c[e]), to_px(c[e + 1]), col, 2.5, 8.0)
+				draw_line(to_px(brk.a), to_px(brk.b), col, 1.5)
 		_draw_anims(ink)
 		# tray
 		var tr := tray_rect()
 		draw_rect(tr, Color(0, 0, 0, 0.22 if view == null or view._bench.get_luminance() < 0.5 else 0.06))
 		draw_rect(tr, ink.lightened(0.15), false, 2.0)
 		var left: int = view.tray_all().size()
-		draw_string(font, tr.position + Vector2(8, 15), ("Tray: %d unplaced (wheel scrolls)" % left) if left > 0 else "Tray empty: every piece is on a sheet", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dim)
+		draw_string(font, tr.position + Vector2(8, 15), ("Tray: %d unplaced (wheel scrolls)" % left) if left > 0 else ("Tray empty" if not view.finished.is_empty() else "Tray empty: every piece is on a sheet"), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dim)
 		var clip := tr.grow(-2)
 		for t in tray_layout():
 			if t.rect.end.x < clip.position.x or t.rect.position.x > clip.end.x:
@@ -721,7 +725,7 @@ func refresh(auto := false) -> void:
 	for g in _state.keys():
 		if not _by_glass.has(g):
 			_state.erase(g)
-	if auto:
+	if auto and not (bench_mode and cutting_started()):
 		auto_layout()
 	else:
 		_drop_stale()
@@ -734,7 +738,7 @@ func refresh(auto := false) -> void:
 ## empty sheet so there is somewhere to drop pieces: without it a tray drag never landed and the
 ## lifted piece did not follow the cursor.
 func _ensure_sheet() -> void:
-	if _state.has(gid) and _state[gid].sheets.is_empty() and not _by_glass.get(gid, []).is_empty():
+	if _state.has(gid) and _state[gid].sheets.is_empty() and not tray().is_empty():
 		_state[gid].sheets.append(_empty_sheet(_state[gid].size))
 		sheet_i = 0
 
@@ -807,6 +811,17 @@ func layout_all() -> Dictionary:
 
 
 # ---------- bench: cut, break out, complete ----------
+
+## True once any piece on a current sheet is scored or broken out (re-packing would lose that).
+func cutting_started() -> bool:
+	for g in _state:
+		for sh in _state[g].sheets:
+			if not (sh.get("breaks", []) as Array).is_empty():
+				return true
+			for pl in sh.placements:
+				if String(pl.get("cut", "")) != "":
+					return true
+	return false
 
 ## "" placed, "scored" cut along the pattern but still locked in the glass, "free" out.
 func cut_state(index: int) -> String:
@@ -1091,10 +1106,17 @@ func _sync_options() -> void:
 
 
 func auto_layout() -> void:
+	if bench_mode and cutting_started():
+		flash("Re-packing would undo your cuts. Complete the sheets you've started first.")
+		Sfx.play("error")
+		return
 	var sizes := {}
 	for g in _state:
 		sizes[g] = _state[g].size
-	var res := SheetLayout.auto_layout(_by_glass, sizes, _turns_map(_by_glass.keys()), margin(), _stock_map(), gap)
+	var todo := {}  # finished pieces are out of the glass already; never lay them out again
+	for g in _by_glass:
+		todo[g] = (_by_glass[g] as Array).filter(func(it): return not finished.has(it.index))
+	var res := SheetLayout.auto_layout(todo, sizes, _turns_map(_by_glass.keys()), margin(), _stock_map(), gap)
 	repacks += 1
 	auto_place = true
 	for g in _state:
@@ -1122,14 +1144,14 @@ func _stock_map() -> Dictionary:
 
 
 ## Inventory to lay out on (GlassStock items). Re-runs auto-layout.
-func set_stock(items: Array) -> void:
+func set_stock(items: Array, relayout := true) -> void:
 	_stock = items
 	_stock_provided = true
 	if _off_btn != null:
 		_off_btn.visible = true
 	if _cut_btn != null:
-		_cut_btn.visible = true
-	if canvas != null and _board != null:
+		_cut_btn.visible = not bench_mode
+	if relayout and canvas != null and _board != null:
 		auto_layout()
 
 
