@@ -170,8 +170,9 @@ func _run(m: Node) -> void:
 	check(m.cut_list.get_node_or_null("Cracked%d" % int(second.index)) != null, "the list notes the cracked piece")
 	# Placeholder steps.
 	m.step_buttons[5].pressed.emit()
-	check(m.step == 5 and m.edge_card.visible and not m.soon_card.visible, "Grind shows the Edge Run queue")
-	check(m.edge_progress.text == "0 / 3 ground" and m.edge_list.get_child_count() == 3, "grind queue lists the 3 placed pieces (%s)" % m.edge_progress.text)
+	check(m.step == 5 and m.edge_card.visible and not m.soon_card.visible, "Grind & foil shows the Edge Run queue")
+	check(not m.step_buttons[6].visible and m.step_buttons[5].text.ends_with("Grind & foil"), "Foil has no tab of its own")
+	check(m.edge_progress.text == "0 / 3 ground, 0 foiled" and m.edge_list.get_child_count() == 3, "grind queue lists the 3 placed pieces (%s)" % m.edge_progress.text)
 	(m.edge_list.get_child(0) as Control).get_child(1).pressed.emit()
 	await process_frame
 	var eg: EdgeRun = m.edge_game
@@ -181,14 +182,14 @@ func _run(m: Node) -> void:
 		m._unhandled_key_input(_key(KEY_R))
 		check(c.tool == "select", "keys do not reach the canvas during Edge Run")
 		eg.finished.emit({"mode": "grind", "grade": "A", "score": 88.0, "slips": 1, "notches": 0})
-		check(m.edge_progress.text == "1 / 3 ground", "edge result stored (%s)" % m.edge_progress.text)
-		check(((m.edge_list.get_child(0) as Control).get_child(2) as Label).text == "A", "edge queue shows the grade")
+		check(m.edge_progress.text == "1 / 3 ground, 0 foiled", "edge result stored (%s)" % m.edge_progress.text)
+		check(((m.edge_list.get_child(0) as Control).get_child(2) as Button).text == "G A", "edge queue shows the grind grade")
 		root.push_input(_key(KEY_ESCAPE))
 		await process_frame
 		await process_frame
 		check(m.edge_game == null and not m.overlay_active and m.step == 5, "Esc closes Edge Run back to the queue")
-	m.step_buttons[6].pressed.emit()
-	check(m.edge_card.visible and m.edge_progress.text == "0 / 3 foiled", "Foil uses the same queue, own results")
+	m.show_step(6)
+	check(m.step == 5 and m.edge_card.visible and m.edge_progress.text == "1 / 3 ground, 0 foiled", "the old Foil step opens Grind & foil")
 	var pi: PieceInstance = m.piece_instances.get(int(first.index), null)
 	check(pi != null and pi.status == "cut", "the cut left a piece record")
 	if pi != null:
@@ -199,14 +200,30 @@ func _run(m: Node) -> void:
 	fg.dismissed.emit({})
 	await process_frame
 	check(m.edge_game == null and not m.overlay_active, "Done closes Edge Run")
+	# a fresh grind goes straight on to foil
+	var second_i := int((m.edge_list.get_child(1) as Control).get_meta("piece"))
+	var g2e: EdgeRun = m.edge_piece_start(second_i)
+	check(g2e != null and g2e.mode == "grind", "an unground piece grinds first")
+	g2e.finished.emit({"mode": "grind", "grade": "B", "score": 70.0, "slips": 0, "notches": 0})
+	g2e.dismissed.emit({})
+	await process_frame
+	await process_frame
+	check(m.edge_game != null and m.edge_game.mode == "foil" and m.edge_piece == second_i, "after grinding, foil opens on the same piece")
+	m.edge_close()
+	(((m.edge_list.get_child(1) as Control).find_child("Tag_grind", true, false)) as Button).pressed.emit()
+	check(m.edge_game != null and m.edge_game.mode == "grind", "the G button redoes the grind")
+	m.edge_close()
 	m.step_buttons[7].pressed.emit()
 	var sg: EdgeRun = m.edge_piece_start(int(first.index))
 	check(sg != null and sg.mode == "solder", "Solder opens the solder skin")
 	m.edge_close()
 	(m.edge_card.find_child("SkipStep", true, false) as Button).pressed.emit()
 	check(m.step == 8, "Skip moves on to the next step")
+	m.show_step(5)
+	(m.edge_card.find_child("SkipStep", true, false) as Button).pressed.emit()
+	check(m.step == 7, "Skip from Grind & foil goes to Solder")
 	var sm := EdgeRun.summary(m.edge_results)
-	check(sm.edge_runs == 1, "edge results feed the accolade summary")
+	check(sm.edge_runs == 2, "edge results feed the accolade summary (%d)" % sm.edge_runs)
 	m.step_buttons[5].pressed.emit()
 	m.step_buttons[8].pressed.emit()
 	check(m.finish_card.visible and m.finish_view != null and m.finish_view.visible, "Finish opens the hardware designer")

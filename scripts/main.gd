@@ -12,23 +12,26 @@ var TEXT_DIM := Color("a9b3c4")
 ## The one UI font (CAD look). Other fonts were dropped.
 const UI_FONT_PATH := "res://assets/fonts/SpaceGrotesk.ttf"
 
-const STEPS := ["Design", "Glass", "Pattern", "Layout", "Cut", "Grind", "Foil", "Solder", "Finish"]
+const STEPS := ["Design", "Glass", "Pattern", "Layout", "Cut", "Grind & foil", "Foil", "Solder", "Finish"]
 const STEP_PATTERN := 2  ## no tab of its own any more: Print pattern is a pop-out window on Glass
 ## Steps with no tab: Pattern lives on Glass, Cut happens on the Layout bench (Layout & cut).
 const STEP_LAYOUT := 3
 const STEP_CUT := 4  ## Cut and every step after it are Artisan-only (bench work)...
-const HIDDEN_STEPS := [2, 4]  ## STEP_PATTERN, STEP_CUT
+const HIDDEN_STEPS := [2, 4, 6]  ## STEP_PATTERN, STEP_CUT, STEP_FOIL
+const STEP_GRIND := 5  ## Grind & foil: grind a piece, then foil it right there
+const STEP_FOIL := 6  ## no tab of its own: foiling happens on the Grind & foil tab
 const STEP_FINISH := 8  ## ...except Finish, which Designer mode opens for hardware design only.
 const MODES := ["designer", "artisan"]
 const CUT_SCENE := "res://scenes/game/cut_minigame.tscn"
 const EDGE_SCENE := "res://scenes/game/edge_run.tscn"
-## Grind / Foil / Solder share the Edge Run minigame, one skin each.
+## Grind / Foil / Solder share the Edge Run minigame, one skin each. Grind & foil runs both skins.
 const EDGE_STEPS := {5: "grind", 6: "foil", 7: "solder"}
+const EDGE_MODES := {5: ["grind", "foil"], 6: ["grind", "foil"], 7: ["solder"]}
 const GALLERY_SCENE := "res://scenes/gallery/gallery_view.tscn"
 const BENCH3D_SCENE := "res://scenes/workspace3d/workspace_3d.tscn"
 ## Grind / Foil / Solder / Finish placeholders: [icon glyph, what the minigame will be].
 const STEP_SOON := {
-	5: ["◎", "Grind every edge smooth on the grinder: keep the piece on the pattern line, don't over-grind, watch the water."],
+	5: ["◎", "Grind every edge smooth on the grinder, then wrap the piece in copper foil right away: keep it on the pattern line, centre the tape, burnish it flat."],
 	6: ["▤", "Wrap each piece in copper foil: centre the tape on the edge, crimp and burnish it flat with no gaps."],
 	7: ["♨", "Tack the panel, then run smooth, domed solder beads along every seam at the right iron heat."],
 }
@@ -2818,7 +2821,7 @@ func _write(path: String) -> void:
 
 # ---------- steps: glass and pattern ----------
 
-const STEP_TITLES := ["Design", "Glass", "Print pattern", "Layout & cut", "Cut", "Grind", "Foil", "Solder", "Finish"]
+const STEP_TITLES := ["Design", "Glass", "Print pattern", "Layout & cut", "Cut", "Grind & foil", "Foil", "Solder", "Finish"]
 
 
 ## The mode button keeps one width (the wider of Designer / Artisan) so the header never shifts.
@@ -2851,6 +2854,14 @@ func set_pattern_window(on: bool) -> void:
 	_sync_panel_button()
 
 
+## The next step that has a tab (Skip this step).
+func next_step(i: int) -> int:
+	var n := i + 1
+	while HIDDEN_STEPS.has(n) and n < STEPS.size() - 1:
+		n += 1
+	return mini(n, STEPS.size() - 1)
+
+
 func show_step(i: int) -> void:
 	i = clampi(i, 0, STEPS.size() - 1)
 	if i == STEP_PATTERN:  # no Pattern tab: Glass with the Print pattern window open
@@ -2859,6 +2870,8 @@ func show_step(i: int) -> void:
 			set_pattern_window(true)
 	if i == STEP_CUT:  # no Cut tab: cutting happens on the Layout bench
 		i = STEP_LAYOUT
+	if i == STEP_FOIL:  # no Foil tab: foil on the Grind & foil tab
+		i = STEP_GRIND
 	if i > STEP_CUT and i != STEP_FINISH and mode != "artisan":
 		ribbon_note("%s is a bench step: switch to Artisan mode (Settings or the mode pill)." % STEPS[i])
 		i = STEP_LAYOUT
@@ -3542,28 +3555,37 @@ func _edge_card() -> Control:
 	skip.focus_mode = Control.FOCUS_NONE
 	skip.text = "Skip this step"
 	skip.tooltip_text = "Move on without the minigame (no grades for this step)"
-	skip.pressed.connect(func() -> void: show_step(step + 1))
+	skip.pressed.connect(func() -> void: show_step(next_step(step)))
 	box.add_child(skip)
 	return card
 
 
 func edge_refresh() -> void:
-	if edge_list == null or not EDGE_STEPS.has(step):
+	if edge_list == null or not EDGE_MODES.has(step):
 		return
-	var m := String(EDGE_STEPS[step])
+	var modes: Array = EDGE_MODES[step]
 	for c in edge_list.get_children():
 		edge_list.remove_child(c)
 		c.queue_free()
 	var q := cut_queue()
-	var per: Dictionary = edge_results.get(m, {})
-	var done := 0
+	var done := {}
+	for m in modes:
+		done[m] = 0
 	for it in q:
-		if per.has(it.index):
-			done += 1
-		edge_list.add_child(_edge_row(it, per.get(it.index, {}), m))
+		var res := {}
+		for m in modes:
+			var r: Dictionary = edge_results.get(m, {}).get(it.index, {})
+			res[m] = r
+			if not r.is_empty():
+				done[m] += 1
+		edge_list.add_child(_edge_row(it, res, modes))
 	var verb := {"grind": "ground", "foil": "foiled", "solder": "soldered"}
-	edge_progress.text = "%d / %d %s" % [done, q.size(), verb[m]]
-	edge_hint.text = "%s\nClick a piece. Hold Space / LMB to work the edge, A / D or the wheel steers, E or click on each corner. No timer." % STEP_SOON[step][1]
+	var parts: Array[String] = []
+	for m in modes:
+		parts.append(("%d / %d %s" % [done[m], q.size(), verb[m]]) if parts.is_empty() else ("%d %s" % [done[m], verb[m]]))
+	edge_progress.text = ", ".join(parts)
+	var how := "Click a piece: it grinds first, then goes straight to foil. The G / F buttons redo either one." if modes.size() > 1 else "Click a piece."
+	edge_hint.text = "%s\n%s Hold Space / LMB to work the edge, A / D or the wheel steers, E or click on each corner. No timer." % [STEP_SOON[step][1], how]
 	if q.is_empty():
 		var l := Label.new()
 		l.theme_type_variation = "DimLabel"
@@ -3572,7 +3594,18 @@ func edge_refresh() -> void:
 		edge_list.add_child(l)
 
 
-func _edge_row(it: Dictionary, res: Dictionary, m: String) -> Control:
+## The mode a click on a piece's row starts: the first of this tab's modes it hasn't had yet.
+func edge_next_mode(index: int) -> String:
+	var modes: Array = EDGE_MODES.get(step, [])
+	if modes.is_empty():
+		return ""
+	for m in modes:
+		if not edge_results.get(m, {}).has(index):
+			return String(m)
+	return String(modes[0])
+
+
+func _edge_row(it: Dictionary, res: Dictionary, modes: Array) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	var sw := ColorRect.new()
@@ -3589,20 +3622,40 @@ func _edge_row(it: Dictionary, res: Dictionary, m: String) -> Control:
 	b.clip_text = true
 	var gname := layout_view.glass_name(it.glass_id)
 	b.text = "#%d  %s" % [it.number, gname]
-	b.tooltip_text = "%s piece %d (%s)" % [m.capitalize(), it.number, gname]
-	b.pressed.connect(edge_piece_start.bind(int(it.index)))
+	var nxt := edge_next_mode(int(it.index))
+	b.tooltip_text = "%s piece %d (%s)" % [nxt.capitalize(), it.number, gname]
+	b.pressed.connect(func() -> void: edge_piece_start(int(it.index)))
 	row.add_child(b)
-	var tag := Label.new()
-	tag.custom_minimum_size.x = 34
-	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	if res.is_empty():
-		tag.text = "-"
-		tag.theme_type_variation = "DimLabel"
-	else:
-		tag.text = String(res.get("grade", "?"))
-		tag.tooltip_text = "Grade %s, score %d / 100, %d slip(s)" % [tag.text, roundi(float(res.get("score", 0))), int(res.get("slips", 0))]
-		tag.add_theme_color_override("font_color", ACCENT)
-	row.add_child(tag)
+	for m in modes:
+		var r: Dictionary = res.get(m, {})
+		var tag: Control
+		if modes.size() > 1:  # a small button per stage: shows its grade, click to (re)do that stage
+			var tb := Button.new()
+			tb.name = "Tag_" + String(m)
+			tb.theme_type_variation = "SmallButton"
+			tb.focus_mode = Control.FOCUS_NONE
+			tb.custom_minimum_size.x = 40
+			var letter := String(m).substr(0, 1).to_upper()
+			tb.text = letter + " " + (String(r.get("grade", "?")) if not r.is_empty() else "-")
+			tb.tooltip_text = ("%s: grade %s, score %d / 100. Click to redo." % [String(m).capitalize(), r.get("grade", "?"), roundi(float(r.get("score", 0)))]
+				if not r.is_empty() else "%s this piece" % String(m).capitalize())
+			if not r.is_empty():
+				tb.add_theme_color_override("font_color", ACCENT)
+			tb.pressed.connect(func() -> void: edge_piece_start(int(it.index), String(m)))
+			tag = tb
+		else:
+			var lab := Label.new()
+			lab.custom_minimum_size.x = 34
+			lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			if r.is_empty():
+				lab.text = "-"
+				lab.theme_type_variation = "DimLabel"
+			else:
+				lab.text = String(r.get("grade", "?"))
+				lab.tooltip_text = "Grade %s, score %d / 100, %d slip(s)" % [lab.text, roundi(float(r.get("score", 0))), int(r.get("slips", 0))]
+				lab.add_theme_color_override("font_color", ACCENT)
+			tag = lab
+		row.add_child(tag)
 	row.set_meta("piece", int(it.index))
 	# hovering a row lights its piece on the board (and shows its sheet)
 	b.mouse_entered.connect(func() -> void:
@@ -3611,11 +3664,12 @@ func _edge_row(it: Dictionary, res: Dictionary, m: String) -> Control:
 	return row
 
 
-## Opens Edge Run full-window for one placed piece, in the current step's skin.
-func edge_piece_start(index: int) -> EdgeRun:
+## Opens Edge Run full-window for one placed piece. mode "" = the next stage this tab still needs
+## (Grind & foil: grind, then foil).
+func edge_piece_start(index: int, mode := "") -> EdgeRun:
 	if edge_game != null:
 		return edge_game
-	if not EDGE_STEPS.has(step):
+	if not EDGE_MODES.has(step):
 		return null
 	var it: Dictionary = {}
 	for q in cut_queue():
@@ -3629,7 +3683,7 @@ func edge_piece_start(index: int) -> EdgeRun:
 	edge_game = g
 	edge_piece = index
 	overlay_active = true
-	var m := String(EDGE_STEPS[step])
+	var m := mode if mode != "" else edge_next_mode(index)
 	# the piece as it came off the cutting bench (its real cut edge), not the design outline
 	var shape: PackedVector2Array = it.poly
 	var pi: PieceInstance = piece_instances.get(index, null)
@@ -3638,7 +3692,12 @@ func edge_piece_start(index: int) -> EdgeRun:
 	g.start(shape, {"name": layout_view.glass_name(it.glass_id), "color": layout_view.glass_color(it.glass_id),
 		"piece_label": str(it.number)}, m)
 	g.finished.connect(_on_edge_result)
-	g.dismissed.connect(func(_r: Dictionary) -> void: edge_close())
+	g.dismissed.connect(func(_r: Dictionary) -> void:
+		edge_close()
+		# Grind & foil: a freshly ground piece goes straight on to foil
+		if m == "grind" and EDGE_MODES.get(step, []).has("foil") and edge_results.get("grind", {}).has(index) \
+				and not edge_results.get("foil", {}).has(index):
+			edge_piece_start.call_deferred(index, "foil"))
 	g.cancelled.connect(edge_close)
 	return g
 

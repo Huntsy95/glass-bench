@@ -160,9 +160,9 @@
 		{
 			"id": "edges",
 			"title": "Grind, foil, solder",
-			"body": "Grind each edge smooth, wrap it in copper foil, then flow solder over the seams in a smooth bead. Each tab is its own little game.",
+			"body": "Grind each edge smooth and wrap it in copper foil on one tab, then flow solder over the seams in a smooth bead on the next.",
 			"target": [
-				"step:5+step:6+step:7"
+				"step:5+step:7"
 			],
 			"glossary": true
 		},
