@@ -68,7 +68,7 @@ func _init() -> void:
 		await process_frame
 	var v: PetTownView = m.pet_town_view
 	check(v != null and v.walkers.get_child_count() == 1, "one walker for the starter pet")
-	(v.walkers.get_child(0) as TitlePet).clicked.emit()
+	(v.walkers.get_child(0) as ScreenPet).town_requested.emit()
 	await create_timer(0.4).timeout
 	check(v.visible and v.slide > 0.9, "clicking a pet opens the town")
 	var ls := v.lots()

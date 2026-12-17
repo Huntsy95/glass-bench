@@ -16,6 +16,7 @@ const SETTINGS_PATH := "user://settings.cfg"
 var town: PetTown
 var walkers: Control  ## add to the main window; holds one TitlePet per owned pet
 var walk_span: Callable  ## optional () -> Vector2(x0, x1): where the walkers may walk
+var walk_floor: Callable  ## optional () -> float: window y the walkers stand on (top of the bottom bar)
 var ink := Color("0e1117")
 var panel := Color("2b3242")
 var accent := Color("f2b84b")
@@ -127,14 +128,13 @@ func sync_walkers() -> void:
 		have[c.name] = c
 	var i := 0
 	for pid in town.state.pets:
-		var w: TitlePet = have.get(pid, null)
+		var w: ScreenPet = have.get(pid, null)
 		if w == null:
-			w = TitlePet.new()
+			w = ScreenPet.new()
 			w.name = pid
-			w.clicker = false
-			w.tooltip_text = "%s: open the pet town" % PetTown.pet_def(pid).get("name", pid)
+			w.tooltip_text = "%s. Click to pet, drag to carry, right-click for the pet town" % PetTown.pet_def(pid).get("name", pid)
 			w.set_species(str(PetTown.pet_def(pid).get("sprite", "blob")))
-			w.clicked.connect(open)
+			w.town_requested.connect(open)
 			walkers.add_child(w)
 			w.position.x = 40.0 + i * 90.0
 		have.erase(pid)
@@ -152,12 +152,17 @@ func _place_walkers() -> void:
 		w.visible = r.size.y >= 200.0  # not laid out yet: keep them off the ribbon
 	if r.size.y < 200.0:
 		return
-	var span := Vector2(8.0, r.size.x * 0.45)
+	var span := Vector2(8.0, r.size.x - 8.0)
 	if walk_span.is_valid():
 		span = walk_span.call()
+	var floor_y: float = walk_floor.call() if walk_floor.is_valid() else r.size.y
+	if floor_y < r.size.y * 0.6:  # bottom bar not laid out yet: stand on the window edge
+		floor_y = r.size.y
 	for w in walkers.get_children():
-		var tp := w as TitlePet
-		tp.position.y = r.size.y - tp.size.y + 6.0
+		var tp := w as ScreenPet
+		tp.ground_y = floor_y - tp.size.y + 6.0
+		if not tp.held and not tp._falling:
+			tp.position.y = tp.ground_y
 		tp.set_bounds(span.x, maxf(span.x + tp.size.x, span.y))
 
 

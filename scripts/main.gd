@@ -1867,13 +1867,14 @@ func _build_pet_town() -> void:
 	else:
 		pet_town = PetTown.load_saved()
 	pet_town_view = PetTownView.create(pet_town)
-	# walk the bottom edge from the left, stopping short of the status buttons
-	pet_town_view.walk_span = func() -> Vector2:
-		var right := size.x * 0.45
+	# walk the whole bottom edge, standing on top of the command line / status bar row
+	pet_town_view.walk_span = func() -> Vector2: return Vector2(8.0, size.x - 8.0)
+	pet_town_view.walk_floor = func() -> float:
+		var y := size.y
 		for c in [status_cluster, cmd_panel]:
 			if c != null and c.is_visible_in_tree():
-				right = minf(right, c.get_global_rect().position.x - 12.0)
-		return Vector2(12.0, maxf(right, 200.0))
+				y = minf(y, c.get_global_rect().position.y)
+		return y
 	pet_town_view.ink = INK
 	pet_town_view.panel = PANEL
 	pet_town_view.accent = ACCENT
