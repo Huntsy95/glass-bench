@@ -878,6 +878,8 @@ func _build_ui() -> void:
 		kb_overlay.close()
 		controls_dialog.popup_centered())
 	add_child(kb_overlay)
+	blur_backdrop.z_index = 30  # over the 3D preview and floating panels
+	kb_overlay.z_index = 31
 	tutorial = Tutorial.create(self)
 	add_child(tutorial)
 

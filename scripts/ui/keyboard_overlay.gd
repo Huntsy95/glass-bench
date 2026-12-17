@@ -854,7 +854,129 @@ static func _place_lane(ports: Array, lo: float, hi: float, kb_h: float, dir: fl
 	return {"rects": rects, "tails": tails, "edge": edge}
 
 
+## Labels sit right under their own key: each keyboard row gets a label band below it, a label
+## centers on its key's dot (sliding sideways only at the edges) and a short straight drop joins
+## them. Crowded rows stack labels in more lines; a deeper label's drop never runs through a label
+## above it, and no label sits on another's drop.
 static func _layout_keys(lay: Dictionary, mid: Rect2, view_name: String) -> void:
+	var bs := bindings(view_name)
+	var panel: Rect2 = lay["panel"]
+	var cells := _key_units()
+	var dots := dot_xs(view_name)
+	var u := minf(mid.size.x / KB_UNITS.x, 78.0)
+	var best := {}
+	for _i in 40:
+		var fs := clampf(u * 0.22, 10.0, 13.0)
+		var lh := fs + 6.0
+		var gap := 4.0
+		var x0 := mid.position.x + (mid.size.x - KB_UNITS.x * u) * 0.5
+		var lo := maxf(panel.position.x + 10.0, x0 - u * 0.6)
+		var hi := minf(panel.end.x - 10.0, x0 + KB_UNITS.x * u + u * 0.6)
+		# per row: placed labels {rect (band-local, y from band top), x, line}
+		var rows := {}
+		for b in bs:
+			var cell := _rect_for(cells, b["key"])
+			var r := _row_of(cell)
+			if not rows.has(r):
+				rows[r] = []
+			var w := _label_w(callout_text(b), fs)
+			var off := float(dots[_bid(b)]) - cell.get_center().x  # repeat bindings on one key: keep their dots apart
+			var dx := 0.0 if absf(off) < 0.001 else signf(off) * maxf(absf(off) * u, 12.0)
+			(rows[r] as Array).append({"b": b, "x": x0 + cell.get_center().x * u + dx, "w": w})
+		var band := {}  # row -> band height px
+		var placed := {}  # bid -> {rect (band-local), x}
+		for r in rows:
+			# Rounds, one per line: a label may cover the dot of a key whose label sits higher up,
+			# never one still waiting (its drop would run through this label).
+			var waiting: Array = (rows[r] as Array).duplicate()
+			var lines := 0
+			while not waiting.is_empty() and lines < 40:
+				var y := gap + lines * (lh + gap)
+				var line_rects := []
+				var left := []
+				for it in waiting:
+					var w: float = it.w
+					var spot := Rect2()
+					for cx in [it.x, it.x - w * 0.5 + 8.0, it.x + w * 0.5 - 8.0]:
+						var c := clampf(clampf(cx, lo + w * 0.5, hi - w * 0.5), it.x - w * 0.5 + 6.0, it.x + w * 0.5 - 6.0)
+						var rect := Rect2(c - w * 0.5, y, w, lh)
+						var ok := true
+						for o in waiting:
+							if o != it and absf(float(o.x) - rect.position.x - w * 0.5) <= w * 0.5 + 3.0:
+								ok = false
+								break
+						if ok:
+							for lr in line_rects:
+								if (lr as Rect2).grow(3.0).intersects(rect):
+									ok = false
+									break
+						if ok:
+							spot = rect
+							break
+					if spot.has_area():
+						line_rects.append(spot)
+						placed[_bid(it.b)] = {"rect": spot, "x": it.x}
+					else:
+						left.append(it)
+				waiting = left
+				lines += 1
+			band[r] = gap + lines * (lh + gap) + gap
+		# row tops, with every band pushed under its row
+		var tops := []
+		var extra := 0.0
+		for r in ROW_Y.size():
+			tops.append(ROW_Y[r] * u + extra)
+			extra += float(band.get(r, 0.0))
+		var total := KB_UNITS.y * u + extra
+		var cur := {"u": u, "fs": fs, "x0": x0, "tops": tops, "band": band, "placed": placed, "total": total, "lh": lh}
+		if best.is_empty() or total < best.total:
+			best = cur
+		if total <= mid.size.y or u < 20.0:
+			best = cur
+			break
+		u *= 0.96
+	u = best.u
+	var x0: float = best.x0
+	var y0: float = mid.position.y + (mid.size.y - best.total) * 0.5
+	var tops: Array = best.tops
+	var keys := {}
+	var capr := {}
+	for k in cells:
+		var cr: Rect2 = cells[k]
+		var ty: float = y0 + float(tops[_row_of(cr)])
+		keys[k] = Rect2(x0 + cr.position.x * u, ty, cr.size.x * u, cr.size.y * u)
+		var c: Rect2 = cr.grow(-CAP_INS)
+		capr[k] = Rect2(x0 + c.position.x * u, ty + (c.position.y - cr.position.y) * u, c.size.x * u, c.size.y * u)
+	var callouts := []
+	var fails := 0
+	for b in bs:
+		var pl: Dictionary = best.placed.get(_bid(b), {})
+		if pl.is_empty():
+			fails += 1
+			continue
+		var cell := _rect_for(cells, b["key"])
+		var r := _row_of(cell)
+		var band_top: float = y0 + float(tops[r]) + u  # bottom of the row's cells
+		var cap := _rect_for(capr, b["key"])
+		var rect: Rect2 = pl.rect
+		rect.position.y += band_top
+		var from := Vector2(pl.x, rect.position.y)
+		var to := Vector2(pl.x, cap.end.y)
+		callouts.append({"binding": b, "key": b["key"], "cat": b["cat"], "text": callout_text(b), "rect": rect,
+			"path": [to, from], "from": from, "to": to})
+	var conf := leader_conflicts(callouts, capr, mapped_keys(view_name))
+	_assign_alt_colors(callouts, conf)
+	lay["u"] = u
+	lay["fs"] = best.fs
+	lay["fails"] = fails
+	lay["keys"] = keys
+	lay["caps"] = capr
+	lay["callouts"] = callouts
+	lay["conflicts"] = conf
+	lay["kb_rect"] = Rect2(x0, y0, KB_UNITS.x * u, best.total)
+
+
+static func _layout_keys_routed(lay: Dictionary, mid: Rect2, view_name: String) -> void:
 	var bs := bindings(view_name)
 	var panel: Rect2 = lay["panel"]
 	var rt: Dictionary = routes(view_name)["routes"]
