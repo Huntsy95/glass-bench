@@ -15,7 +15,13 @@ try {
     return $t.Result
   }
   $mgr = Wait-Op ($M::RequestAsync()) $M
-  $s = $mgr.GetCurrentSession()
+  # Prefer a session that is playing (a browser tab playing Spotify) over the "current" one,
+  # which Windows may leave on a paused app.
+  $s = $null
+  foreach ($c in $mgr.GetSessions()) {
+    if ([string]$c.GetPlaybackInfo().PlaybackStatus -eq "Playing") { $s = $c; break }
+  }
+  if ($null -eq $s) { $s = $mgr.GetCurrentSession() }
   if ($null -eq $s) { Write-Output "{}"; exit 0 }
   switch ($Cmd) {
     "toggle" { [void](Wait-Op ($s.TryTogglePlayPauseAsync()) ([bool])); break }

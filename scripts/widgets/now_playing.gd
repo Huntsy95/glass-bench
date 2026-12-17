@@ -9,6 +9,51 @@ const POLL_SEC := 3.0
 const TIMEOUT_SEC := 5.0
 const SCRIPT_RES := "res://scripts/widgets/now_playing.ps1"
 const SCRIPT_USER := "user://now_playing.ps1"
+## Copy of now_playing.ps1 kept in code: exported builds only pack resources, so the .ps1 file
+## itself is missing from the .exe (tests check the two stay the same).
+const SCRIPT_SRC := """# Glass Bench "Now playing": reads/controls the current Windows media session (Spotify, browsers, etc).
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File now_playing.ps1 [poll|toggle|next|prev]
+# Poll prints one JSON line: {"title","artist","album","status","app"}.
+param([string]$Cmd = "poll")
+$ErrorActionPreference = "Stop"
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $M = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $P = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType = WindowsRuntime]
+  $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+      $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+  function Wait-Op($op, $type) {
+    $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op))
+    [void]$t.Wait(4000)
+    return $t.Result
+  }
+  $mgr = Wait-Op ($M::RequestAsync()) $M
+  # Prefer a session that is playing (a browser tab playing Spotify) over the "current" one,
+  # which Windows may leave on a paused app.
+  $s = $null
+  foreach ($c in $mgr.GetSessions()) {
+    if ([string]$c.GetPlaybackInfo().PlaybackStatus -eq "Playing") { $s = $c; break }
+  }
+  if ($null -eq $s) { $s = $mgr.GetCurrentSession() }
+  if ($null -eq $s) { Write-Output "{}"; exit 0 }
+  switch ($Cmd) {
+    "toggle" { [void](Wait-Op ($s.TryTogglePlayPauseAsync()) ([bool])); break }
+    "next"   { [void](Wait-Op ($s.TrySkipNextAsync()) ([bool])); break }
+    "prev"   { [void](Wait-Op ($s.TrySkipPreviousAsync()) ([bool])); break }
+  }
+  $p = Wait-Op ($s.TryGetMediaPropertiesAsync()) $P
+  $o = [ordered]@{
+    title  = [string]$p.Title
+    artist = [string]$p.Artist
+    album  = [string]$p.AlbumTitle
+    status = [string]$s.GetPlaybackInfo().PlaybackStatus
+    app    = [string]$s.SourceAppUserModelId
+  }
+  Write-Output ($o | ConvertTo-Json -Compress)
+} catch {
+  Write-Output "{}"
+}
+"""
 const MAX_CHARS := 34
 
 var provider := Callable()  ## test hook: returns a parsed Dictionary instead of spawning PowerShell
@@ -140,7 +185,7 @@ func _spawn(cmd: String) -> void:
 	if _pid >= 0:
 		return  # one process at a time; _process reaps or kills it
 	var path := ProjectSettings.globalize_path(SCRIPT_USER)
-	var src := FileAccess.get_file_as_string(SCRIPT_RES)
+	var src := SCRIPT_SRC
 	if src.is_empty():
 		_apply({})
 		return
@@ -149,7 +194,7 @@ func _spawn(cmd: String) -> void:
 		return
 	f.store_string(src)
 	f.close()
-	var r := OS.execute_with_pipe("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path, cmd])
+	var r := OS.execute_with_pipe("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", path, cmd])
 	if r.is_empty():
 		_apply({})
 		return

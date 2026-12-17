@@ -51,5 +51,7 @@ func _init() -> void:
 		check(p.checks["now_playing"].text.contains("Windows only"), "setting labelled (Windows only)")
 	m.set_now_playing(false)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://settings.cfg"))
+	check(NowPlaying.SCRIPT_SRC == FileAccess.get_file_as_string(NowPlaying.SCRIPT_RES), "the script copy in code matches now_playing.ps1 (exported .exe has no .ps1 file)")
+	check(NowPlaying.SCRIPT_SRC.contains("GetSessions()") and NowPlaying.SCRIPT_SRC.contains('"Playing"'), "prefers a playing session (browser tabs)")
 	print("FAILED: %d" % failures if failures else "All tests passed.")
 	quit(1 if failures else 0)
