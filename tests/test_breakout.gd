@@ -79,6 +79,17 @@ func _init() -> void:
 	lv.piece_finished.connect(func(i: int) -> void: got.append(i))
 	check(lv.apply_break(Vector2(b.get_center().x, -1), Vector2(b.get_center().x, 13)) == "piece", "a rough cut through the piece is refused")
 	# rough cut: lines just outside the piece's box on each open side
+	# aim: a near-parallel line close to the blank box snaps onto it; Shift straightens; Alt is free
+	var bx := lv.blank_box(idx)
+	var aimed: Array = lv._board.aim(Vector2(bx.end.x + 0.05, 2.0), Vector2(bx.end.x + 0.08, 6.0), false, false)
+	check(String(aimed[2]) != "" and is_equal_approx(aimed[0].x, aimed[1].x), "a rough cut snaps onto a nearby box side or piece edge (%s)" % aimed[2])
+	var st: Array = lv._board.aim(Vector2(9.0, 2.0), Vector2(9.4, 7.0), true, true)
+	check(is_equal_approx(st[1].x, 9.0) and String(st[2]) == "", "Shift keeps it straight, Alt skips snapping")
+	check(lv.next_ready() == -1, "nothing ready yet")
+	check(lv.focus_piece(idx) and lv._board.hover == idx, "focus_piece shows the piece")
+	lv.flash("hello")
+	check(lv.last_flash == "hello" and lv._board._toast == "hello", "messages show as a toast over the board")
+	check(lv.find_child("OptionsPopup", true, false) != null and lv.find_child("AutoOptions", true, false) != null, "layout options live in a popover")
 	var c0 := b.get_center()
 	for sd in [1.0, -1.0]:  # tight along the piece first if a neighbour sits close
 		for off in [0.3, 0.1, 0.02, 0.0]:
@@ -89,6 +100,7 @@ func _init() -> void:
 			var y: float = (b.end.y if sd > 0 else b.position.y) + off * sd
 			if y > 0.1 and y < 11.9 and lv.apply_break(Vector2(c0.x, y), Vector2(c0.x + 1, y)) == "ok":
 				break
+	check(lv.next_ready() == idx, "Enter would shape cut the ready piece")
 	check(lv.blank_state(idx) == "ready", "after the rough cuts the piece sits in its own blank (%s)" % lv.blank_state(idx))
 	var blank := lv.blank_of(idx)
 	check(SheetLayout.bounds_of(blank).size.x <= b.size.x + 0.7 and SheetLayout.bounds_of(blank).size.y <= b.size.y + 0.7, "the blank is the rough-cut box")

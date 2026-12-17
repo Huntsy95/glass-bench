@@ -2876,7 +2876,7 @@ func show_step(i: int) -> void:
 		pattern_mover.set_active(step == 1)
 	_photo_card_sync()
 	_guide_card_sync()
-	layout_card.visible = step == STEP_LAYOUT
+	layout_card.visible = step == STEP_LAYOUT and mode != "artisan"  # Artisan: the bench header carries cost and waste
 	cut_card.visible = step == STEP_LAYOUT and mode == "artisan"
 	edge_card.visible = EDGE_STEPS.has(step)
 	soon_card.visible = STEP_SOON.has(step) and not EDGE_STEPS.has(step)
@@ -3222,10 +3222,14 @@ func _cut_row(it: Dictionary, res: Dictionary, prompt := false, state := "") -> 
 	var bs := layout_view.blank_state(int(it.index)) if state == "" else ""
 	if state == "" and bs != "ready":
 		tag.text = "R"
-		tag.tooltip_text = "Rough cut a blank around it first (B, then drag straight lines)"
-		tag.add_theme_color_override("font_color", ACCENT)
-		b.text = "#%d  rough cut first" % it.number
+		tag.tooltip_text = "Needs a rough cut: B, then drag straight lines round it"
+		tag.theme_type_variation = "DimLabel"
 		b.tooltip_text = layout_view.blank_hint(int(it.index))
+	elif state == "" and bs == "ready":
+		tag.text = "▶"
+		tag.tooltip_text = "In its own blank: ready to shape cut"
+		tag.add_theme_color_override("font_color", ACCENT)
+		b.tooltip_text = "Shape cut piece %d (double-click it on the sheet, or Enter)" % it.number
 	elif res.is_empty():
 		tag.text = "-"
 		tag.theme_type_variation = "DimLabel"
@@ -3266,6 +3270,10 @@ func _cut_row(it: Dictionary, res: Dictionary, prompt := false, state := "") -> 
 				tw.tween_property(st, "modulate", Color(1.25, 1.25, 1.25), 0.6).set_trans(Tween.TRANS_SINE)
 				tw.tween_property(st, "modulate", Color.WHITE, 0.6).set_trans(Tween.TRANS_SINE), CONNECT_ONE_SHOT)
 	row.set_meta("piece", int(it.index))
+	# hovering a row lights its piece on the board (and shows its sheet)
+	b.mouse_entered.connect(func() -> void:
+		if layout_view != null and cut_game == null:
+			layout_view.focus_piece(int(it.index)))
 	return row
 
 
@@ -3276,9 +3284,9 @@ func bench_cut(index: int) -> void:
 	var pl: Dictionary = layout_view._placement(index)
 	if pl.is_empty() or String(pl.get("cut", "")) != "":
 		return
+	layout_view.focus_piece(index)  # its glass and sheet, so the zoom lands on it
 	if layout_view.bench_mode and layout_view.blank_state(index) != "ready":
 		layout_view.flash(layout_view.blank_hint(index))
-		ribbon_note(layout_view.blank_hint(index))
 		Sfx.play("error")
 		if layout_view.blank_state(index) != "off":
 			layout_view.set_tool_mode("break")
@@ -3589,6 +3597,10 @@ func _edge_row(it: Dictionary, res: Dictionary, m: String) -> Control:
 		tag.add_theme_color_override("font_color", ACCENT)
 	row.add_child(tag)
 	row.set_meta("piece", int(it.index))
+	# hovering a row lights its piece on the board (and shows its sheet)
+	b.mouse_entered.connect(func() -> void:
+		if layout_view != null and cut_game == null:
+			layout_view.focus_piece(int(it.index)))
 	return row
 
 

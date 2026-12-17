@@ -106,7 +106,7 @@ func _run(m: Node) -> void:
 	check(_settings_cfg_mode() == "artisan", "mode persisted")
 	sp.hide()
 	check(not m.step_buttons[4].disabled, "Cut enabled in Artisan")
-	check(lv.visible and m.layout_info.text.begins_with("Artisan"), "Layout is manual in Artisan")
+	check(lv.visible and not m.layout_card.visible, "Artisan: no separate layout card, the bench header has cost and waste")
 	m.ribbon_action("cut")
 	await process_frame
 	check(m.step == 3 and m.cut_card.is_visible_in_tree(), "Cut opens the Layout & cut bench with the cut list")
@@ -121,7 +121,7 @@ func _run(m: Node) -> void:
 	# The row asks for a rough cut first; its button switches the board to rough cut lines.
 	var row: Control = m.cut_list.get_child(0)
 	var btn: Button = row.get_child(1)
-	check(btn.text.contains("rough cut first") and (row.get_child(2) as Label).text == "R", "row asks for a rough cut first (%s)" % btn.text)
+	check((row.get_child(2) as Label).text == "R" and btn.tooltip_text.begins_with("Rough cut first"), "row asks for a rough cut first (%s)" % btn.tooltip_text)
 	btn.pressed.emit()
 	await process_frame
 	check(m.cut_game == null and lv.tool_mode == "break", "no minigame yet: the board is in rough cut mode")
