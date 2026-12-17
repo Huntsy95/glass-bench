@@ -297,10 +297,16 @@ func _test_relief_cuts() -> void:
 	check(vals[4] < vals[2] and vals[11] >= floor_v - 1e-4 and vals[11] - floor_v < 0.01, "tight curve: past the suggested count it keeps falling to a floor (%.3f -> %.3f)" % [vals[2], vals[11]])
 	check(ScoreLine.relief_minimized(11, 2, 0.9, 0.2) and not ScoreLine.relief_minimized(1, 2, 0.9, 0.2), "minimized only once more would not help")
 	var before := g.relief_total()
-	check(g.relief_more() == before + 1 and g.relief_more() == before + 2, "+ adds relief scores, as many as you want")
+	var rei := -1
+	for k in g.relief_counts:
+		rei = int(k)
+	var first_more := g.relief_more()
+	check(first_more == before + 1 or bool(g.relief_preview(rei, before)["minimized"]), "+ adds a relief score until the curve is as safe as it gets")
 	for k in 30:
 		g.relief_more()
-	check(g.relief_total() == CutMinigame.relief_max(), "capped at relief_max (%d)" % CutMinigame.relief_max())
+	var pv: Dictionary = g.relief_preview(rei)
+	check(g.relief_total() <= CutMinigame.relief_max() and bool(pv["minimized"]), "capped at relief_max (%d) or once the risk shows 0%%" % CutMinigame.relief_max())
+	check(roundi(float(g.relief_preview(rei, maxi(0, g.relief_total() - 1))["risk"]) * 100.0) > 0 or g.relief_total() == 0, "no relief added past 0%")
 	g.set_relief_count(5)
 	check((g.edges[ei]["reliefs"] as Array).size() == 5, "relief lines follow the count")
 	g.relief_less()

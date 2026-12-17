@@ -64,7 +64,7 @@ func _run(m: Node) -> void:
 	m._pick_tool("line")
 	check(m.canvas.tool == "line", "line tool active in Design")
 	m.show_step(2)
-	check(m.canvas.tool == "select", "leaving Design resets tool to select")
+	check(m.canvas.tool == ("glass" if m.step == 1 else "select"), "leaving Design resets the tool (Glass step: glass tool)")
 	# Pattern card uses saved ledger.
 	m._save_setting("paper", "ledger")
 	m.pat.clear()

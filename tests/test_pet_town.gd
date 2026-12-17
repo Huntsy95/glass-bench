@@ -89,6 +89,33 @@ func _init() -> void:
 	check(Sfx.pack.id == "robo" and Sfx.pack.pitch > 1.0, "sound pack applies")
 	Sfx.set_pack("", false)
 
+	# throwing: the pet keeps the mouse's velocity, bounces off the right wall and settles on the floor
+	var box := Control.new()
+	box.size = Vector2(800, 600)
+	root.add_child(box)
+	var tp := ScreenPet.new()
+	box.add_child(tp)
+	tp.ground_y = 600 - tp.size.y
+	tp.set_bounds(0, 800)
+	tp.position = Vector2(500, 200)
+	tp.held = true
+	tp._vel = Vector2(1500, -400)
+	tp._last_move_us = Time.get_ticks_usec()
+	tp._drop()
+	check(tp._vx > 1000.0 and tp._vy < 0.0, "throw keeps the mouse velocity")
+	var hit_wall := false
+	var bounced := false
+	var prev_vy := 0.0
+	for i in 600:
+		tp.step(1.0 / 60.0)
+		hit_wall = hit_wall or tp._vx < 0.0
+		bounced = bounced or (prev_vy > 0.0 and tp._vy < 0.0)
+		prev_vy = tp._vy
+	check(hit_wall, "bounces off the wall")
+	check(bounced, "bounces off the floor")
+	check(not tp._falling and absf(tp.position.y - tp.ground_y) < 0.5, "settles on the floor")
+	box.queue_free()
+
 	# strip UI inside the main scene
 	var m = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(m)

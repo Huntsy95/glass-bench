@@ -586,8 +586,30 @@ func _fx_for(i: int, g: Dictionary, grain: float) -> Dictionary:
 	return fx
 
 
-## Glass tool: the piece under the cursor previews current_glass (before the click).
+## Glass step: the piece last clicked (stays picked; the glass list previews on it). -1 = none.
+var glass_target := -1
+## Glass list tile under the mouse ("" = none): previews on glass_target.
+var list_hover_glass := ""
+
+
+func preview_glass_id() -> String:
+	return list_hover_glass if (glass_target >= 0 and list_hover_glass != "") else current_glass
+
+
+## Esc on the Glass step: put the glass down, plain cursor, no piece picked.
+func drop_glass() -> void:
+	current_glass = ""
+	glass_target = -1
+	list_hover_glass = ""
+	current_glass_changed.emit("")
+	queue_redraw()
+
+
+## Glass tool: the piece under the cursor previews current_glass (before the click); a glass list
+## hover previews on the picked piece instead.
 func glass_preview_piece() -> int:
+	if tool == "glass" and glass_target >= 0 and glass_target < pieces.size() and list_hover_glass != "" and not glass_info(list_hover_glass).is_empty():
+		return glass_target
 	if tool != "glass" or current_glass == "" or not _mouse_in or glass_info(current_glass).is_empty():
 		return -1
 	return _hover_piece if _hover_piece >= 0 and _hover_piece < pieces.size() else -1
@@ -1570,6 +1592,18 @@ func confirm_objects() -> bool:
 
 ## Glass tool: click assigns current_glass, Shift+click picks the glass of the piece.
 func _glass_click(p_in: Vector2, shift: bool) -> void:
+	var hit := Pieces.piece_at(pieces, p_in)
+	if current_glass == "" and not shift:
+		# no glass in hand: clicking a piece picks it up again (its glass, if it has one)
+		glass_target = hit
+		var a0 := glass_at(p_in)
+		if not a0.is_empty():
+			current_glass = str(a0.glass_id)
+			current_grain = float(a0.grain_deg)
+		current_glass_changed.emit(current_glass)
+		queue_redraw()
+		return
+	glass_target = hit
 	if shift:
 		var a := glass_at(p_in)
 		if not a.is_empty():
@@ -2097,7 +2131,7 @@ func _draw_glass_preview() -> void:
 	var sp := PackedVector2Array()
 	for q in poly:
 		sp.append(to_screen(q))
-	var fx := _fx_for(i, glass_info(current_glass), current_grain)
+	var fx := _fx_for(i, glass_info(preview_glass_id()), current_grain)
 	_fill_tris(sp, _piece_tris[i], Color(0.08, 0.09, 0.11, 0.55))  # hide what is there now
 	fx.alpha = minf(float(fx.alpha) + 0.25, 0.92)
 	fx.color = (fx.color as Color).lightened(0.12)
@@ -2106,6 +2140,13 @@ func _draw_glass_preview() -> void:
 
 ## Outline and grain arrow of the hover preview, drawn over the pattern lines.
 func _draw_glass_preview_top() -> void:
+	if tool == "glass" and glass_target >= 0 and glass_target < pieces.size():
+		var tr := PackedVector2Array()
+		for q in pieces[glass_target].poly:
+			tr.append(to_screen(q))
+		tr.append(tr[0])
+		draw_polyline(tr, C_INK, 7.0, true)
+		draw_polyline(tr, C_SELECT, 3.5, true)  # the picked piece
 	var i := glass_preview_piece()
 	if i < 0:
 		return

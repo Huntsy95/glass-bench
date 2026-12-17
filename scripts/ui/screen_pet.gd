@@ -13,6 +13,11 @@ const DEPTH := 3  ## cube layers behind the front face
 const DX := 2.4   ## screen offset per layer (up and right): the 2.5D slant
 const DY := -2.0
 const GRAVITY := 1800.0
+const MAX_THROW := 2600.0  ## px/s cap on a throw
+const FLOOR_BOUNCE := 0.45  ## share of speed kept bouncing off the floor
+const WALL_BOUNCE := 0.6
+const AIR_DRAG := 0.35      ## per second
+const FLOOR_FRICTION := 4.0 ## per second while sliding
 const DRAG_START := 6.0
 
 var ground_y := 0.0  ## y of the control's top when standing on the floor
@@ -22,6 +27,9 @@ var _press_at := Vector2.ZERO
 var _pressed := false
 var _grab := Vector2.ZERO
 var _vy := 0.0
+var _vx := 0.0
+var _vel := Vector2.ZERO  ## mouse velocity while held (px/s), smoothed
+var _last_move_us := 0
 var _falling := false
 var _tilt := 0.0
 
@@ -95,7 +103,13 @@ func _gui_input(e: InputEvent) -> void:
 			mouse_default_cursor_shape = Control.CURSOR_DRAG
 			if is_inside_tree():
 				Sfx.play("drag_pick")
+			_vel = Vector2.ZERO
+			_last_move_us = Time.get_ticks_usec()
 		if held:
+			var now := Time.get_ticks_usec()
+			var el := maxf((now - _last_move_us) / 1e6, 1.0 / 240.0)
+			_last_move_us = now
+			_vel = _vel.lerp(mm.relative / el, 0.5)
 			var par := get_parent_control()
 			var gp := mm.global_position - _grab
 			position = gp - (par.global_position if par else Vector2.ZERO)
@@ -106,9 +120,12 @@ func _gui_input(e: InputEvent) -> void:
 func _drop() -> void:
 	held = false
 	_falling = true
-	_vy = 0.0
+	# keep the throw: the mouse's speed and direction when let go (none if it had stopped)
+	var still := (Time.get_ticks_usec() - _last_move_us) > 80000
+	var v := Vector2.ZERO if still else _vel.limit_length(MAX_THROW)
+	_vx = v.x
+	_vy = v.y
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	position.x = clampf(position.x, walk_min, walk_max)
 	dropped.emit()
 
 
@@ -122,17 +139,50 @@ func step(dt: float) -> void:
 		walking = false
 		_state_left = 1.0
 	if _falling:
-		_vy += GRAVITY * dt
-		position.y += _vy * dt
-		if position.y >= ground_y:
-			position.y = ground_y
-			_falling = false
-			if _vy > 300.0 and is_inside_tree():
-				Sfx.play("drop")
-				_hop = 0.2
+		_fly(dt)
 		queue_redraw()
 		return
 	super.step(dt)
+
+
+## Thrown or dropped: gravity, air drag, bounces off the floor and the window sides, then settles.
+func _fly(dt: float) -> void:
+	var par := get_parent_control()
+	var left := 0.0
+	var right := (par.size.x if par else 4000.0) - size.x
+	_vy += GRAVITY * dt
+	_vx *= maxf(0.0, 1.0 - AIR_DRAG * dt)
+	position += Vector2(_vx, _vy) * dt
+	_tilt = clampf(_vx * 0.0004, -0.5, 0.5)
+	if position.x < left or position.x > right:
+		position.x = clampf(position.x, left, right)
+		_vx = -_vx * WALL_BOUNCE
+		_thud(absf(_vx))
+		facing = 1 if _vx > 0 else -1
+	if position.y < -size.y * 0.5:  # off the top: bump the ceiling
+		position.y = -size.y * 0.5
+		_vy = absf(_vy) * WALL_BOUNCE
+	if position.y >= ground_y:
+		position.y = ground_y
+		if _vy > 160.0:
+			_thud(_vy)
+			_vy = -_vy * FLOOR_BOUNCE
+			_hop = 0.15
+		else:
+			_vy = 0.0
+			_vx *= maxf(0.0, 1.0 - FLOOR_FRICTION * dt)  # slide to a stop
+			if absf(_vx) < 25.0:
+				_vx = 0.0
+				_falling = false
+				_tilt = 0.0
+				position.x = clampf(position.x, walk_min, walk_max)
+				if absf(_vx) > 1.0:
+					facing = 1 if _vx > 0 else -1
+
+
+func _thud(speed: float) -> void:
+	if speed > 250.0 and is_inside_tree():
+		Sfx.play("drop", 1.0, clampf(-14.0 + speed / 200.0, -14.0, -2.0))
 
 
 ## Rows of the template as seen now (legs animate while walking).

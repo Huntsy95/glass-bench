@@ -465,7 +465,8 @@ static func relief_max() -> int:
 func relief_more() -> int:
 	if phase == Phase.RELIEF:
 		for k in relief_counts:
-			relief_counts[k] = mini(relief_max(), int(relief_counts[k]) + 1)
+			if not bool(relief_preview(int(k))["minimized"]):  # no more once that curve is at 0% (or its floor)
+				relief_counts[k] = mini(relief_max(), int(relief_counts[k]) + 1)
 		_refresh_reliefs()
 		queue_redraw()
 	return relief_total()
@@ -519,7 +520,8 @@ func relief_preview(edge: int, n := -1) -> Dictionary:
 	var risk := ScoreLine.blowout_probability(f)
 	f["relief_count"] = cnt + 1
 	var nxt := ScoreLine.blowout_probability(f)
-	return {"risk": risk, "minimized": risk - nxt < 0.005 or cnt >= relief_max(), "count": cnt, "rec": int(e["relief_rec"])}
+	# capped once the risk shows 0%: more reliefs past that are just extra work
+	return {"risk": risk, "minimized": risk - nxt < 0.005 or cnt >= relief_max() or roundi(risk * 100.0) <= 0, "count": cnt, "rec": int(e["relief_rec"])}
 
 
 func current_score() -> Dictionary:
@@ -2627,7 +2629,7 @@ func _draw_relief_card() -> void:
 	_txt(Vector2(more_r.position.x, more_r.position.y + 40), "+", 34, INK if more_on else DIM, HORIZONTAL_ALIGNMENT_CENTER, more_r.size.x)
 	var rc := risk_color(clampf(float(pv["risk"]) / 0.5, 0.0, 1.0))
 	_txt(Vector2(r.position.x + 360, sy + 22), "Curve blowout risk %d%%" % roundi(float(pv["risk"]) * 100.0), 16, rc)
-	_txt(Vector2(r.position.x + 360, sy + 44), "lowest it goes" if bool(pv["minimized"]) else "suggested %d, more still helps" % int(pv["rec"]) if n >= int(pv["rec"]) else "suggested: %d" % int(pv["rec"]), 13, DIM)
+	_txt(Vector2(r.position.x + 360, sy + 44), ("0% risk: no more needed" if roundi(float(pv["risk"]) * 100.0) <= 0 else "lowest it goes") if bool(pv["minimized"]) else "suggested %d, more still helps" % int(pv["rec"]) if n >= int(pv["rec"]) else "suggested: %d" % int(pv["rec"]), 13, DIM)
 	_btn("relief_yes", Rect2(r.position + Vector2(24, 190), Vector2(300, 48)), "Mark %d relief score%s" % [n, "" if n == 1 else "s"] if n > 0 else "Start scoring", "R", ACCENT)
 	_btn("relief_no", Rect2(r.position + Vector2(344, 190), Vector2(292, 48)), "Skip them (risk %d%%)" % roundi(float(none["risk"]) * 100.0), "S", BUTTON, TEXT)
 

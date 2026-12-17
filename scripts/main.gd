@@ -1924,6 +1924,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if get_viewport().gui_get_focus_owner() is LineEdit:
 		return
+	if step == 1 and k.keycode == KEY_ESCAPE and (canvas.current_glass != "" or canvas.glass_target >= 0):
+		canvas.drop_glass()  # Glass step: Esc puts the glass down; plain cursor until a piece is clicked
+		canvas.set_tool("glass")
+		get_viewport().set_input_as_handled()
+		return
 	if step == 1 and canvas.tool == "glass" and k.keycode in [KEY_Q, KEY_E] and not (k.ctrl_pressed or k.alt_pressed or k.meta_pressed):
 		canvas.turn_grain(-1 if k.keycode == KEY_Q else 1, k.shift_pressed)  # Glass step: Q / E turn the grain
 		get_viewport().set_input_as_handled()
@@ -2880,6 +2885,8 @@ func show_step(i: int) -> void:
 		canvas.set_tool("select")
 		if tool_buttons.has("select"):
 			tool_buttons["select"].set_pressed_no_signal(true)
+	if step == 1 and canvas.tool != "glass":
+		canvas.set_tool("glass")  # the Glass step always has the glass tool: click a piece to pick it up
 	if ribbon:
 		ribbon.show_for_step(step)  # no tab row: the step picks the tool set
 	if step == STEP_LAYOUT:

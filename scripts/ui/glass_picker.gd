@@ -198,6 +198,10 @@ func _make_tile(g: Dictionary) -> Control:
 	tile.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			select_glass(id))
+	tile.mouse_entered.connect(func() -> void: set_list_hover(id))
+	tile.mouse_exited.connect(func() -> void:
+		if canvas.list_hover_glass == id:
+			set_list_hover(""))
 	return tile
 
 
@@ -233,15 +237,29 @@ static func area_price(g: Dictionary, area_in2: float) -> float:
 func select_glass(id: String) -> void:
 	canvas.current_glass = id
 	canvas.set_tool("glass")
+	var t: int = canvas.glass_target
+	if t >= 0 and t < canvas.pieces.size():  # a picked piece takes the glass straight away
+		canvas.assign_glass(GlassAssign.interior_point(canvas.pieces[t].poly), id, canvas.current_grain)
 	_on_current(id)
+
+
+## Hovering a tile previews that glass on the picked piece and in the label above the list.
+func set_list_hover(id: String) -> void:
+	canvas.list_hover_glass = id
+	canvas.queue_redraw()
+	if id != "" and int(canvas.glass_target) >= 0:
+		var g: Dictionary = canvas.glass_info(id)
+		current_label.text = "Preview: %s\nClick it to put it on the picked piece. Esc puts the glass down." % Brands.display(str(g.get("name", id)))
+	else:
+		_on_current(canvas.current_glass)
 
 
 func _on_current(id: String) -> void:
 	var g: Dictionary = canvas.glass_info(id)
 	if g.is_empty():
-		current_label.text = "Click a piece to assign"
+		current_label.text = "Pick a glass, or click a piece to pick up its glass"
 	else:
-		current_label.text = "Glass: %s%s\nClick a piece to assign. Q / E turn the grain. Shift+click picks, right-click clears." % [
+		current_label.text = "Glass: %s%s\nClick a piece to assign. Q / E turn the grain. Esc puts it down, right-click clears a piece." % [
 			Brands.display(str(g.name)), "" if bool(owned.call(id)) else "  (not owned: $%.2f a 12 x 12 sheet)" % sheet_price(g)]
 	current_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for tid in _tiles:
