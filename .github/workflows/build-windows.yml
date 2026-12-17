@@ -65,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: GlassBench-windows
-          path: export/GlassBench-windows.zip
+          path: export/GlassBench.exe  # GitHub zips artifacts itself; uploading the .exe avoids a zip inside a zip
 
       - name: Publish GitHub Release
         if: github.event_name == 'push'
