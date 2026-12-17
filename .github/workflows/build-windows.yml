@@ -60,12 +60,16 @@ jobs:
         # exe gets assets/icon.ico (export_presets: application/icon, modify_resources).
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends wine64 icoutils python3-pil >/dev/null
+          sudo apt-get install -y -qq --no-install-recommends wine wine64 icoutils python3-pil >/dev/null
+          # the wine64 path moves between Ubuntu releases, so look it up instead of hardcoding it
+          WINE=$(command -v wine64 || ls /usr/lib/wine/wine64 2>/dev/null || command -v wine || true)
+          if [ -z "$WINE" ]; then WINE=$(dpkg -L wine64 | grep -E '/wine64$' | head -1); fi
+          echo "wine: $WINE"; test -x "$WINE"
           curl -fsSL -o ~/rcedit-x64.exe https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
-          WINEDEBUG=-all /usr/lib/wine/wine64 wineboot --init >/dev/null 2>&1 || true
+          WINEDEBUG=-all "$WINE" wineboot --init >/dev/null 2>&1 || true
           mkdir -p ~/.config/godot
           for f in editor_settings-4.3.tres editor_settings-4.tres; do
-            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/windows/rcedit = "%s"\nexport/windows/wine = "/usr/lib/wine/wine64"\n' "$HOME/rcedit-x64.exe" > ~/.config/godot/$f
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/windows/rcedit = "%s"\nexport/windows/wine = "%s"\n' "$HOME/rcedit-x64.exe" "$WINE" > ~/.config/godot/$f
           done
 
       - name: Export Windows
