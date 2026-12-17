@@ -480,6 +480,20 @@ func _test_risk_target() -> void:
 	g._begin_break()
 	g.choose_tool(String(g.current_break_score()["tool"]))
 	check(g.target == g.break_target(g.current_break_score()), "choosing the pliers sets the target window")
+	# crit zone: inside the window, bigger after a better score line
+	var win := Vector2(0.3, 0.6)
+	var c_bad := CutMinigame.crit_zone(win, 0.1)
+	var c_max := CutMinigame.crit_zone(win, 1.0)
+	check(c_max.x >= win.x and c_max.y <= win.y and c_bad.x > c_max.x and c_bad.y < c_max.y, "crit zone sits inside the window and grows with score quality")
+	check((c_bad.y - c_bad.x) < (win.y - win.x) * 0.12 and (c_max.y - c_max.x) > (win.y - win.x) * 0.5, "bad score: tiny crit; max score: big crit (%.3f / %.3f)" % [c_bad.y - c_bad.x, c_max.y - c_max.x])
+	check(g.crit.x >= g.target.x and g.crit.y <= g.target.y, "choosing pliers latches a crit zone")
+	# a release in the crit zone always snaps clean and counts as a crit
+	g.tension = (g.crit.x + g.crit.y) * 0.5
+	g.glass["risk"] = 1.0
+	g._snap()
+	var last: Dictionary = g.breaks[g.breaks.size() - 1]
+	check(bool(last.get("crit", false)) and bool(last["clean"]), "crit snap is clean even on a risky job")
+	check(CutMinigame.TOOL_USES.has(ScoreLine.TOOL_RUNNING) and CutMinigame.TOOL_USES.has(ScoreLine.TOOL_GROZING), "plier picker explains each tool")
 	g.free()
 
 

@@ -70,6 +70,18 @@ const TENSION_ACCEL := 0.6
 ## wobbly score, long thin piece) a narrow window pushed off to one side.
 const TARGET_W_SAFE := 0.28
 const TARGET_W_RISKY := 0.08
+## Crit zone inside the SNAP window: its share of the window grows with how well that score line
+## was cut (accuracy x time in the pressure band), from CRIT_MIN (bad score) to CRIT_MAX (max
+## score), shaped by CRIT_CURVE. A crit snap always breaks clean and adds CRIT_BONUS points.
+## Plier picker text: what each tool is for at a real bench, and what it does in the game.
+const TOOL_USES := {
+	ScoreLine.TOOL_RUNNING: ["Straight lines and gentle", "outside curves. Even squeeze.", "One squeeze. Risky on tight curves."],
+	ScoreLine.TOOL_GROZING: ["Inside curves, notches and", "tight bits. Nibbles the edge.", "Bit by bit. Slow on long lines."],
+}
+const CRIT_MIN := 0.06
+const CRIT_MAX := 0.6
+const CRIT_CURVE := 1.6
+const CRIT_BONUS := 3.0
 const TARGET_OFFSET_MAX := 0.32
 const RISK_WORDS := ["SAFE", "TRICKY", "RISKY", "DANGER"]
 ## Cursor gauge (bars beside the cutter); toggled with G, saved as settings key cut_gauge.
@@ -177,6 +189,7 @@ var tool := ""
 var tension := 0.0
 var tension_held := false
 var target := Vector2(0.36, 0.64)  ## current break's SNAP window on the tension meter (lo, hi)
+var crit := Vector2(0.46, 0.54)  ## crit zone inside `target`, sized by the score line's quality
 var target_risk := 0.0             ## 0 (safe) .. 1 (very risky) for the current break
 var breaks: Array = []
 var result: Dictionary = {}
@@ -632,6 +645,7 @@ func choose_tool(t: String) -> void:
 	var sc := current_break_score()
 	target_risk = break_risk(sc) if not sc.is_empty() else 0.0
 	target = break_target(sc) if not sc.is_empty() else Vector2(0.36, 0.64)
+	crit = crit_zone(target, score_quality(sc) if not sc.is_empty() else 0.5)
 	_tphase = 0.0
 	_thold_t = 0.0
 	tension_held = false
@@ -895,6 +909,33 @@ func in_target(t: float) -> bool:
 	return t >= target.x and t <= target.y
 
 
+func in_crit(t: float) -> bool:
+	return t >= crit.x and t <= crit.y
+
+
+## How well score line `sc` was cut, 0..1: line accuracy times the share of it scored with the
+## pressure in the band.
+func score_quality(sc: Dictionary) -> float:
+	var smp: Array = sc.get("samples", [])
+	if smp.is_empty():
+		return 0.5
+	var ok := 0
+	for s in smp:
+		if int(s.get("st", ScoreLine.ST_OK)) == ScoreLine.ST_OK:
+			ok += 1
+	return clampf(ScoreLine.mean_accuracy(smp, float(cfg["tol"])) * float(ok) / smp.size(), 0.0, 1.0)
+
+
+## Crit window centred in `win`: CRIT_MIN of its width for a bad score up to CRIT_MAX for a
+## perfect one (tunable: cut.crit_min / cut.crit_max / cut.crit_curve).
+static func crit_zone(win: Vector2, quality: float) -> Vector2:
+	var f := lerpf(Tuning.get_f("cut.crit_min", CRIT_MIN), Tuning.get_f("cut.crit_max", CRIT_MAX),
+		pow(clampf(quality, 0.0, 1.0), maxf(0.1, Tuning.get_f("cut.crit_curve", CRIT_CURVE))))
+	var c := (win.x + win.y) * 0.5
+	var hw := (win.y - win.x) * 0.5 * f
+	return Vector2(c - hw, c + hw)
+
+
 ## Advance the simulation (called from _process; tests call it directly).
 func step(dt: float) -> void:
 	cfg = cfg_for(diff_id)  # live tuning
@@ -1096,8 +1137,12 @@ func _snap() -> void:
 	var q := timing_for(tension, target)
 	var prob := ScoreLine.blowout_probability(break_factors(sc, q))
 	prob = clampf(prob * (1.0 + float(glass.get("risk", 0.0))), 0.0, 1.0)  # CutSafety risk from the job
-	var blew := ScoreLine.roll_blowout(prob, rng)
-	var brk := {"score": break_queue[bi], "q": q, "prob": prob, "clean": not blew, "tool": tool}
+	var crit_hit := in_crit(tension)
+	if crit_hit:  # a crit always snaps clean
+		q = 1.0
+		prob = 0.0
+	var blew := ScoreLine.roll_blowout(prob, rng) if not crit_hit else false
+	var brk := {"score": break_queue[bi], "q": q, "prob": prob, "clean": not blew, "tool": tool, "crit": crit_hit}
 	breaks.append(brk)
 	sc["broken"] = true
 	var pts: PackedVector2Array = sc["pts"]
@@ -1127,7 +1172,12 @@ func _snap() -> void:
 	_shake = 0.55 if q >= PEAK_ZONE else 0.3
 	sfx.emit("snap")
 	_play_tink()
-	if q >= 0.97:
+	if crit_hit:
+		_shake = 0.7
+		_flash("CRIT SNAP!", ACCENT)
+		for k in 3:
+			_spawn_chips(ScoreLine.point_at(pts, fx.randf() * float(sc["length"])), 4, 340.0, ACCENT)
+	elif q >= 0.97:
 		_flash("PERFECT SNAP!", ACCENT)
 	elif q >= PEAK_ZONE:
 		_flash("Clean snap", GREEN)
@@ -1278,6 +1328,11 @@ func _make_result(cracked: bool, extra := {}) -> Dictionary:
 	if pen > 0.0:
 		r["total"] = snappedf(clampf(float(r["total"]) - pen, 0.0, 100.0), 0.1)
 		r["grade"] = ScoreLine.grade_for(float(r["total"]))
+	var crits := breaks.filter(func(b: Dictionary) -> bool: return bool(b.get("crit", false))).size()
+	if crits > 0:
+		r["total"] = snappedf(clampf(float(r["total"]) + Tuning.get_f("score.crit_bonus", CRIT_BONUS) * crits, 0.0, 100.0), 0.1)
+		r["grade"] = ScoreLine.grade_for(float(r["total"]))
+	r["crits"] = crits
 	var stock_lines: Array = []
 	for c in stock_cracks:
 		stock_lines.append(c["pts"])
@@ -2600,7 +2655,7 @@ func _draw_break_card() -> void:
 	if bs.is_empty():
 		return
 	var mid := ScoreLine.point_at(bs["pts"], float(bs["length"]) * 0.5)
-	var r := _card_rect(640, 214, mid)
+	var r := _card_rect(640, 270 if phase == Phase.BREAK_TOOL else 214, mid)
 	_box(r, PANEL, INK, 4.0, 8.0)
 	draw_rect(Rect2(r.position, Vector2(r.size.x, 8)), ACCENT)
 	var i := int(break_queue[bi])
@@ -2616,11 +2671,17 @@ func _draw_break_card() -> void:
 		var best := String(bs["tool"])
 		var tools := [[ScoreLine.TOOL_RUNNING, "Running pliers", "1"], [ScoreLine.TOOL_GROZING, "Grozing pliers", "2"]]
 		for k in 2:
-			var br := Rect2(r.position + Vector2(24 + k * 304, 78), Vector2(288, 110))
+			var br := Rect2(r.position + Vector2(24 + k * 304, 78), Vector2(288, 168))
 			var id := String(tools[k][0])
 			_btn("tool_" + id, br, "", "", BUTTON, TEXT)
-			_txt(br.position + Vector2(96, 50), String(tools[k][1]), 19, TEXT)
-			_txt(br.position + Vector2(96, 76), "press %s" % tools[k][2], 14, DIM)
+			_txt(br.position + Vector2(96, 34), String(tools[k][1]), 19, TEXT)
+			var use: Array = TOOL_USES[id]
+			_txt(br.position + Vector2(96, 56), String(use[0]), 13, DIM)
+			_txt(br.position + Vector2(96, 74), String(use[1]), 13, DIM)
+			var tp := ScoreLine.blowout_probability(break_factors(bs, 1.0, id))
+			_txt(br.position + Vector2(96, 100), "Blowout risk here: %d%%" % roundi(tp * 100.0), 14, GREEN.lightened(0.3) if tp <= 0.2 else (ORANGE if tp <= 0.4 else RED))
+			_txt(br.position + Vector2(14, 130), String(use[2]), 12, DIM, HORIZONTAL_ALIGNMENT_LEFT, br.size.x - 28)
+			_txt(br.position + Vector2(14, 152), "press %s" % tools[k][2], 13, DIM)
 			_draw_tool_icon(br.position + Vector2(50, 56), id == ScoreLine.TOOL_GROZING, ACCENT if id == best else DIM)
 			if id == best:
 				var tag := Rect2(br.end.x - 70, br.position.y - 12, 62, 24)
@@ -2633,6 +2694,14 @@ func _draw_break_card() -> void:
 		var zr := target_rect(inner)
 		draw_rect(zr, GREEN)
 		draw_rect(zr, GREEN.lightened(0.5), false, 2.0)
+		# crit zone: the gold core of the window, bigger after a better score line
+		var x0 := inner.position.x + inner.size.x * clampf(crit.x, 0.0, 1.0)
+		var x1 := inner.position.x + inner.size.x * clampf(crit.y, 0.0, 1.0)
+		var cr := Rect2(x0, inner.position.y, maxf(2.0, x1 - x0), inner.size.y)
+		draw_rect(cr, ACCENT)
+		draw_rect(cr, INK, false, 1.5)
+		if cr.size.x >= 30.0:
+			_txt(Vector2(cr.position.x, inner.position.y + 16), "CRIT", 11, INK, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
 		_txt(Vector2(zr.position.x - 30, mr.position.y - 8), "SNAP!", 14, GREEN.lightened(0.4), HORIZONTAL_ALIGNMENT_CENTER, zr.size.x + 60)
 		# risk word beside the window: why it is small / off-centre
 		var rw := risk_word(target_risk)
