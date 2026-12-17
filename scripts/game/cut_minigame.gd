@@ -181,6 +181,26 @@ var pressure := 0.0
 var hold := false
 var speed := 0.0
 var band_center := 0.56
+
+## PROTOTYPE (Settings > "Try the pressure dial"): a balance dial instead of the hold-to-press meter.
+## Click once to start a line (the cutter then follows the mouse); hold left = more pressure, right =
+## less. The needle tips away from the sweet spot on its own (balance, like a grind meter) and the
+## sweet spot drifts with jitter, leaning with the angle of the line being cut. The needle's offset
+## from the sweet spot feeds the same pressure / band logic as the classic meter, so scoring is shared.
+const DIAL_SETTING := "cut_dial"
+const DIAL_PUSH := 3.2       ## needle acceleration from a held button (dial units / s^2)
+const DIAL_TIP := 2.4        ## how hard the needle falls away from the sweet spot
+const DIAL_DAMP := 2.2       ## velocity damping per second
+const DIAL_JITTER := 0.9     ## random shove strength
+const DIAL_ZONE := 0.26      ## half-width of the sweet spot (dial runs -1 .. 1)
+var dial_mode := false
+var dial_needle := 0.0
+var dial_vel := 0.0
+var dial_zone := 0.0
+var dial_more := false
+var dial_less := false
+var _dial_jump := 0.0       ## random offset the sweet spot hops to every few seconds
+var _dial_jump_t := 0.0
 var score_time := 0.0
 
 var break_queue: Array = []
@@ -263,6 +283,7 @@ func _ready() -> void:
 	var cf := ConfigFile.new()
 	if cf.load(SETTINGS_PATH) == OK:
 		gauge_enabled = String(cf.get_value("ui", GAUGE_SETTING, "true")) != "false"
+		dial_mode = String(cf.get_value("ui", DIAL_SETTING, "false")) == "true"
 	if autostart_demo and phase == Phase.IDLE:
 		start(demo_piece(), demo_glass())
 
@@ -345,6 +366,8 @@ func start(piece_poly: PackedVector2Array, glass_info: Dictionary = {}, difficul
 	relief_used = false
 	cutter_down = false
 	hold = false
+	dial_more = false
+	dial_less = false
 	pressure = 0.0
 	speed = 0.0
 	score_time = 0.0
@@ -551,6 +574,8 @@ func cutter_press(p: Vector2) -> bool:
 	_last = p
 	pressure = band_center
 	_out_t = 0.0
+	dial_needle = dial_zone
+	dial_vel = 0.0
 	return true
 
 
@@ -997,7 +1022,9 @@ func _step_score(dt: float) -> void:
 	if simple:
 		pressure = band_center  # trace-only: no pressure to manage
 	if cutter_down:
-		if not simple:
+		if dial_mode and not simple:
+			_step_dial(dt)
+		elif not simple:
 			pressure = clampf(pressure + (float(cfg["rise"]) if hold else -float(cfg["decay"])) * dt, 0.0, 1.0)
 		_update_feel(dt)
 		var d := _last.distance_to(cutter_pos)
@@ -1008,6 +1035,49 @@ func _step_score(dt: float) -> void:
 	else:
 		pressure = maxf(0.0, pressure - 2.0 * dt)
 		speed = lerpf(speed, 0.0, clampf(dt * 8.0, 0.0, 1.0))
+
+
+## Dial physics for one frame, then the needle's offset from the sweet spot becomes `pressure`.
+func _step_dial(dt: float) -> void:
+	var sc := current_score()
+	var ang := 0.0
+	if not sc.is_empty():
+		var t := ScoreLine.tangent_at(sc["pts"], float(sc["s"]))
+		ang = t.angle()
+	_dial_jump_t -= dt
+	if _dial_jump_t <= 0.0:  # the sweet spot hops now and then
+		_dial_jump_t = fx.randf_range(1.6, 3.2)
+		_dial_jump = fx.randf_range(-0.35, 0.35)
+	var target := clampf(0.45 * sin(ang) + _dial_jump + 0.06 * sin(_time * 7.3), -0.7, 0.7)
+	dial_zone = lerpf(dial_zone, target, clampf(dt * 1.2, 0.0, 1.0))
+	var push := (DIAL_PUSH if dial_more or hold else 0.0) - (DIAL_PUSH if dial_less else 0.0)
+	var tip := (dial_needle - dial_zone) * DIAL_TIP * float(cfg["rise"]) / 1.5
+	dial_vel += (push + tip + fx.randf_range(-1.0, 1.0) * DIAL_JITTER) * dt
+	dial_vel *= maxf(0.0, 1.0 - DIAL_DAMP * dt)
+	dial_needle += dial_vel * dt
+	if absf(dial_needle) > 1.0:
+		dial_needle = signf(dial_needle)
+		dial_vel = 0.0
+	var half := float(cfg["band"])
+	pressure = clampf(band_center + (dial_needle - dial_zone) / DIAL_ZONE * half, 0.0, 1.0)
+
+
+## Dial drawn at the cutter: a half-circle, the sweet spot wedge, the needle.
+func _draw_dial(p: Vector2) -> void:
+	var c := p + Vector2(0, -72)
+	var rad := 46.0
+	_box(Rect2(c - Vector2(rad + 10, rad + 10), Vector2(rad * 2 + 20, rad + 26)), PANEL_DARK.darkened(0.35), INK, 3.0, 6.0)
+	draw_arc(c, rad, PI, TAU, 32, Color(RED, 0.8), 8.0)
+	var a0 := -PI * 0.5 + (dial_zone - DIAL_ZONE) * PI * 0.5
+	var a1 := -PI * 0.5 + (dial_zone + DIAL_ZONE) * PI * 0.5
+	draw_arc(c, rad, a0, a1, 12, GREEN, 9.0)
+	var na := -PI * 0.5 + dial_needle * PI * 0.5
+	var tip := c + Vector2.from_angle(na) * (rad - 4)
+	draw_line(c, tip, INK, 6.0)
+	draw_line(c, tip, Color.WHITE, 3.0)
+	draw_circle(c, 5, INK)
+	_txt(c + Vector2(-rad - 4, 14), "less", 11, DIM)
+	_txt(c + Vector2(rad - 24, 14), "more", 11, DIM)
 
 
 func _trace(a: Vector2, b: Vector2) -> void:
@@ -1512,7 +1582,9 @@ func _gui_input(event: InputEvent) -> void:
 						_on_button(String(b["id"]))
 						accept_event()
 						return
-				if phase == Phase.SCORE:
+				if phase == Phase.SCORE and dial_mode and cutter_down:
+					dial_more = true  # dial: the line is already running, left = more pressure
+				elif phase == Phase.SCORE:
 					cutter_move(to_in(mb.position))
 					cutter_press(to_in(mb.position))
 				elif phase == Phase.BREAK_TENSION:
@@ -1520,12 +1592,16 @@ func _gui_input(event: InputEvent) -> void:
 				elif phase == Phase.REPAIR:
 					repair_drag_start(to_in(mb.position))
 			else:
-				if phase == Phase.SCORE:
+				if phase == Phase.SCORE and dial_mode:
+					dial_more = false  # dial: letting go never lifts the cutter
+				elif phase == Phase.SCORE:
 					cutter_release()
 				elif phase == Phase.BREAK_TENSION:
 					tension_hold(false)
 				elif phase == Phase.REPAIR:
 					repair_drag_end(to_in(mb.position))
+		elif mb.button_index == MOUSE_BUTTON_RIGHT and phase == Phase.SCORE and dial_mode:
+			dial_less = mb.pressed
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and phase == Phase.SCORE:
 			set_pressure_held(mb.pressed)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed and phase == Phase.REPAIR:
@@ -2271,7 +2347,9 @@ func _draw_cutter() -> void:
 			_sparkle(p, 3.0 + 2.0 * fx.randf(), Color(1, 1, 0.85))
 		elif st == ScoreLine.ST_LIGHT:
 			draw_arc(p, 7, 0, TAU, 12, Color(BLUE, 0.9), 2.0)
-		if gauge_enabled:
+		if dial_mode and not simple:
+			_draw_dial(p)
+		elif gauge_enabled:
 			_draw_gauge(p)
 
 
@@ -2556,6 +2634,7 @@ func _draw_hint() -> void:
 			hint = "+ / -: more or fewer relief scores      R / Enter: add them      S: skip them      Esc: leave the bench"
 		Phase.SCORE:
 			hint = ("Hold LMB on the marker and trace the score line      The red dashes are the pattern: stay outside them      Lifting or going back costs you" if simple else
+				"Click the marker to start, then move along the line      Hold LMB: more pressure      Hold RMB: less      Keep the needle in the green: it tips and the green drifts" if dial_mode else
 				"Hold LMB on the marker and trace the line      SPACE / RMB: press harder      Keep the needle in the green (3 bars by the cutter)      G: gauge      Lifting or going back costs you")
 		Phase.BREAK_TOOL:
 			hint = "1: running pliers      2: grozing pliers      pick the right tool for this score"

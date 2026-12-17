@@ -186,6 +186,8 @@ func _build() -> void:
 	_check(card, "ui_sounds", "UI sounds (clicks, toggles)", func(on: bool) -> void: Sfx.set_ui_sounds(on); checks["hover_sounds"].disabled = not on)
 	_check(card, "hover_sounds", "Hover sounds", func(on: bool) -> void: Sfx.set_hover_sounds(on))
 	_check(card, "reduce_motion", "Reduce motion", func(on: bool) -> void: Juice.set_reduce_motion(on))
+	var dial := _check(card, "cut_dial", "Try the pressure dial in Cut (prototype)", func(on: bool) -> void: _save("cut_dial", "true" if on else "false"))
+	dial.tooltip_text = "Scoring with a balance dial: click once to start the line, then hold left for more pressure and right for less. The sweet spot drifts with the cut angle."
 
 	card = _card(root, "Help")
 	var hrow := HBoxContainer.new()
@@ -483,6 +485,7 @@ func refresh() -> void:
 	checks["hover_sounds"].set_pressed_no_signal(Sfx.hover_on)
 	checks["hover_sounds"].disabled = not Sfx.ui_on
 	checks["reduce_motion"].set_pressed_no_signal(Juice.reduce_motion)
+	checks["cut_dial"].set_pressed_no_signal(_read("cut_dial", "false") == "true")
 	_syncing = false
 
 
