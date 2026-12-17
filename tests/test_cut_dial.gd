@@ -36,6 +36,20 @@ func _init() -> void:
 		g._step_dial(1.0 / 60.0)
 	check(g.dial_needle < after_more, "right eases off")
 	g.dial_less = false
+	g.dial_needle = 0.6
+	g.dial_vel = 0.0
+	for i in 40:
+		g._step_dial(1.0 / 60.0)
+	check(g.dial_needle < 0.3, "let go and gravity drops the needle (%.2f)" % g.dial_needle)
+	g.dial_needle = -0.8
+	g.dial_vel = 0.0
+	g.dial_more = true
+	for i in 20:
+		g._step_dial(1.0 / 60.0)
+	g.dial_more = false
+	check(g.dial_needle > -0.45, "a third of a second of left lifts it fast (%.2f)" % g.dial_needle)
+	g.queue_redraw()
+	g.dial_less = false
 	g.dial_needle = g.dial_zone + 0.5
 	g._step_dial(1.0 / 60.0)
 	check(g.pressure > g.band_high(), "needle well right of the sweet spot = too heavy")

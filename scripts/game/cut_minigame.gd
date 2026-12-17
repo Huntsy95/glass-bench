@@ -188,10 +188,13 @@ var band_center := 0.56
 ## sweet spot drifts with jitter, leaning with the angle of the line being cut. The needle's offset
 ## from the sweet spot feeds the same pressure / band logic as the classic meter, so scoring is shared.
 const DIAL_SETTING := "cut_dial"
-const DIAL_PUSH := 3.2       ## needle acceleration from a held button (dial units / s^2)
-const DIAL_TIP := 2.4        ## how hard the needle falls away from the sweet spot
-const DIAL_DAMP := 2.2       ## velocity damping per second
-const DIAL_JITTER := 0.9     ## random shove strength
+const DIAL_GRAVITY := 4.0    ## the needle always falls back toward "less" (dial units / s^2)
+const DIAL_PUSH := 14.0      ## left-hold pushes it up against gravity (net up = PUSH - GRAVITY)
+const DIAL_PULL := 4.5       ## right-hold drags it down faster than gravity alone
+const DIAL_TIP := 0.6        ## a little extra fall away from the sweet spot
+const DIAL_DAMP := 1.8       ## velocity damping per second (higher = snappier)
+const DIAL_JITTER := 0.7     ## random shove strength
+const DIAL_BOUNCE := 0.35    ## the needle bounces this much off either stop
 const DIAL_ZONE := 0.26      ## half-width of the sweet spot (dial runs -1 .. 1)
 var dial_mode := false
 var dial_needle := 0.0
@@ -298,6 +301,9 @@ func _exit_tree() -> void:
 
 ## Declares this minigame's tunables in the debug menu (safe to call again).
 static func register_tuning() -> void:
+	Tuning.register("cut.dial_gravity", DIAL_GRAVITY, 0.0, 10.0, "Dial gravity (falls to less)", "Cut", 0.1, "")
+	Tuning.register("cut.dial_push", DIAL_PUSH, 1.0, 20.0, "Dial push (left hold)", "Cut", 0.1, "")
+	Tuning.register("cut.blank_margin", 0.25, 0.0, 1.5, "Rough cut padding round a piece", "Cut", 0.0625, "in")
 	Tuning.register("cut.pressure_grace", PRESSURE_GRACE, 0.0, 0.8, "Pressure grace out of band", "Cut", 0.01, "s")
 	Tuning.register("cut.relief_decay", ScoreLine.RELIEF_DECAY, 0.05, 0.95, "Each extra relief keeps this much risk", "Cut", 0.01, "")
 	Tuning.register("cut.relief_floor", ScoreLine.RELIEF_FLOOR, 0.0, 1.0, "Relief risk floor (x suggested)", "Cut", 0.01, "")
@@ -1052,14 +1058,16 @@ func _step_dial(dt: float) -> void:
 		_dial_jump = fx.randf_range(-0.35, 0.35)
 	var target := clampf(0.45 * sin(ang) + _dial_jump + 0.06 * sin(_time * 7.3), -0.7, 0.7)
 	dial_zone = lerpf(dial_zone, target, clampf(dt * 1.2, 0.0, 1.0))
-	var push := (DIAL_PUSH if dial_more or hold else 0.0) - (DIAL_PUSH if dial_less else 0.0)
+	# gravity pulls the needle down to "less"; holding left pushes it back up, right pulls it down
+	var push := (Tuning.get_f("cut.dial_push", DIAL_PUSH) if dial_more or hold else 0.0) - (DIAL_PULL if dial_less else 0.0)
+	var grav := -Tuning.get_f("cut.dial_gravity", DIAL_GRAVITY)
 	var tip := (dial_needle - dial_zone) * DIAL_TIP * float(cfg["rise"]) / 1.5
-	dial_vel += (push + tip + fx.randf_range(-1.0, 1.0) * DIAL_JITTER) * dt
+	dial_vel += (push + grav + tip + fx.randf_range(-1.0, 1.0) * DIAL_JITTER) * dt
 	dial_vel *= maxf(0.0, 1.0 - DIAL_DAMP * dt)
 	dial_needle += dial_vel * dt
 	if absf(dial_needle) > 1.0:
 		dial_needle = signf(dial_needle)
-		dial_vel = 0.0
+		dial_vel = -dial_vel * DIAL_BOUNCE
 	var half := float(cfg["band"])
 	pressure = clampf(band_center + (dial_needle - dial_zone) / DIAL_ZONE * half, 0.0, 1.0)
 
@@ -2480,34 +2488,35 @@ func _draw_score_hud(x: float, y: float) -> void:
 	if simple:
 		_draw_simple_score_hud(x, y)
 		return
-	# pressure meter
-	_txt(Vector2(x, y + 14), "PRESSURE", 14, DIM)
-	var bar := Rect2(x + 4, y + 26, 62, 290)
-	_box(bar, PANEL_DARK, INK, 3.0, 4.0)
-	var inner := bar.grow(-5)
-	var vy := func(v: float) -> float: return inner.end.y - clampf(v, 0.0, 1.0) * inner.size.y
+	# pressure meter (the dial at the cutter replaces it in dial mode)
 	var lo := band_low()
 	var hi := band_high()
-	draw_rect(Rect2(inner.position.x, vy.call(lo), inner.size.x, inner.end.y - vy.call(lo)), Color("2a3f66"))
-	draw_rect(Rect2(inner.position.x, inner.position.y, inner.size.x, vy.call(hi) - inner.position.y), Color("5b2430"))
-	var band_r := Rect2(inner.position.x, vy.call(hi), inner.size.x, vy.call(lo) - vy.call(hi))
-	draw_rect(band_r, GREEN)
-	draw_rect(Rect2(band_r.position, Vector2(band_r.size.x, 3)), Color(1, 1, 1, 0.35))
-	for k in 10:
-		var ty: float = vy.call(k / 10.0)
-		draw_line(Vector2(inner.position.x, ty), Vector2(inner.position.x + 8, ty), Color(0, 0, 0, 0.4), 2.0)
-	var ny: float = vy.call(pressure)
-	var st := ScoreLine.pressure_state(pressure, lo, hi)
-	var ncol := GREEN.lightened(0.5) if st == ScoreLine.ST_OK else (RED.lightened(0.3) if st == ScoreLine.ST_CRUSH else Color("8fb8ff"))
-	draw_rect(Rect2(bar.position.x - 8, ny - 6, bar.size.x + 16, 12), INK)
-	draw_rect(Rect2(bar.position.x - 5, ny - 3, bar.size.x + 10, 6), ncol)
-	draw_colored_polygon(PackedVector2Array([Vector2(bar.end.x + 8, ny), Vector2(bar.end.x + 22, ny - 10), Vector2(bar.end.x + 22, ny + 10)]), INK)
-	draw_colored_polygon(PackedVector2Array([Vector2(bar.end.x + 11, ny), Vector2(bar.end.x + 19, ny - 6), Vector2(bar.end.x + 19, ny + 6)]), ncol)
-	_txt(Vector2(bar.end.x + 26, bar.position.y + 20), "CRUSH", 12, RED.lightened(0.3))
-	_txt(Vector2(bar.end.x + 26, (vy.call(lo) + vy.call(hi)) * 0.5 + 5), "SWEET", 12, GREEN.lightened(0.4))
-	_txt(Vector2(bar.end.x + 26, bar.end.y - 8), "SKIP", 12, Color("8fb8ff"))
+	if not dial_mode:
+		_txt(Vector2(x, y + 14), "PRESSURE", 14, DIM)
+		var bar := Rect2(x + 4, y + 26, 62, 290)
+		_box(bar, PANEL_DARK, INK, 3.0, 4.0)
+		var inner := bar.grow(-5)
+		var vy := func(v: float) -> float: return inner.end.y - clampf(v, 0.0, 1.0) * inner.size.y
+		draw_rect(Rect2(inner.position.x, vy.call(lo), inner.size.x, inner.end.y - vy.call(lo)), Color("2a3f66"))
+		draw_rect(Rect2(inner.position.x, inner.position.y, inner.size.x, vy.call(hi) - inner.position.y), Color("5b2430"))
+		var band_r := Rect2(inner.position.x, vy.call(hi), inner.size.x, vy.call(lo) - vy.call(hi))
+		draw_rect(band_r, GREEN)
+		draw_rect(Rect2(band_r.position, Vector2(band_r.size.x, 3)), Color(1, 1, 1, 0.35))
+		for k in 10:
+			var ty: float = vy.call(k / 10.0)
+			draw_line(Vector2(inner.position.x, ty), Vector2(inner.position.x + 8, ty), Color(0, 0, 0, 0.4), 2.0)
+		var ny: float = vy.call(pressure)
+		var st := ScoreLine.pressure_state(pressure, lo, hi)
+		var ncol := GREEN.lightened(0.5) if st == ScoreLine.ST_OK else (RED.lightened(0.3) if st == ScoreLine.ST_CRUSH else Color("8fb8ff"))
+		draw_rect(Rect2(bar.position.x - 8, ny - 6, bar.size.x + 16, 12), INK)
+		draw_rect(Rect2(bar.position.x - 5, ny - 3, bar.size.x + 10, 6), ncol)
+		draw_colored_polygon(PackedVector2Array([Vector2(bar.end.x + 8, ny), Vector2(bar.end.x + 22, ny - 10), Vector2(bar.end.x + 22, ny + 10)]), INK)
+		draw_colored_polygon(PackedVector2Array([Vector2(bar.end.x + 11, ny), Vector2(bar.end.x + 19, ny - 6), Vector2(bar.end.x + 19, ny + 6)]), ncol)
+		_txt(Vector2(bar.end.x + 26, bar.position.y + 20), "CRUSH", 12, RED.lightened(0.3))
+		_txt(Vector2(bar.end.x + 26, (vy.call(lo) + vy.call(hi)) * 0.5 + 5), "SWEET", 12, GREEN.lightened(0.4))
+		_txt(Vector2(bar.end.x + 26, bar.end.y - 8), "SKIP", 12, Color("8fb8ff"))
 	# stats column
-	var sx := x + 150
+	var sx := x + (0.0 if dial_mode else 150.0)
 	var sy := y + 30
 	var sc := current_score()
 	var acc_s: Array = []
@@ -2547,11 +2556,12 @@ func _draw_score_hud(x: float, y: float) -> void:
 	draw_line(Vector2(tx, sb.position.y - 4), Vector2(tx, sb.end.y + 4), INK, 4.0)
 	draw_line(Vector2(tx, sb.position.y - 2), Vector2(tx, sb.end.y + 2), TEXT, 2.0)
 	y += 62
-	var gr := Rect2(x + HUD_W - 32 - 104, y - 66, 104, 22)
-	var hov := gr.has_point(_mouse)
-	_box(gr, BUTTON_HOVER if hov else BUTTON, INK, 2.0, 0.0 if hov else 2.0)
-	_txt(gr.position + Vector2(0, 17), "G: GAUGE %s" % ("ON" if gauge_enabled else "OFF"), 12, ACCENT if gauge_enabled else DIM, HORIZONTAL_ALIGNMENT_CENTER, gr.size.x)
-	_buttons.append({"id": "gauge", "rect": gr})
+	if not dial_mode:  # the dial replaces the cursor gauge
+		var gr := Rect2(x + HUD_W - 32 - 104, y - 66, 104, 22)
+		var hov := gr.has_point(_mouse)
+		_box(gr, BUTTON_HOVER if hov else BUTTON, INK, 2.0, 0.0 if hov else 2.0)
+		_txt(gr.position + Vector2(0, 17), "G: GAUGE %s" % ("ON" if gauge_enabled else "OFF"), 12, ACCENT if gauge_enabled else DIM, HORIZONTAL_ALIGNMENT_CENTER, gr.size.x)
+		_buttons.append({"id": "gauge", "rect": gr})
 	_draw_score_list(x, y, false)
 
 
@@ -2636,7 +2646,7 @@ func _draw_hint() -> void:
 			hint = "+ / -: more or fewer relief scores      R / Enter: add them      S: skip them      Esc: leave the bench"
 		Phase.SCORE:
 			hint = ("Hold LMB on the marker and trace the score line      The red dashes are the pattern: stay outside them      Lifting or going back costs you" if simple else
-				"Click the marker to start, then move along the line      Hold LMB: more pressure      Hold RMB: less      Keep the needle in the green: it tips and the green drifts" if dial_mode else
+				"Click the marker to start, then move along the line      Hold LMB: more pressure      Hold RMB: less      The needle falls on its own: tap or hold LMB to keep it in the green" if dial_mode else
 				"Hold LMB on the marker and trace the line      SPACE / RMB: press harder      Keep the needle in the green (3 bars by the cutter)      G: gauge      Lifting or going back costs you")
 		Phase.BREAK_TOOL:
 			hint = "1: running pliers      2: grozing pliers      pick the right tool for this score"
