@@ -226,6 +226,6 @@ func _run(m: Node) -> void:
 	m.show_step(0)
 
 
-## Straight rough cuts round piece `idx` (tests/rough_helper.gd).
+## Straight rough cuts round piece `idx` (tests/helpers/rough_helper.gd).
 func _rough_cut(lv: LayoutView, idx: int) -> void:
-	preload("res://tests/rough_helper.gd").rough_cut(lv, idx)
+	preload("res://tests/helpers/rough_helper.gd").rough_cut(lv, idx)

@@ -92,7 +92,7 @@ func _init() -> void:
 	# padding rule: hug the piece tightly with straight cuts and it is ready
 	lv.trace_roll = -1.0
 	lv.set_rough_style("line")
-	preload("res://tests/rough_helper.gd").rough_cut(lv, idx)
+	preload("res://tests/helpers/rough_helper.gd").rough_cut(lv, idx)
 	check(lv.blank_state(idx) == "ready", "straight cuts within the padding free a rectangle (%s)" % lv.blank_state(idx))
 	c.queue_free()
 	lv.queue_free()
