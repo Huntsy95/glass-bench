@@ -189,8 +189,13 @@ func _run(m: Node) -> void:
 		check(m.edge_game == null and not m.overlay_active and m.step == 5, "Esc closes Edge Run back to the queue")
 	m.step_buttons[6].pressed.emit()
 	check(m.edge_card.visible and m.edge_progress.text == "0 / 3 foiled", "Foil uses the same queue, own results")
+	var pi: PieceInstance = m.piece_instances.get(int(first.index), null)
+	check(pi != null and pi.status == "cut", "the cut left a piece record")
+	if pi != null:
+		pi.current_poly = PackedVector2Array([Vector2(0, 0), Vector2(3, 0), Vector2(1, 2.5)])  # a shape no design piece has
 	var fg: EdgeRun = m.edge_piece_start(int(first.index))
 	check(fg != null and fg.mode == "foil", "Foil opens the foil skin")
+	check(fg != null and fg.piece.size() == 3, "Edge Run works the piece as it was cut, not the design outline")
 	fg.dismissed.emit({})
 	await process_frame
 	check(m.edge_game == null and not m.overlay_active, "Done closes Edge Run")

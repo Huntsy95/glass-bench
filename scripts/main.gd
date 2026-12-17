@@ -3630,7 +3630,12 @@ func edge_piece_start(index: int) -> EdgeRun:
 	edge_piece = index
 	overlay_active = true
 	var m := String(EDGE_STEPS[step])
-	g.start(it.poly, {"name": layout_view.glass_name(it.glass_id), "color": layout_view.glass_color(it.glass_id),
+	# the piece as it came off the cutting bench (its real cut edge), not the design outline
+	var shape: PackedVector2Array = it.poly
+	var pi: PieceInstance = piece_instances.get(index, null)
+	if pi != null and pi.status != "design" and pi.current_poly.size() >= 3:
+		shape = pi.current_on_sheet()
+	g.start(shape, {"name": layout_view.glass_name(it.glass_id), "color": layout_view.glass_color(it.glass_id),
 		"piece_label": str(it.number)}, m)
 	g.finished.connect(_on_edge_result)
 	g.dismissed.connect(func(_r: Dictionary) -> void: edge_close())
