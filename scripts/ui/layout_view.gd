@@ -53,14 +53,12 @@ const ORIENT_NAMES := {"free": "Keep grain, turn grain-free glass freely", "keep
 const REPACK_DELAY := 0.15
 var gap := 0.0  ## extra space between pieces on top of the kerf (inches)
 var orient := "free"  ## see ORIENTS / turns_for()
-var flush_edges := false  ## true: no edge margin on new sheets, pieces pack against the factory edges
 var auto_place := false  ## true while the sheets show an auto-layout (no hand moves since)
 var repacks := 0  ## auto-layout runs (tests watch the debounce)
 var _repack_timer: Timer
 var _gap_slider: HSlider
 var _gap_label: Label
 var _orient_opt: OptionButton
-var _flush_chk: CheckBox
 
 
 ## Drawing and mouse handling for the sheet and the tray strip.
@@ -448,7 +446,8 @@ class Board extends Control:
 		else:
 			draw_colored_polygon(PackedVector2Array([r.position, r.position + Vector2(r.size.x * 0.35, 0), r.position + Vector2(0, r.size.y * 0.5)]), Color(1, 1, 1, 0.10))
 			var m: float = view.margin() * scale_px()
-			draw_rect(Rect2(r.position + Vector2(m, m), r.size - Vector2(m, m) * 2), Color(0, 0, 0, 0.25), false, 1.0)
+			if m > 0.0:
+				draw_rect(Rect2(r.position + Vector2(m, m), r.size - Vector2(m, m) * 2), Color(0, 0, 0, 0.25), false, 1.0)
 			draw_rect(r, ink, false, 3.0)
 		# header line: grain arrow + size
 		var ay := r.position.y - 11.0
@@ -647,9 +646,10 @@ func stats() -> Dictionary:
 	return SheetLayout.stats(layout(), library)
 
 
-## Edge margin new sheets keep clear (0 with "flush to factory edges").
+## Edge margin new sheets keep clear. Store sheets have clean factory edges, so pieces always
+## pack flush against them (one less score per edge). The grind allowance still pads each piece.
 func margin() -> float:
-	return 0.0 if flush_edges else MARGIN
+	return 0.0
 
 
 func glass_entry(id: String) -> Dictionary:
@@ -710,14 +710,6 @@ func set_orient(o: String) -> void:
 	_options_changed()
 
 
-func set_flush_edges(on: bool) -> void:
-	flush_edges = on
-	_sync_options()
-	_options_changed()
-	if _board != null:
-		_board.refresh_bad()
-
-
 ## Option changed: while auto-place is on, re-pack after a short pause (slider drags fire a lot).
 func _options_changed() -> void:
 	if not auto_place or canvas == null or _board == null:
@@ -734,7 +726,6 @@ func _sync_options() -> void:
 	_gap_slider.set_value_no_signal(gap)
 	_gap_label.text = "%s in" % Board._n(gap)
 	_orient_opt.select(ORIENTS.find(orient))
-	_flush_chk.set_pressed_no_signal(flush_edges)
 
 
 func auto_layout() -> void:
@@ -920,7 +911,7 @@ func _build_ui() -> void:
 	_info.clip_text = true  # narrow windows: shrink the summary, never push Close off-screen
 	_info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(_info)
-	var auto := _btn("Auto-layout", "Pack every piece on sheets (Designer)")
+	var auto := _btn("Auto-layout", "Pack every piece on sheets, flush against the factory edges. Spacing and turning options below re-pack live.")
 	auto.pressed.connect(auto_layout)
 	head.add_child(auto)
 	_size_opt = OptionButton.new()
@@ -992,14 +983,14 @@ func _build_ui() -> void:
 	foot.add_child(_step_spin)
 
 
-## Auto-place options: spacing slider, orientation, flush to factory edges.
+## Auto-layout options: spacing slider and orientation.
 func _options_row() -> Control:
 	var row := HFlowContainer.new()  # wraps on narrow windows instead of running off the side
 	row.name = "AutoOptions"
 	row.add_theme_constant_override("separation", 8)
 	var gl := Label.new()
 	gl.theme_type_variation = "DimLabel"
-	gl.text = "Auto-place spacing"
+	gl.text = "Auto-layout spacing"
 	row.add_child(gl)
 	_gap_slider = HSlider.new()
 	_gap_slider.name = "GapSlider"
@@ -1025,13 +1016,6 @@ func _options_row() -> Control:
 	_orient_opt.tooltip_text = "How auto-place may turn pieces. Clear smooth glass has no grain, so it can turn any way."
 	_orient_opt.item_selected.connect(func(i: int) -> void: set_orient(ORIENTS[i]))
 	row.add_child(_orient_opt)
-	_flush_chk = CheckBox.new()
-	_flush_chk.name = "FlushEdges"
-	_flush_chk.text = "Flush to factory edges"
-	_flush_chk.focus_mode = Control.FOCUS_NONE
-	_flush_chk.tooltip_text = "Pack pieces right against the sheet's straight factory edges (no margin): fewer cuts, less waste."
-	_flush_chk.toggled.connect(set_flush_edges)
-	row.add_child(_flush_chk)
 	_repack_timer = Timer.new()
 	_repack_timer.one_shot = true
 	_repack_timer.timeout.connect(func() -> void:

@@ -86,7 +86,7 @@ func _run(m: Node) -> void:
 	check(m.layout_card.visible and m.layout_info.text.contains("buy"), "side card shows the buying summary")
 	for i in range(4, 8):
 		check(m.step_buttons[i].disabled and m.step_buttons[i].tooltip_text.contains("Artisan mode"), "step %d disabled in Designer" % (i + 1))
-	check(not m.ribbon.item_buttons["cut"].visible and m.ribbon.item_buttons.has("layout"), "ribbon: Layout button, Cut hidden")
+	check(not m.ribbon.item_buttons.has("cut") and not m.ribbon.item_buttons.has("layout") and not m.ribbon.item_buttons.has("glass_library"), "ribbon: no step shortcut buttons (the step tabs do that)")
 	m.show_step(4)
 	check(m.step == 3, "show_step(Cut) stays on Layout in Designer")
 	m._unhandled_key_input(_key(KEY_L))
@@ -107,7 +107,6 @@ func _run(m: Node) -> void:
 	check(_settings_cfg_mode() == "artisan", "mode persisted")
 	sp.hide()
 	check(not m.step_buttons[4].disabled, "Cut enabled in Artisan")
-	check(m.ribbon.item_buttons["cut"].visible, "ribbon Cut visible in Artisan")
 	check(lv.visible and m.layout_info.text.begins_with("Artisan"), "Layout is manual in Artisan")
 	m.ribbon_action("cut")
 	await process_frame

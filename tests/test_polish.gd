@@ -127,4 +127,4 @@ func _test_ribbon(m: Node) -> void:
 	m.canvas.set_tool("array")
 	check((r.tool_buttons["array"] as Button).button_pressed and m.canvas.selecting_objects, "ribbon button stays on the chosen tool")
 	m.canvas.set_tool("select")
-	check(r.get_theme_stylebox("pressed", "RibbonButton") != (r.item_buttons["grid"] as Button).get_theme_stylebox("pressed"), "view toggles have their own on-style")
+	check(not r.item_buttons.has("grid") and not r.item_buttons.has("axes") and not r.item_buttons.has("fill"), "grid, axes and fill live on the status bar only")

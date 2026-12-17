@@ -116,7 +116,7 @@ func _run(m: Node) -> void:
 	# Hotkey badges: a tiny letter in the top-left corner of each button with a hotkey.
 	r.reset_layout()
 	await process_frame
-	for pair in [["select", "V"], ["line", "L"], ["arc", "A"], ["circle", "C"], ["box", "B"], ["spline", "S"], ["trim", "T"], ["mirror", "M"], ["fillet", "F"], ["grid", "F7"], ["fill", "F6"]]:
+	for pair in [["select", "V"], ["line", "L"], ["arc", "A"], ["circle", "C"], ["box", "B"], ["spline", "S"], ["trim", "T"], ["mirror", "M"], ["fillet", "F"]]:
 		var bb := r.item_buttons[pair[0]] as Button
 		var lb := bb.find_child("Hotkey", false, false) as Label
 		var ok: bool = lb != null and lb.visible and lb.text == pair[1] and r.hotkey_of(pair[0]) == pair[1]

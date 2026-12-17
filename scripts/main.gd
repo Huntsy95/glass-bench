@@ -2923,11 +2923,6 @@ func _finish_card() -> Control:
 	finish_info = Label.new()
 	finish_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(finish_info)
-	var b := Button.new()
-	b.text = "Back to design"
-	b.focus_mode = Control.FOCUS_NONE
-	b.pressed.connect(show_step.bind(0))
-	box.add_child(b)
 	return card
 
 
@@ -2946,11 +2941,6 @@ func _layout_card() -> Control:
 	layout_info = Label.new()
 	layout_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(layout_info)
-	var b := Button.new()
-	b.text = "Back to design"
-	b.focus_mode = Control.FOCUS_NONE
-	b.pressed.connect(show_step.bind(0))
-	box.add_child(b)
 	return card
 
 

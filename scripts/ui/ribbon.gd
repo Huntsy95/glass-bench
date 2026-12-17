@@ -90,9 +90,6 @@ const TABS := [
 		]},
 		{"id": "view", "name": "View", "items": [
 			{"id": "zoom_fit", "name": "Zoom to fit", "key": "Home", "kind": "action", "glyph": "□"},
-			{"id": "grid", "name": "Grid", "key": "F7", "kind": "view", "glyph": "#"},
-			{"id": "axes", "name": "Origin and axes", "key": "X", "kind": "view", "glyph": "+"},
-			{"id": "fill", "name": "Piece fill", "key": "F6", "kind": "view", "glyph": "■"},
 			{"id": "photo_insert", "name": "Insert photo", "tip": "Insert a photo to trace over (PHOTO). Hide or show it with H", "kind": "action", "icon": "photo", "glyph": "▨"},
 			{"id": "trace_guides", "name": "Guides", "tip": "Trace guides: pick a simple preset design to trace over (GUIDES)", "kind": "action", "icon": "guides", "glyph": "◬"},
 			{"id": "gallery", "name": "Gallery", "tip": "Preview the finished panel in light: time of day, god rays, patina (GALLERY)", "kind": "action", "icon": "gallery", "glyph": "▩"},
@@ -112,9 +109,6 @@ const TABS := [
 	{"id": "glass", "name": "Glass", "panels": [
 		{"id": "glass", "name": "Glass", "items": [
 			{"id": "glass", "name": "Assign glass", "tip": "Assign glass (click a piece; Shift+click picks, right-click clears)", "kind": "tool", "glyph": "◈"},
-			{"id": "glass_library", "name": "Library", "tip": "Open the glass library", "kind": "action", "icon": "bench", "glyph": "▤"},
-			{"id": "layout", "name": "Layout", "tip": "Lay the pieces out on glass sheets (step 4)", "kind": "action", "icon": "grid", "glyph": "▦"},
-			{"id": "cut", "name": "Cut", "tip": "Cut queue: score and break each piece (Artisan mode)", "kind": "action", "icon": "trim", "glyph": "✂"},
 			{"id": "print_pattern", "name": "Print pattern", "tip": "Print pattern window: paper, glass key, PDF / SVG export and piece templates", "kind": "action", "icon": "export", "glyph": "⎙"},
 			{"id": "panel_toggle_g", "name": "Panel", "tip": "Show or hide this step's panel. Drag its title to move it; drop it at the left or right edge to dock it", "kind": "action", "icon": "dock", "glyph": "▯"},
 		]},

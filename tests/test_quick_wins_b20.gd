@@ -303,7 +303,7 @@ func _layout_options(m: Node) -> void:
 		await process_frame
 	var lv = m.layout_view
 	check(lv.find_child("AutoOptions", true, false) != null, "auto-place options row is there")
-	check(lv.find_child("GapSlider", true, false) is HSlider and lv.find_child("OrientOption", true, false) is OptionButton and lv.find_child("FlushEdges", true, false) is CheckBox, "spacing slider, orientation and flush toggle")
+	check(lv.find_child("GapSlider", true, false) is HSlider and lv.find_child("OrientOption", true, false) is OptionButton and lv.find_child("FlushEdges", true, false) == null, "spacing slider and orientation; no separate flush toggle")
 	lv.auto_layout()
 	check(lv.auto_place, "auto-place is on after an auto layout")
 	var r0: int = lv.repacks
@@ -316,13 +316,11 @@ func _layout_options(m: Node) -> void:
 	check(lv.repacks == r0 + 1, "one re-pack after the slider settles (%d)" % (lv.repacks - r0))
 	var sh: Dictionary = lv.layout()[grain_id][0]
 	check(sh.placements.size() >= 2 and _min_gap(sh) >= 0.375 - 1e-3 and _min_gap(sh) < 1.0, "live re-pack keeps the new spacing (%.3f)" % _min_gap(sh))
-	lv.set_flush_edges(true)
-	await create_timer(lv.REPACK_DELAY + 0.15).timeout
 	sh = lv.layout()[grain_id][0]
 	var lo := Vector2(INF, INF)
 	for pl in sh.placements:
 		lo = Vector2(minf(lo.x, SheetLayout.bounds_of(pl.poly_world).position.x), minf(lo.y, SheetLayout.bounds_of(pl.poly_world).position.y))
-	check(lo.is_equal_approx(Vector2.ZERO), "flush to factory edges: a piece sits in the corner (%s)" % lo)
+	check(lo.is_equal_approx(Vector2.ZERO), "auto-layout packs flush to factory edges: a piece sits in the corner (%s)" % lo)
 	# a hand move turns auto-place off: options no longer re-pack over it
 	var pl0: Dictionary = sh.placements[0]
 	lv.place(int(pl0.index), Vector2(6, 6), 0.0)
@@ -346,5 +344,4 @@ func _layout_options(m: Node) -> void:
 	lv.set_orient("quarter")
 	check(lv.turns_for(grain_id).size() == 4, "Allow 90 turns applies to grain glass too")
 	lv.set_orient("free")
-	lv.set_flush_edges(false)
 	m.show_step(0)
