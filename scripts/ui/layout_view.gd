@@ -30,7 +30,7 @@ var _rot := {}  ## piece index -> turn in degrees [0, 360) (bools from older cod
 var rotate_step := ROTATE_STEP_DEG  ## Q / E / wheel step in degrees; Shift uses ROTATE_FINE_DEG
 var _step_spin: SpinBox
 var _state := {}  ## glass_id -> {size: Vector2, sheets: Array}
-var _tab_box: HBoxContainer
+var _tab_box: HFlowContainer  ## wraps onto more rows when there are many glasses
 var _tabs := {}
 var _size_opt: OptionButton
 var _sheet_label: Label
@@ -961,7 +961,8 @@ func _build_ui() -> void:
 	var tabs_card := PanelContainer.new()
 	tabs_card.theme_type_variation = "Card"
 	root.add_child(tabs_card)
-	_tab_box = HBoxContainer.new()
+	_tab_box = HFlowContainer.new()
+	_tab_box.add_theme_constant_override("v_separation", 4)
 	tabs_card.add_child(_tab_box)
 	_board = Board.new()
 	_board.view = self
@@ -993,7 +994,7 @@ func _build_ui() -> void:
 
 ## Auto-place options: spacing slider, orientation, flush to factory edges.
 func _options_row() -> Control:
-	var row := HBoxContainer.new()
+	var row := HFlowContainer.new()  # wraps on narrow windows instead of running off the side
 	row.name = "AutoOptions"
 	row.add_theme_constant_override("separation", 8)
 	var gl := Label.new()
