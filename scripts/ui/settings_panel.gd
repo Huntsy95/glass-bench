@@ -596,7 +596,7 @@ func reset_settings() -> void:
 		if bp is BenchPreview:
 			(bp as BenchPreview).set_size_mode("small", false)
 			(bp as BenchPreview).set_collapsed(false, false)
-	for k in ["props_mover", "side_mover"]:  # side panels back to their docks, shown
+	for k in ["props_mover", "side_mover", "guide_mover"]:  # side panels back to their docks, shown
 		var pm: Variant = main.get(k)
 		if pm is PanelMover:
 			(pm as PanelMover).reset()

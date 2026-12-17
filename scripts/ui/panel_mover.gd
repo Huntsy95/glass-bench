@@ -14,6 +14,39 @@ const EDGE := 6.0          ## px band on a border that resizes
 const SNAP := 56.0         ## drop within this many px of a window edge to dock there
 const MIN_W := 200.0
 const MIN_H := 160.0
+const STICK := 14.0        ## floating windows stick to each other's edges within this many px
+const STICK_GAP := 6.0     ## gap left between two windows stacked side by side or one under another
+
+
+## Moves rect `r` (global px) so its edges line up with nearby windows in `others` (global
+## rects): flush left / right / top / bottom edges, or stacked under, above, left or right of
+## one with a small gap. Only windows within reach count, so far-off ones never pull.
+static func stick_rect(r: Rect2, others: Array, dist := STICK, gap := STICK_GAP) -> Rect2:
+	var best_x := dist + 1.0
+	var best_y := dist + 1.0
+	var nx := r.position.x
+	var ny := r.position.y
+	for o in others:
+		var orr: Rect2 = o
+		if not r.grow(dist * 3.0).intersects(orr):
+			continue
+		var overlap_y := r.position.y < orr.end.y + dist and r.end.y > orr.position.y - dist
+		var overlap_x := r.position.x < orr.end.x + dist and r.end.x > orr.position.x - dist
+		var xs := [orr.position.x, orr.end.x - r.size.x]  # flush edges
+		if overlap_y:
+			xs += [orr.end.x + gap, orr.position.x - r.size.x - gap]  # side by side
+		for x in xs:
+			if absf(x - r.position.x) < best_x:
+				best_x = absf(x - r.position.x)
+				nx = x
+		var ys := [orr.position.y, orr.end.y - r.size.y]
+		if overlap_x:
+			ys += [orr.end.y + gap, orr.position.y - r.size.y - gap]  # under / above
+		for y in ys:
+			if absf(y - r.position.y) < best_y:
+				best_y = absf(y - r.position.y)
+				ny = y
+	return Rect2(Vector2(nx if best_x <= dist else r.position.x, ny if best_y <= dist else r.position.y), r.size)
 
 var main: Node
 var panel: Control
@@ -231,6 +264,10 @@ func _move_to(gp: Vector2) -> void:
 		apply()
 	var lr := layer.get_global_rect()
 	float_rect.position = _rect0.position + (gp - _from)
+	if main and main.has_method("snap_targets"):  # stick to the 3D preview and other windows
+		var lo := layer.get_global_rect().position
+		var g := stick_rect(Rect2(float_rect.position + lo, float_rect.size), main.call("snap_targets", panel))
+		float_rect.position = g.position - lo
 	float_rect = _clamp_rect(float_rect)
 	panel.position = float_rect.position
 	var lx := gp.x - lr.position.x

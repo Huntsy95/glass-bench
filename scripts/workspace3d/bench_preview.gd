@@ -32,6 +32,8 @@ var close_button: Button
 var size_mode := "small"
 var collapsed := false
 var popped := false
+var locked := false  ## anchored: no moving or resizing (saved as bench_preview_locked)
+var lock_button: Button
 var view_wh := Vector2(300, 200)  ## size of the 3D view itself (the window adds its header)
 var offset := Vector2(MARGIN, MARGIN)  ## from the parent's top-right: x = gap to the right edge, y = gap to the top
 var _drag := ""  ## "" | "move" | edge flags like "l", "rb", "t"
@@ -54,6 +56,7 @@ func setup(m: Node, c: Node) -> void:
 	if po.size() == 2 and po[0].is_valid_float() and po[1].is_valid_float():
 		offset = Vector2(float(po[0]), float(po[1]))
 	collapsed = _read("bench_preview_collapsed", "false") == "true"
+	locked = _read("bench_preview_locked", "false") == "true"
 
 
 func _ready() -> void:
@@ -84,6 +87,8 @@ func _ready() -> void:
 	header.add_child(title_label)
 	title_label.tooltip_text += " Drag this header to move the window; drag a border to resize it."
 	title_label.mouse_default_cursor_shape = Control.CURSOR_MOVE
+	lock_button = _hbtn("anchor", "A", "Anchor: lock the preview where it is", func() -> void: set_locked(not locked))
+	lock_button.toggle_mode = true
 	pop_button = _hbtn("maximize", "Larger", "Pop the preview larger (again or Esc to dock it)", func() -> void: set_popped(not popped))
 	collapse_button = _hbtn("chevron_up", "-", "Collapse the preview to its header", func() -> void: set_collapsed(not collapsed))
 	close_button = _hbtn("", "\u00d7", "Close the preview (BENCH3D brings it back)", func() -> void:
@@ -146,6 +151,15 @@ func set_size_mode(m: String, persist := true) -> void:
 	_apply()
 
 
+## Anchored: the window stays put (no header drag, no border resize).
+func set_locked(on: bool, persist := true) -> void:
+	locked = on
+	_drag = ""
+	if persist:
+		_write("bench_preview_locked", "true" if on else "false")
+	_apply()
+
+
 ## Free size of the 3D view (clamped), as a border drag sets it.
 func set_view_size(v: Vector2, persist := true) -> void:
 	view_wh = v.max(MIN_VIEW)
@@ -161,7 +175,7 @@ func _save_geometry() -> void:
 
 ## Which border band `p` (local) is in: "" or flags from "l", "r", "t", "b".
 func edge_at(p: Vector2) -> String:
-	if popped or collapsed:
+	if popped or collapsed or locked:
 		return ""
 	var e := ""
 	if p.x <= EDGE:
@@ -193,7 +207,7 @@ func _gui_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
 			var e := edge_at(mb.position)
-			if e == "" and popped:
+			if e == "" and (popped or locked):
 				return
 			_drag = e if e != "" else "move"
 			_drag_from = mb.global_position
@@ -221,6 +235,9 @@ func _drag_to(d: Vector2) -> void:
 	var r := _drag_rect
 	if _drag == "move":
 		r.position += d
+		if main and main.has_method("snap_targets"):  # stick to floating panels
+			var lo := p.get_global_rect().position
+			r.position = PanelMover.stick_rect(Rect2(r.position + lo, r.size), main.call("snap_targets", self)).position - lo
 	else:
 		var chrome := _drag_chrome  # header and margins stay the same
 		var lo := chrome + MIN_VIEW
@@ -277,6 +294,9 @@ func _apply() -> void:
 	var ic: Texture2D = Ribbon.icon("minimize" if popped else "maximize")
 	pop_button.icon = ic
 	pop_button.text = "" if ic else ("Dock" if popped else "Larger")
+	lock_button.set_pressed_no_signal(locked)
+	lock_button.tooltip_text = "Anchored: click to unlock moving and resizing" if locked else "Anchor: lock the preview where it is"
+	title_label.mouse_default_cursor_shape = Control.CURSOR_ARROW if locked else Control.CURSOR_MOVE
 	var cc: Texture2D = Ribbon.icon("chevron_down" if collapsed else "chevron_up")
 	collapse_button.icon = cc
 	collapse_button.text = "" if cc else ("+" if collapsed else "-")

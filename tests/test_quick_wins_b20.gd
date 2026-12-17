@@ -138,11 +138,9 @@ func _props_dock(m: Node) -> void:
 	check(m.props_dock_collapsed(), "dock collapsed by the user")
 	m.toggle_guide_card()
 	await process_frame
-	check(m.guide_card.visible and not m.props_dock_collapsed(), "Trace guides opens the collapsed dock")
-	check(m._load_setting("props_dock", "") == "collapsed", "the saved collapse choice is untouched")
+	check(m.guide_card.visible and m.props_dock_collapsed(), "Trace guides opens its own window; the collapsed dock is left alone")
 	m.toggle_guide_card()
 	await process_frame
-	check(not m.guide_card.visible and m.props_dock_collapsed(), "closing Trace guides folds the dock back")
 	m._pick_tool("offset")
 	await process_frame
 	check(m.opt_box.visible and not m.props_dock_collapsed(), "a tool with options opens the dock")
@@ -167,12 +165,11 @@ func _props_dock(m: Node) -> void:
 # ---------- 3. help text ----------
 
 func _help_text(m: Node) -> void:
-	var t: String = m.COMMON_KEYS
-	check(not t.contains("F1"), "dock help: no F1 line")
-	check(not t.contains("V pointer") and not t.contains("B rectangle"), "dock help: no ribbon hotkey list")
-	check(not t.contains("—"), "dock help: no em dashes")
-	for s in ["3,4", "@2,0", "@5<45", "12*2", "radius", "L line", "TR trim", "F2", "repeats", "Esc"]:
-		check(t.contains(s), "dock help mentions %s" % s)
+	var found := false
+	for l in m.dock_content.find_children("*", "Label", true, false):
+		if (l as Label).text.contains("Typing numbers") or (l as Label).text.contains("Command line (Ctrl+9"):
+			found = true
+	check(not found and not ("COMMON_KEYS" in m), "Properties dock has no long help text any more")
 
 
 # ---------- 4. ribbon buttons ----------

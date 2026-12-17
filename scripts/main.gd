@@ -43,21 +43,7 @@ const PE := preload("res://scripts/export/pattern_export.gd")
 const PiecesLib := preload("res://scripts/pieces.gd")
 const CMD_INPUT_START := "0123456789.-@("
 const SETTINGS_PATH := "user://settings.cfg"
-const COMMON_KEYS := """Typing numbers
-While a tool asks for a point, a length or a radius, just type and press Enter (or Space).
-3,4  the exact point x 3, y 4 (X shows the origin)
-@2,0  2 in right of your last point
-@5<45  5 in long at 45 degrees, counter-clockwise from right
-12*2  math works too: + - * / ( ) and fractions like 3/8 or 1+1/2
-In a circle the number is the radius; in offset it is the distance.
-
-Command line (Ctrl+9 turns it on)
-Type a short name and press Enter: L line, C circle, A arc, TR trim, O offset, PL polyline.
-Enter or Space on an empty line repeats your last command.
-F2 shows the history: past commands, measurements and typed points.
-Handy when you know the exact size you want, or your hand is already on the keyboard.
-
-Esc drops the shape you are drawing. Press it again to put the tool down."""
+## (The typed-math help moved out of the Properties dock; the F1 keyboard map covers it.)
 const CONTROLS_TEXT := """[b]Selecting[/b]
 Click a shape to select it. Shift or Ctrl click adds or removes.
 Drag RIGHT on empty paper: window select (blue). Only shapes fully inside.
@@ -177,6 +163,7 @@ var props_scroll: ScrollContainer
 var props_collapse: Button
 var float_layer: Control  ## full-window layer for floating side panels (PanelMover)
 var props_mover: PanelMover  ## Properties dock: move / dock / resize / hide
+var guide_mover: PanelMover  ## Trace guides pop-out window
 var side_mover: PanelMover  ## step panel (Glass, Pattern, Layout...): one saved state per step
 var side_scroll: ScrollContainer  ## right panel: step cards (hidden on the Design step)
 var dock_content: VBoxContainer
@@ -224,6 +211,7 @@ var _photo_syncing := false
 var guide_card: Control
 var guide_ui := {}
 var guide_card_open := false
+var _guide_placed := false  ## first open put the guide window at the canvas's top-left
 var _guide_syncing := false
 var new_dialog: ConfirmationDialog
 var mode := "designer"  ## "designer" (plan and buy) or "artisan" (bench work: cut, grind, foil, solder)
@@ -840,6 +828,12 @@ func _build_ui() -> void:
 	props_mover.setup(self, props_dock, props_dock.find_child("DockHead", true, false), float_layer, body, left_holder, right_holder)
 	props_mover.slim = props_dock_collapsed
 	props_mover.changed.connect(_sync_panel_button)
+	guide_mover = PanelMover.new()
+	guide_mover.name = "GuideMover"
+	add_child(guide_mover)
+	guide_mover.setup(self, guide_card, guide_card.find_child("GuideHead", true, false), float_layer, body, left_holder, right_holder)
+	guide_mover.active = false
+	guide_mover.use_key("panel_guides", "float", 300.0)
 	side_mover = PanelMover.new()
 	side_mover.name = "SideMover"
 	add_child(side_mover)
@@ -1123,17 +1117,9 @@ func _side_panel() -> Control:
 	canvas.photo_changed.connect(_photo_card_sync)
 	canvas.tool_changed.connect(func(_t: String) -> void: _photo_card_sync())
 	guide_card = _guide_card()
-	guide_card.visible = false
-	dv.add_child(guide_card)
-	dv.move_child(guide_card, photo_card.get_index() + 1)
+	guide_card.visible = false  # its own pop-out window (guide_mover), not inside Properties
 	canvas.trace_guide_changed.connect(_guide_card_sync)
-	var keys := Label.new()
-	keys.theme_type_variation = "DimLabel"
-	keys.add_theme_font_size_override("font_size", 12)
-	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	keys.text = COMMON_KEYS
-	dock_content.add_child(keys)
-	design_nodes = [info_panel, keys]
+	design_nodes = [info_panel]
 	picker = GlassPicker.new()
 	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	picker.setup(canvas, library)
@@ -1222,10 +1208,14 @@ func _props_dock_auto() -> void:
 ## options): show the dock if it is collapsed, for now only. The saved choice is not touched,
 ## and the dock folds back once nothing needs it (see _props_dock_release).
 var _props_auto_opened := false
+var _props_auto_unhidden := false  ## reveal_props_dock showed a panel the user had hidden
 var _photo_revealed: PhotoTrace = null  ## photo whose card already opened the dock once
 
 
 func reveal_props_dock() -> void:
+	if props_mover and props_mover.hidden:  # hidden from the ribbon Panel button: show it for now
+		props_mover.set_hidden(false, false)
+		_props_auto_unhidden = true
 	if props_scroll == null or not props_dock_collapsed():
 		return
 	set_props_dock_collapsed(false, false)
@@ -1234,9 +1224,13 @@ func reveal_props_dock() -> void:
 
 ## The thing that opened the dock is gone: fold it back to the user's choice.
 func _props_dock_release() -> void:
+	if _props_auto_unhidden and not ((opt_box and opt_box.visible) or canvas.tool in ["photo_move", "photo_cal"]):
+		_props_auto_unhidden = false
+		if props_mover:
+			props_mover.set_hidden(true, false)
 	if not _props_auto_opened:
 		return
-	if (opt_box and opt_box.visible) or (guide_card and guide_card.visible) or canvas.tool in ["photo_move", "photo_cal"]:
+	if (opt_box and opt_box.visible) or canvas.tool in ["photo_move", "photo_cal"]:
 		return
 	_props_auto_opened = false
 	_props_dock_auto()
@@ -2477,11 +2471,6 @@ func toggle_guide_card() -> void:
 	if step != 0:
 		show_step(0)
 	_guide_card_sync()
-	if guide_card_open:
-		reveal_props_dock()
-	else:
-		_props_dock_release()
-	_sync_panel_button()
 
 
 func _guide_card() -> Control:
@@ -2492,6 +2481,7 @@ func _guide_card() -> Control:
 	box.add_theme_constant_override("separation", 6)
 	card.add_child(box)
 	var head := HBoxContainer.new()
+	head.name = "GuideHead"
 	var title := Label.new()
 	title.text = "Trace guides"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2595,7 +2585,17 @@ func _guide_card() -> Control:
 func _guide_card_sync() -> void:
 	if guide_card == null:
 		return
-	guide_card.visible = guide_card_open and step == 0
+	if guide_mover:
+		if guide_card_open and step == 0 and guide_mover.side == "float" and not _guide_placed and _load_setting("panel_guides_rect", "") == "":
+			_guide_placed = true
+			# first open: a tidy spot at the top-left of the canvas
+			var cr := canvas_frame.get_global_rect()
+			guide_mover.float_rect = Rect2(cr.position + Vector2(16, 16), Vector2(300, minf(560.0, cr.size.y - 32.0)))
+			guide_mover.apply()
+		guide_mover.set_active(guide_card_open and step == 0)
+	else:
+		guide_card.visible = guide_card_open and step == 0
+	_sync_panel_button()
 	_guide_syncing = true
 	var gid: String = canvas.trace_guide_id
 	for k in guide_ui["buttons"]:
@@ -3671,6 +3671,19 @@ func open_gallery() -> GalleryView:
 
 ## 3D preview window (BenchPreview: a live Workspace3D docked in the canvas's top-right
 ## corner). BENCH3D / 3D / the ribbon button show or hide it (saved as "bench_preview").
+## Global rects floating windows stick to: the 3D preview and floating side panels (not `exclude`).
+func snap_targets(exclude: Node) -> Array:
+	var out := []
+	var cands: Array = [bench3d]
+	for pm in [props_mover, side_mover, guide_mover]:
+		if pm != null and (pm as PanelMover).side == "float":
+			cands.append((pm as PanelMover).panel)
+	for c in cands:
+		if c is Control and is_instance_valid(c) and c != exclude and (c as Control).is_visible_in_tree():
+			out.append((c as Control).get_global_rect())
+	return out
+
+
 ## The panel this step uses: Properties on Design, the step panel elsewhere.
 func current_panel_mover() -> PanelMover:
 	return props_mover if step == 0 else side_mover

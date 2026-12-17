@@ -56,6 +56,24 @@ func _init() -> void:
 	m.ribbon_action("panel_toggle")
 	await _frames(2)
 	check(dock.visible and rb.button_pressed, "and shows it again")
+	# Trace guides: its own pop-out window, nothing to do with Properties
+	m.ribbon_action("panel_toggle")
+	await _frames(2)
+	m.ribbon_action("trace_guides")
+	await _frames(2)
+	var tg: Button = m.ribbon.item_buttons.get("trace_guides")
+	var gwin: Control = m.guide_card
+	check(gwin.visible and gwin.get_parent() == m.float_layer and tg.button_pressed, "Trace guides opens its own floating window and lights its button")
+	check(not dock.visible, "Properties stays hidden")
+	check(not dock.is_ancestor_of(gwin), "the guide window is not inside Properties")
+	var gpos := gwin.position
+	await _drag(gwin.find_child("GuideHead", true, false).get_global_rect().get_center() + Vector2(-60, 0), Vector2(120, 60))
+	check(gwin.position.distance_to(gpos) > 50.0, "the guide window can be dragged")
+	m.ribbon_action("trace_guides")
+	await _frames(2)
+	check(not gwin.visible and not tg.button_pressed, "the button closes it again")
+	m.ribbon_action("panel_toggle")
+	await _frames(2)
 	# collapsed strip still works
 	m.set_props_dock_collapsed(true, false)
 	await _frames(2)
@@ -84,6 +102,31 @@ func _init() -> void:
 	await _frames(2)
 	check(not side.visible, "Pattern remembers it is hidden")
 	m.ribbon_action("panel_toggle")
+	# floating Properties sticks under the 3D preview
+	m.show_step(0)
+	var bp: BenchPreview = m.set_bench_preview(true, false)
+	await _frames(3)
+	var br: Rect2 = bp.get_global_rect()
+	var g0 := grip.get_global_rect().get_center()
+	await _drag(g0, Vector2(500, 0))  # float it first
+	pm.float_rect = Rect2(500, 300, 260, 400)
+	pm.apply()
+	await _frames(2)
+	var dr := dock.get_global_rect()
+	var want := Vector2(br.position.x + 5, br.end.y + PanelMover.STICK_GAP + 8)  # a few px off
+	var gc := grip.get_global_rect().get_center()
+	await _drag(gc, want - dr.position)
+	dr = dock.get_global_rect()
+	check(absf(dr.position.x - br.position.x) < 1.5 and absf(dr.position.y - (br.end.y + PanelMover.STICK_GAP)) < 1.5, "Properties snaps right under the 3D preview (%s vs %s)" % [dr, br])
+	var far := PanelMover.stick_rect(Rect2(0, 0, 100, 100), [Rect2(600, 600, 100, 100)])
+	check(far.position == Vector2.ZERO, "far windows do not pull")
+	# anchor lock on the 3D preview
+	bp.set_locked(true, false)
+	var bpos := bp.position
+	await _drag(bp.title_label.get_global_rect().get_center(), Vector2(-100, 80))
+	check(bp.position == bpos and bp.edge_at(Vector2(1, 1)) == "", "anchored preview does not move or resize")
+	bp.set_locked(false, false)
+	m.set_bench_preview(false, false)
 	# reset
 	m.open_settings()
 	m.settings_panel.hide()
